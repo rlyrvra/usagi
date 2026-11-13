@@ -23,6 +23,11 @@ LuaJIT compilation support:
 
 -`$env:USAGI_TEMPLATE_VERSION = "1.3.3"` - for export releases
 
+Features:
+
+- Exported web `index.html`'s `<title>` is now set to the game's name; see
+  [#123](https://codeberg.org/brettchalupa/usagi/issues/123)
+
 Fixes:
 
 - `sfx` function calls no longer crash in `_init`, see
