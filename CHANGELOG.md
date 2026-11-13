@@ -23,6 +23,11 @@ LuaJIT compilation support:
 
 -`$env:USAGI_TEMPLATE_VERSION = "1.3.3"` - for export releases
 
+Fixes:
+
+- `sfx` function calls no longer crash in `_init`, see
+  [#137](https://codeberg.org/brettchalupa/usagi/issues/137)
+
 ## v1.3.3 - September 22, 2026
 
 Features:
