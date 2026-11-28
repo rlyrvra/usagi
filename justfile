@@ -76,7 +76,7 @@ without touching the runtime.
 
 Requires `emcc` on PATH (see `just setup-web` for the setup notes).
 `EMCC_CFLAGS` extends emcc's default flags for *every* invocation
-(emscripten ports, raylib's CMake, etc.). See `docs/web-build.md` for
+(emscripten ports, raylib's CMake, etc.). See `DEVELOPING.md` for
 the wasm-eh ABI rationale.
 """)]
 build-web:

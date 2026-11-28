@@ -1,6 +1,6 @@
 <img alt="Usagi Logo: pixel art bunny, Usagi Engine - Rapid 2D Prototyping" src="https://usagiengine.com/website/card-logo.png" />
 
-# Usagi - Simple 2D Game Engine for Rapid Prototyping
+# Usagi - Simple 2D Game Engine for Rapid Prototyping (zeafy-fork)
 
 Usagi is a 2D game engine for making pixel art games in **Lua** 5.5. It features
 live reload, single-command cross-platform export, and a pause menu with input
@@ -1893,7 +1893,8 @@ the current session with `$env:NO_COLOR = "1"`, or persistently via
 - `just ok` - run all checks
 - `just fmt` - format Rust code
 - `just serve-web` - build and serve the web build at <http://localhost:3535>
-  (requires `emcc` on PATH; see [docs/web-build.md](docs/web-build.md))
+  (requires `emcc` on PATH; see
+  [Web Build notes](DEVELOPING.md#web-build-wasm32-unknown-emscripten-notes))
 
 ## Reference and Inspiration
 

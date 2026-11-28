@@ -1077,7 +1077,10 @@ impl Session {
         // `emscripten_set_main_loop_arg` at requestAnimationFrame rate
         // (60 Hz on most monitors). Don't call `set_target_fps`: raylib's
         // implementation uses `emscripten_sleep` for the pacing wait,
-        // which requires ASYNCIFY (we deliberately don't link with it).
+        // which would park the wasm inside the frame callback (the same
+        // trap as `WindowShouldClose`; see `frame`). ASYNCIFY is linked
+        // only for miniaudio's one-time WebAudio init, not for per-frame
+        // pacing.
         #[cfg(not(target_os = "emscripten"))]
         rl.set_target_fps(60);
         // Don't let resizing shrink the window below the game's native
@@ -1263,7 +1266,22 @@ impl Session {
     /// Runs a single frame. Returns false when the user has closed the
     /// window (only meaningful on native — browsers handle close themselves).
     fn frame(&mut self) -> bool {
-        if self.rl.window_should_close() || self.should_quit || self.lua_quit_requested.get() {
+        // Do NOT call `WindowShouldClose` on emscripten: raylib's web
+        // backend implements it as `emscripten_sleep(12); return false;`.
+        // That parks the wasm for 12ms every frame, which burns most of a
+        // 60Hz frame budget and adds a frame of input latency. It also
+        // makes `frame` an ancestor of a suspending import, so Asyncify
+        // has to instrument this entry path. The browser owns window
+        // lifecycle and `emscripten_set_main_loop_arg` already yields
+        // between frames, so the call carries no information on web.
+        // raylib's own comment says not to call it when using the main
+        // loop. Quit requests still flow through the explicit flags below.
+        #[cfg(not(target_os = "emscripten"))]
+        let window_closed = self.rl.window_should_close();
+        #[cfg(target_os = "emscripten")]
+        let window_closed = false;
+
+        if window_closed || self.should_quit || self.lua_quit_requested.get() {
             return false;
         }
 
@@ -1302,7 +1320,16 @@ impl Session {
         }
 
         if self.config.pause_menu {
-            let menu_labels = crate::menu_items::snapshot_labels(&self.menu_items);
+            // The labels are only read while the overlay is open (see
+            // `PauseMenu::update_with`, which returns early when closed),
+            // so skip the per-frame Vec + String clones in the common
+            // gameplay case. On the frame the menu opens, `draw_paused`
+            // snapshots them itself.
+            let menu_labels = if self.pause.open {
+                crate::menu_items::snapshot_labels(&self.menu_items)
+            } else {
+                Vec::new()
+            };
             let pause_action = self.pause.update(
                 &mut self.rl,
                 crate::pause::PauseFrame {
@@ -1964,19 +1991,6 @@ impl Session {
                         &["number", "number", "number"],
                     )?,
                 )?;
-                let img_size = scope.create_function(|_, name: LuaString| {
-                let name = name.to_string_lossy();
-                    match images_ref.get(&name) {
-                        Some(asset) => Ok((Some(asset.width()), Some(asset.height()))),
-                        None => Ok((None, None)),
-                    }
-                })?;
-                gfx_tbl.set("img_size", wrap(lua, img_size, "gfx.img_size", &["string"])?)?;
-
-                let has_img = scope.create_function(|_, name: LuaString| {
-                    Ok(images_ref.contains(&name.to_string_lossy()))
-                })?;
-                gfx_tbl.set("has_img", wrap(lua, has_img, "gfx.has_img", &["string"])?)?;
                 let img_size = scope.create_function(|_, name: LuaString| {
                 let name = name.to_string_lossy();
                     match images_ref.get(&name) {

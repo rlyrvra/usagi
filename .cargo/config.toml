@@ -1,7 +1,8 @@
 [target.wasm32-unknown-emscripten]
-# Emscripten link args for the web build. See `docs/web-build.md` for the
-# rationale on the wasm-eh ABI flags. Per-frame loop is driven by the
-# browser via `emscripten_set_main_loop_arg`, so we don't need ASYNCIFY.
+# Emscripten link args for the web build. See `DEVELOPING.md` for the
+# rationale on the wasm-eh ABI flags. The per-frame loop is driven by the
+# browser via `emscripten_set_main_loop_arg`, so ASYNCIFY is only needed
+# for miniaudio's one-time WebAudio init (below), never for frame pacing.
 #
 # The game itself is NOT baked into the wasm: the JS shell (web/shell.html)
 # fetches a `.usagi` bundle over HTTP, writes it into the virtual FS at
@@ -11,8 +12,19 @@ rustflags = [
   "-C", "link-arg=-sSUPPORT_LONGJMP=wasm",
   "-C", "link-arg=-sFORCE_FILESYSTEM=1",
   "-C", "link-arg=-sUSE_GLFW=3",
-  "-C", "link-arg=-sTOTAL_MEMORY=134217728",
+  # 128 MiB initial heap. Emscripten's old `TOTAL_MEMORY` name is a
+  # deprecated alias for `INITIAL_MEMORY`; spelling the current name
+  # avoids a link-time warning. Browsers reserve wasm linear memory
+  # lazily, so this costs no download bytes; it just avoids
+  # grow-and-copy churn during startup.
+  "-C", "link-arg=-sINITIAL_MEMORY=134217728",
   "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
+  # Browser-only output. Drops the Node/shell/work-worker environment
+  # detection and fallbacks from `usagi.js`, which is both less to
+  # download and less for the browser to parse before `main` runs.
+  # The engine is only ever shipped inside `web/shell.html` (or an
+  # itch.io wrapper), so those environments are dead weight.
+  "-C", "link-arg=-sENVIRONMENT=web",
   # ASYNCIFY is required because miniaudio (raudio backend on web) busy-waits
   # in its WebAudio init loop with `emscripten_sleep(1)` until init resolves
   # (see miniaudio.h: "The emscripten_sleep() call is why we need to build
@@ -37,7 +49,7 @@ rustflags = [
 ]
 
 # C/C++ deps must use the same exception ABI rustc uses at link time. See
-# `docs/web-build.md` for the full rationale; short version: Rust 1.93+
+# `DEVELOPING.md` for the full rationale; short version: Rust 1.93+
 # unconditionally passes `-fwasm-exceptions` on this target, so cc-rs's
 # compiles need it too or the link fails on `__cxa_find_matching_catch_*`
 # (legacy JS-EH ABI). The matching longjmp ABI is `wasm`, used by Lua's

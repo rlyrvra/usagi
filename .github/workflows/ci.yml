@@ -153,7 +153,7 @@ jobs:
         run: rm -rf target/wasm32-unknown-emscripten/release/build/sola-raylib-sys-*
 
       - name: Build wasm runtime (release)
-        # Mirrors `just build-web-release`: see docs/web-build.md for the
+        # Mirrors `just build-web-release`: see DEVELOPING.md for the
         # wasm-eh ABI rationale. EMCC_CFLAGS is read by every emcc invocation,
         # including raylib's CMake build.
         env:

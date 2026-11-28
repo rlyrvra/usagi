@@ -181,7 +181,8 @@ See `justfile` for the full list of recipes.
 - `just ok` - run all checks
 - `just fmt` - format Rust code
 - `just serve-web` - build and serve the web build at <http://localhost:3535>
-  (requires `emcc` on PATH; see [docs/web-build.md](docs/web-build.md))
+  (requires `emcc` on PATH; see
+  [Web Build notes](#web-build-wasm32-unknown-emscripten-notes))
 
 ### Testing the loveify commandRegenerating the loveify reference port
 
@@ -456,11 +457,44 @@ Cargo automatically uses `panic = "unwind"` for the test profile, so
 
 ### Frame loop
 
-Usagi's wasm build uses `emscripten_set_main_loop_arg` (not ASYNCIFY). The
-browser drives the per-frame body at requestAnimationFrame rate. ASYNCIFY was
-tried earlier and rejected because it conflicts with `-fwasm-exceptions` and
-adds runtime overhead. The session struct owns all per-frame state so it can
-hand a single `&mut Session` to emscripten's main loop.
+Usagi's wasm build uses `emscripten_set_main_loop_arg`, so the browser drives
+the per-frame body at requestAnimationFrame rate. The session struct owns all
+per-frame state so it can hand a single `&mut Session` to emscripten's main
+loop.
+
+Two things about the web backend are easy to get wrong and cost a lot of frame
+time:
+
+- **Never call `WindowShouldClose()` on web.** raylib implements it as
+  `emscripten_sleep(12); return false;`. That parks the wasm for 12ms every
+  frame (most of a 60Hz budget), adds a frame of input latency, and makes the
+  frame entry path an ancestor of a suspending import, so Asyncify has to
+  instrument it. `Session::frame` only calls it on non-emscripten targets; quit
+  requests flow through the explicit `should_quit` / `lua_quit_requested`
+  flags instead. For the same reason `set_target_fps` stays native-only: it
+  also paces via `emscripten_sleep`.
+- **ASYNCIFY is linked, but only for audio init.** miniaudio's WebAudio init
+  busy-waits with `emscripten_sleep(1)` (see `miniaudio.h`), so
+  `-sASYNCIFY=1` is required. It is compatible with `-fwasm-exceptions`; the
+  earlier incompatibility was specifically `SUPPORT_LONGJMP=emscripten` +
+  wasm-eh. Keeping `emscripten_sleep` off the per-frame path is what keeps
+  Asyncify's overhead out of the hot loop.
+
+### Performance and size
+
+- `[profile.release] lto = "thin"` in `Cargo.toml` lets the Rust FFI wrappers
+  inline across crates. Release web builds are the shipped artifact, so this
+  matters more there than for native dev builds.
+- `-sENVIRONMENT=web` in `.cargo/config.toml` drops the Node/shell/work-worker
+  environment detection and fallbacks from `usagi.js`: less to download and
+  less to parse before `main` runs.
+- `-sINITIAL_MEMORY` replaces the deprecated `TOTAL_MEMORY` alias (same
+  128 MiB). Spelling the current name avoids a link-time warning and documents
+  that the heap is sized up front rather than grown from a small default.
+- `web/shell.html` starts fetching `game.usagi` as soon as the page parses, in
+  parallel with the wasm download/compile, instead of waiting for the
+  click-to-play gesture. The click handler still writes the bytes into the
+  virtual FS, so the game doesn't start early.
 
 ### Game data: runtime is decoupled from the game
 
@@ -468,7 +502,9 @@ The wasm runtime is game-agnostic. It does NOT have a game baked in via
 `--preload-file`. Instead:
 
 1. The JS shell (`web/shell.html`) fetches `game.usagi` (overridable via
-   `window.USAGI_BUNDLE_URL`) over HTTP after the runtime initializes.
+   `window.USAGI_BUNDLE_URL`) over HTTP. The fetch starts as soon as the page
+   parses so it overlaps the wasm download/compile; the bytes are written to
+   the virtual FS from the click-to-play handler.
 2. JS writes the bytes into the wasm virtual FS at `/game.usagi` using
    `Module.FS.writeFile` (which is why `FS` is in `EXPORTED_RUNTIME_METHODS`).
 3. JS calls `Module.callMain([])`. Rust's `main()` on the emscripten target
@@ -531,7 +567,8 @@ Skip `just build-web` between examples; the runtime is identical across games.
 `web/shell.html` shows a "Click to play" overlay that holds `Module.main()`
 until the user clicks. It does three things on click:
 
-1. Fetches `game.usagi` over HTTP and writes it to the wasm virtual FS.
+1. Writes the already-prefetched `game.usagi` bytes to the wasm virtual FS
+   (the download itself started at page load, in parallel with the runtime).
 2. Resumes any suspended AudioContext (browsers gate audio behind a user
    gesture).
 3. Calls `Module.callMain([])` to start the game.
