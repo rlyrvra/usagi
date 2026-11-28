@@ -3,13 +3,19 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## Unreleased
+## v1.4.2-zeafy - November 28, 2026
 
-No unreleased changes yet.
+Fixes:
+
+- Web builds no longer stall for 12ms every frame inside raylib's
+  `WindowShouldClose` (which the emscripten backend implements as
+  `emscripten_sleep(12)`), restoring frame-time headroom and cutting input
+  latency on the web target.
 
 ## v1.4.0-zeafy - November 6, 2026
 
 Features:
+
 Multiple Sprite Sheet support (follows the gfx.spr_* signature closely):
 - `gfx.img(name, x, y, alpha)`
 - `gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha)`

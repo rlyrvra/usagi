@@ -1,6 +1,6 @@
 [package]
 name = "usagi"
-version = "1.4.0-dev-zeafy"
+version = "1.4.2-dev-zeafy"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -90,9 +90,15 @@ freetype-rs = { version = "0.38", default-features = false, features = ["bundled
 # Smaller binaries on all targets. Cargo automatically uses panic=unwind
 # for the test profile so `cargo test` is unaffected. Note this does NOT
 # disable `-fwasm-exceptions` on the emscripten target (Rust 1.93+ passes
-# it unconditionally); see `docs/web-build.md`.
+# it unconditionally); see `DEVELOPING.md`'s web build notes.
 [profile.dev]
 panic = "abort"
 
 [profile.release]
 panic = "abort"
+# Thin LTO: lets the Rust FFI wrappers around raylib/Lua inline across
+# crate boundaries without the compile-time blowup of fat LTO (the
+# macOS universal job builds two arches, and the wasm job already pays
+# for raylib's C build). The wasm runtime benefits most, since every
+# avoidable wrapper call costs more there than on native.
+lto = "thin"

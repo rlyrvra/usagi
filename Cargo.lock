@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "usagi"
-version = "1.4.0-dev-zeafy"
+version = "1.4.1-dev-zeafy"
 dependencies = [
  "clap",
  "directories",
