@@ -1,3 +1,4 @@
+# .github/workflows/release.yml (v1.1)
 name: Release
 
 on:
@@ -18,28 +19,45 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `name` doubles as the artifact/cache key and the archive's platform
+        # segment, so the `-luajit` entries line up with
+        # `templates::template_url(..., luajit = true)`.
         include:
           - name: linux-x86_64
             os: ubuntu-22.04
             ext: ""
             archive: tar.gz
+            features: ""
+          - name: linux-x86_64-luajit
+            os: ubuntu-22.04
+            ext: ""
+            archive: tar.gz
+            features: "--no-default-features --features luajit"
           - name: linux-aarch64
             os: ubuntu-22.04-arm
             ext: ""
             archive: tar.gz
-            # Use older OpenGL stack for better Raspberry Pi compat
+            # Older OpenGL stack for Raspberry Pi compat.
             features: "--features gles"
-          # macOS is built separately (build-macos) as a universal
-          # arm64+x86_64 binary via lipo.
+          - name: linux-aarch64-luajit
+            os: ubuntu-22.04-arm
+            ext: ""
+            archive: tar.gz
+            features: "--no-default-features --features luajit,gles"
+          # macOS builds separately (build-macos) as a universal binary.
           - name: windows-x86_64
             os: windows-2022
             ext: ".exe"
             archive: zip
+            features: ""
+          - name: windows-x86_64-luajit
+            os: windows-2022
+            ext: ".exe"
+            archive: zip
+            features: "--no-default-features --features luajit"
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.name }}
@@ -54,8 +72,8 @@ jobs:
             libgles-dev libglvnd-dev libegl-dev
 
       - name: Install Windows zlib for freetype-sys
-        # See ci.yml for context. freetype-sys 0.23.0 bundled build
-        # needs zlib.h on the cl include path.
+        # See ci.yml: freetype-sys 0.23.0's bundled build needs zlib.h on
+        # the cl include path.
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -101,13 +119,16 @@ jobs:
           name: usagi-${{ matrix.name }}
           path: dist/*
 
-  # Universal macOS binary built on one Apple Silicon runner: build both
-  # arches (the `cmake` crate sets CMAKE_OSX_ARCHITECTURES per target, and
-  # `cc` passes -arch, so raylib/Lua/freetype cross-compile), then lipo.
+  # Universal macOS per backend. One backend per job so each still builds
+  # two arches (not four) inside the timeout.
   build-macos:
-    name: build (macos universal)
+    name: build (macos universal, ${{ matrix.backend }})
     runs-on: macos-15
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [lua55, luajit]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -115,18 +136,30 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-macos
+          shared-key: release-macos-${{ matrix.backend }}
+
+      - name: Resolve feature flags
+        id: flags
+        run: |
+          if [ "${{ matrix.backend }}" = "luajit" ]; then
+            echo "cargo=--no-default-features --features luajit" >> "$GITHUB_OUTPUT"
+            echo "suffix=-luajit" >> "$GITHUB_OUTPUT"
+          else
+            echo "cargo=" >> "$GITHUB_OUTPUT"
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build both arches
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
+          cargo build --release --locked ${{ steps.flags.outputs.cargo }} --target aarch64-apple-darwin
+          cargo build --release --locked ${{ steps.flags.outputs.cargo }} --target x86_64-apple-darwin
+
       - name: Lipo into a universal binary
         run: |
           lipo -create -output usagi \
             target/aarch64-apple-darwin/release/usagi \
             target/x86_64-apple-darwin/release/usagi
           chmod +x usagi
-          # Fail loudly if it isn't actually universal.
           archs="$(lipo -archs usagi)"
           echo "archs: $archs"
           case "$archs" in
@@ -143,13 +176,19 @@ jobs:
           mkdir -p staging
           cp usagi UNLICENSE THIRD_PARTY_LICENSES.md staging/
 
-      - name: Package (canonical + compat alias)
+      - name: Package
         run: |
           mkdir -p dist
           ver="${{ steps.ver.outputs.version }}"
-          # Canonical universal artifact, plus a `macos-aarch64` alias so
-          # `usagi update` from pre-universal arm-Mac builds keeps resolving.
-          for name in "macos" "macos-aarch64"; do
+          suffix="${{ steps.flags.outputs.suffix }}"
+          # The `macos-aarch64` alias exists only for pre-universal (<= v1.1.x)
+          # arm-Mac builds running `usagi update`. Those never shipped LuaJIT,
+          # so the alias is Lua 5.5-only.
+          names="macos${suffix}"
+          if [ "${{ matrix.backend }}" = "lua55" ]; then
+            names="$names macos-aarch64"
+          fi
+          for name in $names; do
             archive="usagi-${ver}-${name}.tar.gz"
             tar -czf "dist/$archive" -C staging .
             (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
@@ -157,46 +196,37 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: usagi-macos
+          name: usagi-macos${{ steps.flags.outputs.suffix }}
           path: dist/*
 
+  # One wasm runtime, Lua 5.5. `export --luajit` is a documented no-op for
+  # the web target, so no LuaJIT wasm artifact is published.
   build-web:
     name: build (wasm)
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-emscripten
-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-wasm
-
       - uses: mymindstorm/setup-emsdk@v14
         with:
-          # Pinned: `latest` started shipping a wasm-opt whose --asyncify pass
-          # fails ("__asyncify_get_call_index does not exist") on wasm built
-          # with -fwasm-exceptions. We need both. 5.0.6 is the version
-          # documented as verified in DEVELOPING.md.
+          # Pinned: `latest` shipped a wasm-opt whose --asyncify pass fails
+          # on wasm built with -fwasm-exceptions. We need both.
           version: 5.0.6
           actions-cache-folder: emsdk-cache
-
       - name: Build
         env:
           EMCC_CFLAGS: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -s USE_LIBPNG=1 -s USE_OGG=1 -s USE_VORBIS=1
         run: cargo build --release --locked --target wasm32-unknown-emscripten
-
       - name: Resolve version
         id: ver
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
       - name: Package
-        # Bundle shell.html alongside the wasm runtime so `usagi export
-        # --target wasm` against a downloaded template has every file it
-        # needs without falling back to anywhere else.
         run: |
           mkdir -p dist
           archive="usagi-${{ steps.ver.outputs.version }}-wasm.tar.gz"
@@ -206,7 +236,6 @@ jobs:
             -C target/wasm32-unknown-emscripten/release \
             usagi.js usagi.wasm shell.html UNLICENSE THIRD_PARTY_LICENSES.md
           (cd dist && (sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive") > "$archive.sha256")
-
       - uses: actions/upload-artifact@v4
         with:
           name: usagi-wasm
@@ -221,14 +250,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: false
-          # Created as a draft so the release can be reviewed (notes, attached
-          # archives) before going public.
           draft: true
-          # Tags with a hyphen (e.g. v0.1.0-dev.1) follow semver prerelease
-          # convention and are flagged as such on GitHub.
+          # v1.5.0 carries no hyphen, so this publishes as a full release.
+          # The -zeafy fork suffix lives in core::version::DISPLAY only.
           prerelease: ${{ contains(github.ref_name, '-') }}

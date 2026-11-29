@@ -1,0 +1,87 @@
+//! session/reset.rs (v1.0)
+//!
+//! Hard reset (F5 / Ctrl+R / Cmd+R, pause-menu Reset Game) and Lua-registered
+//! menu-item callbacks.
+//!
+//! Reset rebuilds the whole Lua VM, so no script state survives — globals and
+//! `package.loaded` alike, including mutated require tables that a bare
+//! `_init` re-run would leave behind. Effects clear *before* `_init` so fresh
+//! init-time effect calls stick and a long prior hitstop can't freeze the new
+//! run. Menu-item callbacks drain against the old VM before it drops.
+//!
+//! `fire_menu_item` releases the store borrow before calling into Lua: the
+//! callback may itself register or clear items.
+
+use super::Session;
+use crate::core::assets::load_script;
+use crate::core::lua::{new_lua, record_err};
+use mlua::prelude::*;
+
+impl Session {
+    pub(super) fn reset_game(&mut self) {
+        self.pause.close();
+        self.effects.borrow_mut().reset();
+        crate::features::menu_items::drain_into_lua(&self.menu_items, &self.lua);
+        let lua = new_lua();
+        if let Err(e) = self.install_apis(&lua) {
+            let msg = format!("reset: {e}");
+            crate::msg::err!("{msg}");
+            self.last_error = Some(msg);
+            return;
+        }
+        self.last_error = None;
+        let loaded = load_script(&lua, self.vfs.as_ref());
+        record_err(&mut self.last_error, "reset load", loaded);
+        self.lua = lua;
+        match self.lua.globals().get::<LuaTable>("usagi") {
+            Ok(t) => self.usagi_tbl = t,
+            Err(e) => {
+                let msg = format!("reset: {e}");
+                crate::msg::err!("{msg}");
+                self.last_error = Some(msg);
+                return;
+            }
+        }
+        self.update = self.lua.globals().get("_update").ok();
+        self.draw = self.lua.globals().get("_draw").ok();
+        if let Ok(init) = self.lua.globals().get::<LuaFunction>("_init") {
+            record_err(&mut self.last_error, "_init", init.call::<()>(()));
+        }
+        if self.last_error.is_none() {
+            crate::msg::info!("reset");
+        }
+    }
+
+    /// Invokes a registered callback by index, then closes the menu unless the
+    /// callback returned Lua `true`. Lookup failures and callback errors log
+    /// like `_update` / `_draw` errors; a broken callback can't crash the engine.
+    pub(super) fn fire_menu_item(&mut self, idx: usize) {
+        let key = {
+            let items = self.menu_items.borrow();
+            let Some(item) = items.get(idx) else {
+                crate::msg::warn!("menu_item: index {idx} out of range, ignoring");
+                return;
+            };
+            match self.lua.registry_value::<LuaFunction>(&item.callback) {
+                Ok(f) => f,
+                Err(e) => {
+                    crate::msg::err!("menu_item callback lookup: {e}");
+                    return;
+                }
+            }
+        };
+        let stay_open = match key.call::<LuaValue>(()) {
+            Ok(LuaValue::Boolean(true)) => true,
+            Ok(_) => false,
+            Err(e) => {
+                let msg = format!("menu_item callback: {e}");
+                crate::msg::err!("{msg}");
+                self.last_error = Some(msg);
+                false
+            }
+        };
+        if !stay_open {
+            self.pause.close();
+        }
+    }
+}

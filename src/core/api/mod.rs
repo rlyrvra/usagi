@@ -1,0 +1,152 @@
+//! core/api/mod.rs (v3.3)
+//!
+//! Static Lua API: installs the `gfx`, `input`, `sfx`, `music`, `usagi`, and
+//! `util` tables with their constants. Persistent registrations live in the
+//! sibling domain modules; the gfx family lands there in Phase 13c/13d.
+//!
+//! Invariants:
+//! - `wrap` validates arguments in Lua so a bad call raises a Lua error that
+//!   unwinds through Lua/C frames only. Returning `Err` from a typed Rust
+//!   callback re-raises via `lua_error` across Rust frames, which aborts on
+//!   Windows MSVC. `fallible` does the same for `(value, err_message)` returns.
+//! - `types.len()` must equal the raw closure's arity. A short list lets nil
+//!   reach mlua's converter and trip that same abort path.
+//! - String parameters take `LuaString` + `to_string_lossy`, never `String`.
+//! - `install_wrap_helper` runs before any registration; `setup_api` calls it.
+
+pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
+use crate::core::config::{DEFAULT_SPRITE_SIZE, Resolution};
+use crate::core::input::{
+    ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
+    ACTION_LEFT, ACTION_RIGHT, ACTION_UP, KEY_TABLE, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT,
+};
+use mlua::prelude::*;
+
+pub mod data;
+pub mod effect;
+pub mod gfx;
+pub mod input;
+pub mod music;
+pub mod shader;
+pub mod sfx;
+pub mod usagi;
+
+pub use data::register_data_api;
+pub use shader::register_shader_api;
+
+/// Build target exposed as `usagi.PLATFORM`. Mirrors the export targets;
+/// anything else (BSDs, exotic Unixes) reports "unknown" rather than
+/// masquerading as Linux.
+pub fn current_platform() -> &'static str {
+    if cfg!(target_os = "emscripten") {
+        "web"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "unknown"
+    }
+}
+
+/// Installs the Lua-facing globals and their constants. Function members that
+/// need frame-local state are registered by the session loop instead.
+pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
+    install_wrap_helper(lua)?;
+    let gfx = lua.create_table()?;
+    // Color slots are 1-based, matching `gfx.spr` and Lua arrays. Slot 0 is
+    // COLOR_TRUE_WHITE: pure (255,255,255) regardless of the active palette,
+    // and the identity tint for the `*_ex` draws (Pico-8's COLOR_WHITE is
+    // 255,241,232 and shifts sprite colors slightly).
+    gfx.set("COLOR_TRUE_WHITE", 0)?;
+    gfx.set("COLOR_BLACK", 1)?;
+    gfx.set("COLOR_DARK_BLUE", 2)?;
+    gfx.set("COLOR_DARK_PURPLE", 3)?;
+    gfx.set("COLOR_DARK_GREEN", 4)?;
+    gfx.set("COLOR_BROWN", 5)?;
+    gfx.set("COLOR_DARK_GRAY", 6)?;
+    gfx.set("COLOR_LIGHT_GRAY", 7)?;
+    gfx.set("COLOR_WHITE", 8)?;
+    gfx.set("COLOR_RED", 9)?;
+    gfx.set("COLOR_ORANGE", 10)?;
+    gfx.set("COLOR_YELLOW", 11)?;
+    gfx.set("COLOR_GREEN", 12)?;
+    gfx.set("COLOR_BLUE", 13)?;
+    gfx.set("COLOR_INDIGO", 14)?;
+    gfx.set("COLOR_PINK", 15)?;
+    gfx.set("COLOR_PEACH", 16)?;
+    lua.globals().set("gfx", gfx)?;
+
+    let input = lua.create_table()?;
+    input.set("LEFT", ACTION_LEFT)?;
+    input.set("RIGHT", ACTION_RIGHT)?;
+    input.set("UP", ACTION_UP)?;
+    input.set("DOWN", ACTION_DOWN)?;
+    input.set("BTN1", ACTION_BTN1)?;
+    input.set("BTN2", ACTION_BTN2)?;
+    input.set("BTN3", ACTION_BTN3)?;
+    input.set("BTN4", ACTION_BTN4)?;
+    input.set("BTN5", ACTION_BTN5)?;
+    input.set("BTN6", ACTION_BTN6)?;
+    input.set("MOUSE_LEFT", MOUSE_LEFT)?;
+    input.set("MOUSE_RIGHT", MOUSE_RIGHT)?;
+    input.set("MOUSE_MIDDLE", MOUSE_MIDDLE)?;
+    // Direct keyboard constants: the escape hatch that bypasses keymap and
+    // gamepad. See `KEY_TABLE` in `crate::input`.
+    for (name, key) in KEY_TABLE {
+        input.set(*name, *key as i32 as u32)?;
+    }
+    input.set(
+        "SOURCE_KEYBOARD",
+        crate::core::input::InputSource::Keyboard.as_str(),
+    )?;
+    input.set(
+        "SOURCE_GAMEPAD",
+        crate::core::input::InputSource::Gamepad.as_str(),
+    )?;
+    lua.globals().set("input", input)?;
+
+    let sfx = lua.create_table()?;
+    lua.globals().set("sfx", sfx)?;
+    let music = lua.create_table()?;
+    lua.globals().set("music", music)?;
+
+    // `usagi` holds engine-level info, not the per-domain APIs.
+    let usagi = lua.create_table()?;
+    // Seeded with engine defaults so headless callers see sane values; the
+    // session rewrites them from the resolved config before `_init`.
+    usagi.set("GAME_W", Resolution::DEFAULT.w)?;
+    usagi.set("GAME_H", Resolution::DEFAULT.h)?;
+    usagi.set("SPRITE_SIZE", DEFAULT_SPRITE_SIZE)?;
+    usagi.set("PLATFORM", current_platform())?;
+    usagi.set("IS_DEV", dev)?;
+    usagi.set("IS_RELEASE", !dev)?;
+    // Wall-clock seconds since session start. Updated per frame; does not
+    // reset on F5.
+    usagi.set("elapsed", 0.0_f64)?;
+    // Stubbed here; the session replaces it once the user font is loaded.
+    usagi.set(
+        "measure_text",
+        lua.create_function(|_, _s: LuaString| Ok((0i32, 0i32)))?,
+    )?;
+    // Pure-Lua pretty-printer, kept in runtime/ so it can be forked or
+    // overridden at the script level. Returns the function directly.
+    let dump_fn: LuaFunction = lua
+        .load(include_str!("../../../runtime/usagi.lua"))
+        .set_name("usagi/usagi.lua")
+        .eval()?;
+    usagi.set("dump", dump_fn)?;
+    lua.globals().set("usagi", usagi)?;
+
+    // Pure-Lua stdlib, loaded here so it reaches user callbacks and headless
+    // callers alike. Source lives in runtime/util.lua for forkability.
+    let util_src = include_str!("../../../runtime/util.lua");
+    let util_table: LuaTable = lua.load(util_src).set_name("usagi/util.lua").eval()?;
+    lua.globals().set("util", util_table)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

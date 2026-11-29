@@ -1,0 +1,112 @@
+//! core/api/gfx/mod.rs (v1.1)
+//!
+//! The `gfx` Lua surface, split by concern: `query` (CPU pixel readers and image
+//! metadata), `shape` (clear + geometric draws), `text`, `draw` (sprite/image),
+//! and `swap` (palette-swapped copies).
+//!
+//! Draw closures reach the frame's render target through
+//! `core::draw_context::with_draw`; outside `_draw` that raises a catchable Lua
+//! error. Readers touch CPU mirrors only, so they work from `_init`.
+//!
+//! Invariants:
+//! - `wrap`'s type list covers the required args; optional trailing alpha is
+//!   left to mlua's `Option` conversion.
+//! - Palette slot 0 is true white, the identity tint; `tinted` scales alpha only.
+//! - Recolor views are non-owning and must be drawn within the frame.
+//! - The helpers below are private to this module. The concern files reach them
+//!   through descendant-module privacy, so no visibility widening is needed.
+
+use crate::core::assets::{SpriteLibrary, SpriteSheet};
+use crate::core::palette::color;
+use crate::core::pixels::Pixels;
+use crate::core::recolor::{RecolorCache, SwapMap};
+use mlua::prelude::*;
+use sola_raylib::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+mod draw;
+mod query;
+mod shape;
+mod swap;
+mod text;
+
+/// Shared handles the gfx registrations close over. Bundled so the registration
+/// signatures stay under clippy's arity threshold.
+pub(crate) struct GfxCtx<'a> {
+    pub sprites: &'a Rc<RefCell<SpriteSheet>>,
+    pub images: &'a Rc<RefCell<SpriteLibrary>>,
+    pub recolor: &'a Rc<RefCell<RecolorCache>>,
+    pub screen_pixels: &'a Rc<RefCell<Option<Pixels>>>,
+    pub screen_px_used: &'a Rc<Cell<bool>>,
+    pub last_clear: &'a Rc<Cell<i32>>,
+    pub thread: &'a RaylibThread,
+    pub font: &'static Font,
+    pub sprite_size: i32,
+}
+
+/// Registers the whole `gfx` surface. Each concern owns its own closures.
+pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
+    query::register(lua, gfx_tbl, ctx)?;
+    shape::register(lua, gfx_tbl, ctx)?;
+    text::register(lua, gfx_tbl, ctx)?;
+    draw::register(lua, gfx_tbl, ctx)?;
+    swap::register(lua, gfx_tbl, ctx)?;
+    Ok(())
+}
+
+/// Multiplies a 0..1 alpha into a palette color's alpha channel. Clamped so an
+/// out-of-range value can't push the byte arithmetic out of u8 range.
+fn tinted(tint_idx: i32, alpha: f32) -> Color {
+    let mut c = color(tint_idx);
+    c.a = (c.a as f32 * alpha.clamp(0.0, 1.0)) as u8;
+    c
+}
+
+/// Resolves the optional trailing alpha (0..1, `nil` = opaque) shared by every
+/// gfx draw, so opacity is a uniform trailing param across the surface.
+fn shape_color(idx: i32, alpha: Option<f32>) -> Color {
+    match alpha {
+        Some(a) => tinted(idx, a),
+        None => color(idx),
+    }
+}
+
+/// 1-based sprite index → `(col, row, cell)` on the loaded sheet. `None` for
+/// out-of-range or no sheet.
+fn cell_for(tex: &Texture2D, idx: i32, cell: i32) -> Option<(i32, i32, i32)> {
+    if idx < 1 || cell < 1 {
+        return None;
+    }
+    let cols = tex.width / cell;
+    if cols <= 0 {
+        return None;
+    }
+    let idx0 = idx - 1;
+    let col = idx0 % cols;
+    let row = idx0 / cols;
+    if row * cell >= tex.height {
+        return None;
+    }
+    Some((col, row, cell))
+}
+
+/// Lua `{[from_slot]=to_slot}` → deterministic `BTreeMap`. Integer keys and
+/// values are required; a bad pair raises through wrap's Lua error path rather
+/// than silently no-opping. An empty table is valid (plain draw).
+fn parse_swaps(tbl: &LuaTable) -> LuaResult<SwapMap> {
+    let mut map = SwapMap::new();
+    for pair in tbl.pairs::<i32, i32>() {
+        let (from, to) = pair?;
+        map.insert(from, to);
+    }
+    Ok(map)
+}
+
+/// `(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation_rad, tint, alpha)`.
+type SsprExArgs = (
+    f32, f32, f32, f32, f32, f32, f32, f32, bool, bool, f32, i32, f32,
+);
+
+/// `(idx, x, y, flip_x, flip_y, rotation_rad, tint, alpha)`.
+type SprExArgs = (i32, f32, f32, bool, bool, f32, i32, f32);

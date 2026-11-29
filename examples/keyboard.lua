@@ -96,7 +96,7 @@ local function draw_key(k)
     label_color = gfx.COLOR_WHITE
   end
   local mw, mh = usagi.measure_text(k.label)
-  gfx.text(k.label, k.x + (k.w - mw) // 2, k.y + (k.h - mh) // 2, label_color)
+    gfx.text(k.label, k.x + math.floor((k.w - mw) / 2), k.y + math.floor((k.h - mh) / 2), label_color)
 end
 
 function _draw(_dt)

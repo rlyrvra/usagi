@@ -1,0 +1,347 @@
+//! session/frame.rs (v1.0)
+//!
+//! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
+//! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
+//! sample + swallow, axis snapshot, cursor, elapsed, music, update/draw, shader
+//! drain, recorder, pixel snapshot, blit + overlays, diagnostics.
+//!
+//! Ordering is load-bearing:
+//! - The swallow mask is captured while the pause menu is open or just closed
+//!   and applied before the snapshot reaches Lua, so a menu-exit press never
+//!   leaks into `_update`.
+//! - `axis_edges.snapshot` runs *after* this frame's pressed/released reads.
+//! - Effects tick with real dt; only `_update` sees scaled dt, and hitstop gates
+//!   it entirely. `_draw` always runs, including under pause and focus loss.
+//! - Shader requests drain after `_draw`, before the blit. The recorder and the
+//!   pixel snapshot read the finished RT; the blit is last.
+//!
+//! Never call `window_should_close` on emscripten: raylib's web backend
+//! implements it as `emscripten_sleep(12)`, burning most of a 60 Hz budget and
+//! making this frame an Asyncify suspension ancestor. The browser owns window
+//! lifecycle; quit flows through the explicit flags.
+//!
+//! `run_draw` enters texture mode, then hands the borrow to the persistent gfx
+//! closures through `DrawScope`. The guard drops before the overlay draws touch
+//! the handle directly, so no stale pointer outlives the Lua call.
+//!
+//! Shake moves only the blit's destination rect, never the RT contents, so the
+//! error overlay stays steady. It is suppressed while the pause menu is open.
+
+use super::Session;
+use super::helpers::{begin_rt_blend, end_rt_blend};
+use crate::core::input;
+use crate::core::lua::record_err;
+use crate::core::palette::color;
+use crate::core::platform::render::{draw_error_overlay, draw_render_target, game_view_transform};
+use sola_raylib::prelude::*;
+
+/// Cap per-frame dt so a stalled loop (backgrounded tab, laptop sleep, debugger
+/// pause) resumes with one normal step instead of a huge jump.
+const MAX_FRAME_DT: f32 = 0.1;
+
+impl Session {
+    /// Runs a single frame. Returns false when the session should stop; on web
+    /// the return value is ignored, since the browser owns the loop's lifetime.
+    pub(super) fn frame(&mut self) -> bool {
+        // Web: see header — window_should_close sleeps.
+        #[cfg(not(target_os = "emscripten"))]
+        let window_closed = self.rl.window_should_close();
+        #[cfg(target_os = "emscripten")]
+        let window_closed = false;
+        if window_closed || self.should_quit || self.lua_quit_requested.get() {
+            return false;
+        }
+        self.gamepad_probe.poll(&self.rl);
+        if self.reload {
+            self.maybe_reload_assets();
+        }
+        self.recolor.borrow_mut().tick();
+        self.apply_lua_fullscreen_request();
+        self.handle_global_shortcuts();
+        let dt = self.rl.get_frame_time().min(MAX_FRAME_DT);
+        let focused = self.rl.is_window_focused();
+        if self.config.pause_on_focus_lost {
+            if !focused {
+                if !self.pause.open && !self.focus_paused {
+                    self.focus_paused = true;
+                    self.music.borrow_mut().pause();
+                }
+            } else if self.focus_paused {
+                self.focus_paused = false;
+                if !self.pause.open {
+                    self.music.borrow_mut().resume();
+                }
+            }
+        } else if self.focus_paused {
+            // Config disabled mid-session is unlikely, but recover cleanly.
+            self.focus_paused = false;
+            if !self.pause.open {
+                self.music.borrow_mut().resume();
+            }
+        }
+        if self.config.pause_menu {
+            // Labels are only read while the overlay is open, so skip the
+            // per-frame clones during ordinary gameplay.
+            let menu_labels = if self.pause.open {
+                crate::features::menu_items::snapshot_labels(&self.menu_items)
+            } else {
+                Vec::new()
+            };
+            let pause_action = self.pause.update(
+                &mut self.rl,
+                crate::features::pause::PauseFrame {
+                    settings: &self.settings,
+                    maps: crate::features::pause::Maps {
+                        keymap: &self.keymap,
+                        pad_map: &self.pad_map,
+                    },
+                    menu_items: &menu_labels,
+                },
+                &self.axis_edges,
+                dt,
+            );
+            if let Some(action) = pause_action {
+                self.apply_pause_action(action);
+            }
+        }
+        if self.should_quit {
+            return false;
+        }
+        let screen_w = self.rl.get_screen_width();
+        let screen_h = self.rl.get_screen_height();
+        let fps = self.rl.get_fps();
+        // One-shot display/scaling diagnostic, logged once the window size has
+        // settled rather than during setup.
+        if !self.display_logged && self.elapsed > 0.05 {
+            self.display_logged = true;
+            let res = self.config.resolution;
+            let dpi = self.rl.get_window_scale_dpi();
+            let (fit, _, _) = game_view_transform(
+                screen_w,
+                screen_h,
+                res,
+                self.config.pixel_perfect,
+                self.settings.rotation,
+            );
+            crate::msg::info!(
+                "display: game {}x{}, window {}x{} logical, {}x{} framebuffer, dpi {:.2}x{:.2}, pixel_perfect {}, fit {}x",
+                res.w as i32,
+                res.h as i32,
+                screen_w,
+                screen_h,
+                self.rl.get_render_width(),
+                self.rl.get_render_height(),
+                dpi.x,
+                dpi.y,
+                self.config.pixel_perfect,
+                fit,
+            );
+        }
+        let prior_state = self.input_bridge.state.get();
+        let mut sampled = input::InputState::sample(
+            &self.rl,
+            input::SampleConfig {
+                res: self.config.resolution,
+                pixel_perfect: self.config.pixel_perfect,
+                rotation: self.settings.rotation,
+            },
+            input::SampleContext {
+                keymap: &self.keymap,
+                pad_map: &self.pad_map,
+                axes: &self.axis_edges,
+                prior_source: prior_state.last_source(),
+                prior_pad: prior_state.last_pad(),
+            },
+        );
+        let capture_swallow = self.pause.open || self.pause.just_closed();
+        self.input_swallow.update(&sampled, capture_swallow);
+        self.input_swallow.apply(&mut sampled);
+        self.input_bridge.state.set(sampled);
+        // After this frame's pressed/released reads.
+        self.axis_edges.snapshot(&self.rl);
+        // Deferred from Lua; applied while `&mut rl` is free of the RT borrow.
+        if let Some(visible) = self.input_bridge.pending_cursor.take() {
+            input::set_mouse_visible(&mut self.rl, visible);
+        }
+        // Best-effort mirror: a script that clobbered `usagi` must not tear down
+        // the session.
+        self.elapsed += dt as f64;
+        let _ = self.usagi_tbl.set("elapsed", self.elapsed);
+        if self.pause.just_opened() {
+            self.music.borrow_mut().pause();
+        }
+        if self.pause.just_closed() && !self.focus_paused {
+            self.music.borrow_mut().resume();
+        }
+        self.music.borrow_mut().update();
+        if self.pause.open {
+            self.run_draw(dt, fps);
+            self.draw_paused();
+        } else if self.focus_paused {
+            self.run_draw(dt, fps);
+        } else {
+            self.effects.borrow_mut().tick(dt);
+            let frozen = self.effects.borrow().frozen();
+            let scaled_dt = dt * self.effects.borrow().time_scale();
+            if !frozen {
+                self.run_update(scaled_dt);
+            }
+            self.run_draw(dt, fps);
+        }
+        self.shader
+            .borrow_mut()
+            .apply_pending(&mut self.rl, &self.thread, self.vfs.as_ref());
+        #[cfg(not(target_os = "emscripten"))]
+        if self.is_recorder_enabled() {
+            self.recorder
+                .capture(&self.rt, dt, self.config.resolution, self.config.gif_length);
+        }
+        // Latched by the first `gfx.get_px`; reads reflect the previous
+        // completed frame, and games that never read pixels pay nothing.
+        if self.screen_px_used.get() {
+            *self.screen_pixels.borrow_mut() =
+                crate::core::pixels::Pixels::from_render_texture(&self.rt);
+        }
+        self.blit_and_overlay(screen_w, screen_h);
+        self.diag.record(dt, &self.lua);
+        true
+    }
+
+    /// Pause overlay onto the RT, after `_draw`. The destructure keeps the
+    /// borrow split local.
+    fn draw_paused(&mut self) {
+        let family = self.input_bridge.state.get().gamepad_family();
+        let last_source = self.input_bridge.state.get().last_source();
+        let res = self.config.resolution;
+        let Self {
+            rl,
+            thread,
+            rt,
+            pause,
+            font,
+            settings,
+            keymap,
+            pad_map,
+            menu_items,
+            ..
+        } = self;
+        let menu_labels = crate::features::menu_items::snapshot_labels(menu_items);
+        let mut d_rt = rl.begin_texture_mode(thread, rt);
+        let frame = crate::features::pause::PauseFrame {
+            settings,
+            maps: crate::features::pause::Maps { keymap, pad_map },
+            menu_items: &menu_labels,
+        };
+        pause.draw(&mut d_rt, font, frame, family, last_source, res);
+    }
+
+    fn run_update(&mut self, dt: f32) {
+        let Self {
+            update, last_error, ..
+        } = self;
+        let Some(update_fn) = update.as_ref() else {
+            return;
+        };
+        record_err(last_error, "_update", update_fn.call::<()>(dt));
+    }
+
+    fn run_draw(&mut self, dt: f32, fps: u32) {
+        let flash_overlay = self.effects.borrow().flash_overlay();
+        let res = self.config.resolution;
+        let Self {
+            rl,
+            thread,
+            rt,
+            draw,
+            last_error,
+            show_fps,
+            font,
+            ..
+        } = self;
+        let mut d_rt = rl.begin_texture_mode(thread, rt);
+        begin_rt_blend();
+        let draw_ptr = &mut d_rt as *mut _ as *mut _;
+        {
+            let _guard = crate::core::draw_context::DrawScope::set(draw_ptr);
+            if let Some(draw_fn) = draw.as_ref() {
+                record_err(last_error, "_draw", draw_fn.call::<()>(dt));
+            }
+        }
+        // Overlay draws bypass the guard: no Lua closure can run here.
+        if let Some((idx, alpha)) = flash_overlay {
+            let mut c = color(idx);
+            c.a = alpha;
+            d_rt.draw_rectangle(0, 0, res.w as i32, res.h as i32, c);
+        }
+        if *show_fps {
+            d_rt.draw_text_ex(
+                font,
+                &format!("FPS: {}", fps),
+                Vector2::new(0.0, 0.0),
+                crate::core::assets::font::MONOGRAM_SIZE as f32,
+                0.0,
+                Color::GREEN,
+            );
+        }
+        end_rt_blend();
+    }
+
+    /// Blits the game RT to the window over a true-black background, then draws
+    /// the error overlay outside the shader scope so it isn't warped.
+    fn blit_and_overlay(&mut self, screen_w: i32, screen_h: i32) {
+        let shake = if self.pause.open {
+            (0.0, 0.0)
+        } else {
+            self.effects.borrow_mut().shake_offset()
+        };
+        let mut d = self.rl.begin_drawing(&self.thread);
+        d.clear_background(Color::BLACK);
+        let res = self.config.resolution;
+        let rotation = self.settings.rotation;
+        // Fill the unshaken viewport with the last `gfx.clear` color so the
+        // strips exposed by the shifted RT read as the game's background.
+        // Letterbox bars stay black.
+        if shake != (0.0, 0.0) {
+            let (scale, top_left_x, top_left_y) =
+                game_view_transform(screen_w, screen_h, res, self.config.pixel_perfect, rotation);
+            let (foot_w, foot_h) = crate::core::platform::render::footprint(res, scale, rotation);
+            d.draw_rectangle(
+                top_left_x as i32,
+                top_left_y as i32,
+                foot_w as i32,
+                foot_h as i32,
+                color(self.last_clear.get()),
+            );
+        }
+        {
+            let mut sm = self.shader.borrow_mut();
+            if let Some(shader) = sm.active_shader_mut() {
+                let mut s = d.begin_shader_mode(shader);
+                draw_render_target(
+                    &mut s,
+                    &mut self.rt,
+                    screen_w,
+                    screen_h,
+                    res,
+                    self.config.pixel_perfect,
+                    shake,
+                    rotation,
+                );
+            } else {
+                draw_render_target(
+                    &mut d,
+                    &mut self.rt,
+                    screen_w,
+                    screen_h,
+                    res,
+                    self.config.pixel_perfect,
+                    shake,
+                    rotation,
+                );
+            }
+        }
+        if let Some(ref err) = self.last_error {
+            draw_error_overlay(&mut d, self.font, err, screen_w, screen_h);
+        }
+    }
+}

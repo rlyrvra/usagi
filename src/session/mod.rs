@@ -1,0 +1,369 @@
+//! session/mod.rs (v2.5)
+//!
+//! The `Session` struct and the loop entry points. Concerns live in sibling
+//! modules: lifecycle (boot + API install), frame (one frame), reload, reset,
+//! shortcuts, actions, helpers.
+//!
+//! State lives on `Session` so frames drive identically on native (a
+//! `while session.frame() {}` loop) and on emscripten (handing the struct to
+//! `emscripten_set_main_loop_arg`, which yields to the browser between
+//! frames). Avoiding a blocking native loop on emscripten is what lets us
+//! drop ASYNCIFY entirely.
+//!
+//! Field order is drop order: GPU resources (`rt`, `sprites`, `images`,
+//! `recolor`, `shader`) must precede `thread` / `rl`, or `CloseWindow` kills
+//! the GL context before the textures unload.
+
+use crate::core::api::input::InputBridge;
+use crate::core::lua::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE};
+use crate::assets::{MusicLibrary, SfxLibrary, SpriteLibrary, SpriteSheet};
+#[cfg(not(target_os = "emscripten"))]
+use crate::capture::Recorder;
+use crate::effect::Effects;
+use crate::input;
+use crate::pause::PauseMenu;
+use crate::recolor::RecolorCache;
+use crate::shader::ShaderManager;
+use crate::vfs::VirtualFs;
+
+use mlua::prelude::*;
+use sola_raylib::prelude::*;
+use std::rc::Rc;
+use std::time::SystemTime;
+
+mod actions;
+mod frame;
+mod helpers;
+mod lifecycle;
+mod reload;
+mod reset;
+mod shortcuts;
+
+use crate::config::Config;
+
+/// Reads project config from the live session Lua VM plus text sources
+/// (frontmatter + `usagi.conf`) on `vfs`. Errors flow into `last_error`
+/// for the on-screen overlay; missing fields fall back to defaults. The
+/// boot path uses `Config::read_text_sources` + `resolve` directly to
+/// avoid re-parsing; this wrapper is used by the tests.
+#[cfg(test)]
+fn read_config(lua: &Lua, vfs: Option<&dyn VirtualFs>, last_error: &mut Option<String>) -> Config {
+    let text = match vfs {
+        Some(v) => Config::read_text_sources(v, true),
+        None => Default::default(),
+    };
+    Config::resolve(lua, &text, Some(last_error))
+}
+
+/// All long-lived session state. Constructed once, frame() called once per
+/// iteration. Owning everything (rather than holding references) lets us
+/// pass a stable pointer to emscripten_set_main_loop_arg.
+///
+/// Field order matters: structs drop fields in declaration order, so GPU
+/// resources (`rt`, `sprites`) must come before `rl`. Otherwise `rl`'s
+/// `Drop` calls `CloseWindow` first, killing the GL context, and the
+/// subsequent texture unloads segfault.
+struct Session {
+    // GPU resources: dropped first, while the GL context is still alive.
+    rt: RenderTexture2D,
+    sprites: Rc<std::cell::RefCell<SpriteSheet>>,
+    images: Rc<std::cell::RefCell<SpriteLibrary>>,
+    /// Recolored sprite / image copies. Owns `Texture2D`s, so it lives
+    /// in the pre-`rl` block with `rt` / `sprites` / `images`. `Rc<RefCell>`
+    /// so the persistent `gfx.*_swapped` closures share it with the session.
+    recolor: Rc<std::cell::RefCell<RecolorCache>>,
+    /// Owns the active post-process `Shader` (a GPU resource) so its
+    /// `Drop` (UnloadShader) runs while the GL context is still alive.
+    /// Must come before `rl` for the same reason `rt` does.
+    shader: Rc<std::cell::RefCell<ShaderManager>>,
+    /// Bundled monogram font. Used for all engine UI overlays
+    /// (FPS, pause menu, error overlay) so layout
+    /// doesn't break when the user supplies an unusually-sized custom
+    /// font. Leaked to `'static` so closures can hold it; reclaimed at
+    /// process exit.
+    font: &'static Font,
+    /// Font used by the Lua-facing text APIs (`gfx.text`,
+    /// `gfx.text_ex`, `usagi.measure_text`). Points at the user's
+    /// `font.png` if present at project root; otherwise aliases
+    /// `font` so Lua code still renders.
+    user_font: &'static Font,
+
+    lua: Lua,
+    usagi_tbl: LuaTable,
+    update: Option<LuaFunction>,
+    draw: Option<LuaFunction>,
+
+    /// CPU snapshot of the most recently rendered frame, refreshed at
+    /// the end of every `frame()` and read by `gfx.get_px(x, y)` in the
+    /// next tick's `_update` and `_draw`. `None` on the first frame;
+    /// `gfx.get_px` returns `nil` until the first snapshot exists.
+    screen_pixels: Rc<std::cell::RefCell<Option<crate::pixels::Pixels>>>,
+
+    /// Latched true the first time a game calls `gfx.get_px`. The
+    /// per-frame screen snapshot reads the render target back from the
+    /// GPU, which is slow on web. This makes it so that only games that
+    /// use `gfx.get_px` read the render target from GPU to CPU.
+    screen_px_used: Rc<std::cell::Cell<bool>>,
+
+    /// `audio` is leaked to give it a `'static` lifetime so `Sound<'static>`
+    /// can be stored alongside it in the same struct without self-reference
+    /// pain. The audio device lives for program lifetime anyway; this is
+    /// not a real leak (process exit reclaims it).
+    audio: Option<&'static RaylibAudio>,
+    /// Shared sfx library. `Rc<RefCell>` lets persistent `sfx.*` closures
+    /// be registered once at startup (callable from `_init`) and allows
+    /// hot-reload to replace contents.
+    sfx: Rc<std::cell::RefCell<SfxLibrary<'static>>>,
+    /// `MusicLibrary` mutates on play/loop/stop/pause/update, so it
+    /// lives behind an `Rc<RefCell>`. The session and the Lua-side
+    /// `music.*` closures both hold an `Rc`, which lets the closures
+    /// be registered once at startup (callable from `_init`) instead
+    /// of being scoped per-frame like draw closures.
+    music: Rc<std::cell::RefCell<MusicLibrary<'static>>>,
+
+    last_error: Option<String>,
+    last_modified: Option<SystemTime>,
+    /// Newest mtime across `data/` at the last reload check. A change
+    /// pokes the same script-reload path as a `.lua` save, so top-level
+    /// `usagi.read_json` / `usagi.read_text` calls re-execute with
+    /// fresh bytes. None on bundle-backed vfs or when the project has
+    /// no `data/` dir.
+    last_data_mtime: Option<SystemTime>,
+    /// mtime of `palette.png` at the last load, for hot-reload
+    /// detection. None when the project has no palette.png (or the
+    /// backend has no mtimes, e.g. bundled games).
+    palette_mtime: Option<SystemTime>,
+    show_fps: bool,
+    /// One-shot guard for the display/scaling diagnostic, logged on the first
+    /// frame (after the window size settles) rather than during setup.
+    display_logged: bool,
+    config: Config,
+
+    /// Wall-clock seconds since the session started. Mirrored into the
+    /// `usagi.elapsed` Lua field at the start of each frame, before
+    /// `_update`. f64 to avoid f32 precision drift over hour-long runs.
+    elapsed: f64,
+
+    /// Engine-level juice state (hitstop, screen shake, flash, slow_mo)
+    /// driven by the `effect.*` Lua API. Decayed once per frame in
+    /// `frame()` (gated on the pause overlay being closed), then read
+    /// from the update gate, dt scaler, blit, and post-draw overlay.
+    effects: Rc<std::cell::RefCell<Effects>>,
+
+    /// Most recent palette index passed to `gfx.clear`. Read by the
+    /// blit when shake is active so the strips exposed at the edges
+    /// of the shifted RT are filled with the game's bg color rather
+    /// than letterbox black. Defaults to 0 (black) so a game that
+    /// never calls `gfx.clear` gets the prior behavior. `Rc<Cell>`
+    /// so the persistent `gfx.clear` closure shares it with the session.
+    last_clear: Rc<std::cell::Cell<i32>>,
+
+    /// Engine-level pause overlay. While `pause.open` is true, `_update`
+    /// is skipped but `_draw` still runs each frame; the pause overlay
+    /// renders on top of whatever `_draw` produced. The current music track
+    /// is paused on menu open and resumed on close.
+    pause: PauseMenu,
+    /// Shared cells backing the Lua `input.*` API: the latest input
+    /// snapshot, current cursor visibility, and any pending visibility
+    /// toggle that the frame loop needs to apply via `&mut rl`.
+    input_bridge: InputBridge,
+    /// Logs gamepad connect / disconnect / hot-swap events so the
+    /// player can see what the engine sees. Useful when face buttons
+    /// feel wrong: the printed name is the only knob
+    /// `GamepadFamily::detect` reads, so a name that doesn't contain
+    /// any of the Nintendo / PlayStation substrings gets the Xbox
+    /// fallback layout.
+    gamepad_probe: input::GamepadProbe,
+    /// Per-frame snapshot of analog-stick axis values, consumed by
+    /// `action_pressed` / `action_released` so menus can be navigated
+    /// with the stick (edge-detected, just like the d-pad).
+    axis_edges: input::AxisEdgeTracker,
+    /// Mask of inputs the player was holding while the pause menu was
+    /// open or as it closed. Suppressed from the Lua-facing
+    /// `InputState` until each release, so a BTN1/BTN2 press that
+    /// exits the menu doesn't fire in `_update` the same frame.
+    input_swallow: input::InputSwallow,
+    /// True while the window/tab is unfocused and `config.pause_on_focus_lost`
+    /// is enabled. Pauses update and music without opening the pause menu,
+    /// and auto-resumes on focus regain (unless the pause menu is open).
+    focus_paused: bool,
+    /// In-game rolling GIF recorder: always holding the last ~5s of
+    /// rendered frames in memory; F9 / Cmd+G writes the current buffer
+    /// out. Native-only since emscripten has no real filesystem.
+    #[cfg(not(target_os = "emscripten"))]
+    recorder: Recorder,
+    /// Where the recorder and screenshot helper write their `*.gif`
+    /// and `*.png` files. Defaults to the user's Downloads dir
+    /// (`directories::UserDirs::download_dir()`) so shipped binaries
+    /// land captures somewhere the player can find regardless of the
+    /// exe's launch cwd. Captured at session creation so we don't
+    /// depend on CWD changes mid-session.
+    #[cfg(not(target_os = "emscripten"))]
+    captures_dir: std::path::PathBuf,
+    /// Filename prefix for capture files. Derived from the resolved
+    /// `game_id` so artifacts read as `<game>-YYYYMMDD-HHMMSS.gif`
+    /// (e.g. `snake-...gif`). Stored on the session so the prefix
+    /// can't drift across captures within one run.
+    #[cfg(not(target_os = "emscripten"))]
+    capture_prefix: String,
+    /// Per-game settings loaded from disk (or localStorage on web)
+    /// at boot. Held on the session so the global mute hotkey can
+    /// flip the volume in-place and persist the change.
+    settings: crate::settings::Settings,
+    /// Per-game keyboard overrides. Read by `input::action_*`; the
+    /// pause menu's Configure Keys flow writes through here.
+    keymap: crate::keymap::Keymap,
+    /// Per-game gamepad overrides for BTN1/BTN2/BTN3. Sibling to
+    /// `keymap`; the pause menu's Configure Gamepad flow writes
+    /// through here.
+    pad_map: crate::pad_map::PadMap,
+    /// Custom pause-menu items registered from Lua via
+    /// `usagi.menu_item`. Cleared automatically before each `_init`
+    /// re-run so the script's registrations always land on a fresh
+    /// slate. Shared with the Lua side via Rc<RefCell>.
+    menu_items: crate::menu_items::MenuItemStore,
+    /// Mirror of `settings.fullscreen` that Lua reads / flips via
+    /// `usagi.is_fullscreen` / `usagi.toggle_fullscreen`. The actual
+    /// raylib toggle and settings.json write happen at the next frame
+    /// start (see `apply_lua_fullscreen_request`), since the Lua
+    /// closures don't carry a `&mut RaylibHandle`.
+    fullscreen_state: Rc<std::cell::Cell<bool>>,
+    /// Set to true by `usagi.quit()`. ORed with `should_quit` at the
+    /// top of each `frame()` so the loop terminates on the next
+    /// iteration, matching the existing pause-menu Quit and Shift+Esc
+    /// paths.
+    lua_quit_requested: Rc<std::cell::Cell<bool>>,
+    /// Resolved game id, kept on the session so settings writes
+    /// (mute toggles) can address the same per-game storage as save
+    /// data. Cloned out of the resolver since `register_save_api`
+    /// consumes the original.
+    game_id: crate::game_id::GameId,
+    /// Set by Shift+Esc in dev to request a clean exit out of the
+    /// frame loop. `frame()` checks it before doing any per-frame work.
+    should_quit: bool,
+    /// Mirror of the `dev` argument to `Session::new`. Stored so
+    /// `frame()` can gate the Shift+Esc quit shortcut without taking
+    /// `dev` as a parameter on every method.
+    dev: bool,
+
+    vfs: Rc<dyn VirtualFs>,
+    reload: bool,
+
+    /// Verbose-mode per-frame sampler. Pushes one entry per `frame()`
+    /// call and flushes a summary line once a second when
+    /// `USAGI_VERBOSE=1`. Inert otherwise.
+    diag: crate::diag::Sampler,
+
+    // Raylib handle last: drops after every GPU resource above, so
+    // `CloseWindow` runs only once textures/render targets are unloaded.
+    thread: RaylibThread,
+    rl: RaylibHandle,
+}
+
+impl Session {
+    /// Emits the verbose-mode startup snapshot. One-shot, called from
+    /// `run()` after `Session::new` finishes (so `_init` has executed
+    /// and the Lua heap reflects steady-state). No-op when
+    /// `USAGI_VERBOSE` isn't set.
+    fn emit_startup_snapshot(&self) {
+        if !crate::msg::dbg_enabled() {
+            return;
+        }
+        let script_name = self.vfs.script_name();
+        let snap = crate::diag::StartupSnapshot {
+            build_profile: crate::diag::StartupSnapshot::build_profile(),
+            platform: crate::api::current_platform(),
+            gc_pause: GC_PAUSE,
+            gc_stepmul: GC_STEPMUL,
+            gc_stepsize: GC_STEPSIZE,
+            game_w: self.config.resolution.w,
+            game_h: self.config.resolution.h,
+            pixel_perfect: self.config.pixel_perfect,
+            sprite_size: self.config.sprite_size,
+            pause_menu: self.config.pause_menu,
+            // `palette_mtime` is only populated when a `palette.png`
+            // exists in the project; the default Pico-8 palette has no
+            // mtime.
+            palette_custom: self.palette_mtime.is_some(),
+            // `user_font` aliases `font` when no `font.png` is present.
+            // Compare addresses to distinguish "bundled" from "custom".
+            font_custom: !std::ptr::eq(self.user_font as *const _, self.font as *const _),
+            script_name: &script_name,
+            lua_heap_bytes: self.lua.used_memory(),
+        };
+        snap.emit();
+    }
+
+    /// Whether or not the GIF recorder is set to run, which is only
+    /// true if the gif_length config value is greater than 0 and in dev mode.
+    /// It's meant to be used by devs, not players, to easily share GIFs of the game.
+    /// Since there is overhead to it always running, it's only in dev mode.
+    fn is_recorder_enabled(&self) -> bool {
+        self.dev && self.config.gif_length > 0.
+    }
+}
+
+/// Runs a Usagi game session. The `vfs` supplies the script, sprites, and
+/// sfx (either from disk or a fused bundle). When `dev` is true AND the
+/// vfs supports reload, files are re-read on mtime change. F5 always
+/// resets state via `_init()`.
+pub fn run(vfs: Rc<dyn VirtualFs>, dev: bool, force_fullscreen: bool) -> crate::Result<()> {
+    let session = Session::new(vfs, dev, force_fullscreen)?;
+    // Pinned env summary under USAGI_VERBOSE=1. After `Session::new`
+    // returns so `_init` has run and the heap-after-init reading is
+    // steady-state.
+    session.emit_startup_snapshot();
+
+    #[cfg(target_os = "emscripten")]
+    {
+        run_emscripten(Box::new(session));
+        // emscripten unwinds the call stack via the JS event loop, so we
+        // never get past set_main_loop_arg in practice. Satisfy the type.
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let mut session = session;
+        while session.frame() {}
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+unsafe extern "C" {
+    fn emscripten_set_main_loop_arg(
+        func: extern "C" fn(*mut std::ffi::c_void),
+        arg: *mut std::ffi::c_void,
+        fps: i32,
+        simulate_infinite_loop: i32,
+    );
+}
+
+#[cfg(target_os = "emscripten")]
+extern "C" fn frame_callback(arg: *mut std::ffi::c_void) {
+    // SAFETY: `arg` was set in `run_emscripten` from `Box::into_raw(Box<Session>)`
+    // and is exclusively owned by the loop. No other code touches it.
+    let session: &mut Session = unsafe { &mut *(arg as *mut Session) };
+    session.frame();
+}
+
+#[cfg(target_os = "emscripten")]
+fn run_emscripten(session: Box<Session>) {
+    // `Box::into_raw` gives us a stable pointer; the browser owns the
+    // pointer for the rest of the program (the tab being closed reclaims
+    // it). simulate_infinite_loop=1 tells emscripten to throw a JS
+    // unwinding exception so control never returns to us.
+    let session_ptr = Box::into_raw(session) as *mut std::ffi::c_void;
+    unsafe {
+        emscripten_set_main_loop_arg(
+            frame_callback,
+            session_ptr,
+            0, // fps; 0 = drive at requestAnimationFrame rate (matches refresh)
+            1, // simulate_infinite_loop
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;

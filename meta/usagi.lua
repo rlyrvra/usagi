@@ -1,4 +1,5 @@
 ---@meta
+-- meta/usagi.lua (v1.1)
 -- Usagi API stubs for lua-language-server.
 -- Declarations only; this file is never executed by the runtime.
 
@@ -31,11 +32,12 @@ gfx = {}
 ---@param color integer  a gfx.COLOR_* constant
 function gfx.clear(color) end
 
----Draws text at (x, y) in the given color. Uses the bundled monogram
----font at its 16px design size (a 5×7 pixel font with 16px line height).
----@param text  any     value to render
----@param x     number  left edge in game-space pixels
----@param y     number  top edge in game-space pixels
+---Draws text at (x, y) in the given color. Uses the project's `font.png`
+---when present, else the bundled monogram atlas (12px line height).
+---Non-string values are coerced with `tostring`.
+---@param text  any      value to render; string or number typical
+---@param x     number   left edge in game-space pixels
+---@param y     number   top edge in game-space pixels
 ---@param color integer  a gfx.COLOR_* constant
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.text(text, x, y, color, alpha) end
@@ -52,7 +54,7 @@ function gfx.text(text, x, y, color, alpha) end
 ---@param rotation number   rotation in radians; use `math.rad(deg)` for literal-degree values, `0` for none
 ---@param color    integer  a gfx.COLOR_* constant
 ---@param alpha    number   opacity in `0..1`; `1.0` is opaque
----@param spacing  number   spacing, defaults to 0; -1 will mean the characters are 1 pixel closer together
+---@param spacing? number  extra pixels between glyphs (default 0)
 function gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing) end
 
 ---Draws a rectangle outline.
@@ -221,7 +223,7 @@ function gfx.px(x, y, color, alpha) end
 ---@return integer? palette_index  1-based palette slot, or nil if off-palette
 function gfx.get_px(x, y) end
 
----Draws a 16×16 sprite from the loaded sheet at (x, y). The sheet is
+---Draws one usagi.SPRITE_SIZE cell (default 16×16) from the loaded sheet. The sheet is
 ---`sprites.png` next to the game's main .lua; indices run left-to-right,
 ---top-to-bottom. Alpha-channel pixels render as transparent.
 ---@param index integer  one-based sprite index (1 = top-left cell)
@@ -297,6 +299,182 @@ function gfx.sspr(sx, sy, sw, sh, dx, dy, alpha) end
 ---@param tint     integer  palette color to multiply over the sprite; `gfx.COLOR_TRUE_WHITE` for none
 ---@param alpha    number   opacity in `0..1`; `1.0` is opaque
 function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+---Draws a standalone image from `sprites/<name>.png` at (x, y) at its
+---native size. `.png` is appended when omitted. Missing images no-op.
+---@param name  string   image name under `sprites/`, with or without `.png`
+---@param x     number   destination left edge in game-space pixels
+---@param y     number   destination top edge in game-space pixels
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.img(name, x, y, alpha) end
+
+---Extended `img`: flip flags, rotation about the image center, tint, alpha.
+---@param name     string
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer  palette color multiplied over the image; `gfx.COLOR_TRUE_WHITE` for none
+---@param alpha    number   opacity in `0..1`
+function gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha) end
+
+---Draws an arbitrary source rect from a named image at its original size.
+---@param name string
+---@param sx number  source rect left edge on the image (pixels)
+---@param sy number  source rect top edge on the image (pixels)
+---@param sw number  source rect width in pixels
+---@param sh number  source rect height in pixels
+---@param dx number  destination left edge in game-space pixels
+---@param dy number  destination top edge in game-space pixels
+---@param alpha? number
+function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha) end
+
+---Extended `img_sspr`: source rect stretched to (dw, dh), flipped, rotated
+---about the destination center, tinted.
+---@param name     string
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer
+---@param alpha    number
+function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+---True when `sprites/<name>.png` exists and decoded.
+---@param name string
+---@return boolean
+function gfx.has_img(name) end
+
+---Native pixel dimensions of a named image. Returns two `nil`s when the
+---image is missing — not `0, 0`.
+---@param name string
+---@return integer? width
+---@return integer? height
+function gfx.img_size(name) end
+
+---Reads a pixel from a named `sprites/<name>.png`. Same alpha-key and
+---bounds contract as `gfx.get_spr_px`: four `nil`s for a missing image,
+---out-of-bounds coordinates, or a fully transparent pixel.
+---@param name string
+---@param x    number  0-based x inside the image, in pixels
+---@param y    number  0-based y inside the image, in pixels
+---@return integer? r
+---@return integer? g
+---@return integer? b
+---@return integer? palette_index
+function gfx.get_img_px(name, x, y) end
+
+---Palette-swapped sprite draw. `swaps` maps source palette slot to target
+---slot (`{[9] = 12}`); integer keys and values only. Each source pixel's
+---RGB is resolved to its palette slot, remapped once (single-hop), and
+---re-emitted with alpha preserved. Off-palette pixels and fully
+---transparent pixels pass through untouched. An empty table draws
+---exactly like `gfx.spr`. Results are cached; the cache is cleared when
+---`palette.png` reloads.
+---@param index integer  one-based sprite index
+---@param x     number
+---@param y     number
+---@param swaps table<integer, integer>  slot remap, e.g. `{[9] = 12}`
+---@param alpha? number
+function gfx.spr_swapped(index, x, y, swaps, alpha) end
+
+---Extended swapped sprite. `swaps` is the trailing arg, after alpha.
+---@param index    integer
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.spr_swapped_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped source-rect draw. See `gfx.spr_swapped` for the remap rules.
+---@param sx number
+---@param sy number
+---@param sw number
+---@param sh number
+---@param dx number
+---@param dy number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.sspr_swapped(sx, sy, sw, sh, dx, dy, swaps, alpha) end
+
+---Extended swapped source-rect draw. `swaps` is the trailing arg.
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped named-image draw.
+---@param name  string
+---@param x     number
+---@param y     number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.img_swapped(name, x, y, swaps, alpha) end
+
+---Extended swapped named-image draw. `swaps` is the trailing arg.
+---@param name     string
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped named-image source-rect draw.
+---@param name string
+---@param sx   number
+---@param sy   number
+---@param sw   number
+---@param sh   number
+---@param dx   number
+---@param dy   number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha) end
+
+---Extended swapped named-image source-rect draw. `swaps` is the trailing arg.
+---@param name     string
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps) end
 
 ---Activates a post-process fragment shader. Loads `shaders/<name>.fs`
 ---(and optional `<name>.vs`) and runs it as the final pass when the
@@ -398,9 +576,12 @@ function music.mutate(volume, pitch, pan) end
 ---- RIGHT: arrow right, D, dpad right, left stick right
 ---- UP:    arrow up, W, dpad up, left stick up
 ---- DOWN:  arrow down, S, dpad down, left stick down
----- BTN1:  Z, J; gamepad south face (Xbox A, PS Cross)
----- BTN2:  X, K; gamepad east face  (Xbox B, PS Circle)
----- BTN3:  C, L; gamepad north + west face (Xbox Y/X, PS Triangle/Square)
+---- BTN1:  Z, J; gamepad south face (Xbox A, PS Cross, Switch B)
+---- BTN2:  X, K; gamepad east face  (Xbox B, PS Circle, Switch A)
+---- BTN3:  C, L; gamepad north face (Xbox Y, PS Triangle, Switch X)
+---- BTN4:  V, U; gamepad west face  (Xbox X, PS Square, Switch Y)
+---- BTN5:  Q, I; left shoulder  (Xbox LB, PS L1, Switch L)
+---- BTN6:  E, O; right shoulder (Xbox RB, PS R1, Switch R)
 ---
 ---Mouse buttons (separate from the action constants above):
 ---
@@ -421,6 +602,9 @@ function music.mutate(volume, pitch, pan) end
 ---@field BTN1             integer
 ---@field BTN2             integer
 ---@field BTN3             integer
+---@field BTN4             integer
+---@field BTN5             integer
+---@field BTN6             integer
 ---@field MOUSE_LEFT       integer
 ---@field MOUSE_RIGHT      integer
 ---@field MOUSE_MIDDLE     integer
@@ -504,19 +688,19 @@ function music.mutate(volume, pitch, pan) end
 input = {}
 
 ---Returns true the frame any source bound to `action` first went down.
----@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1 / BTN2 / BTN3
+---@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1..BTN6
 ---@return boolean
 function input.pressed(action) end
 
 ---Returns true while any source bound to `action` is held.
----@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1 / BTN2 / BTN3
+---@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1..BTN6
 ---@return boolean
 function input.held(action) end
 
 ---Returns true the frame any source bound to `action` first went up
 ---(transitioned from held to released). Mirrors `input.pressed` for the
 ---release edge.
----@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1 / BTN2 / BTN3
+---@param action integer  one of input.LEFT / RIGHT / UP / DOWN / BTN1..BTN6
 ---@return boolean
 function input.released(action) end
 
@@ -642,9 +826,8 @@ function usagi.measure_text(text) end
 ---@return string pretty  human-readable Lua-ish source for `v`
 function usagi.dump(v) end
 
----Persist a Lua table as JSON. Saves are per-game, namespaced by
----`game_id` from `_config()`. One file per game; nest your own
----structure inside (settings, run state, unlocks).
+---Persist a Lua table as JSON. Saves are per-game, namespaced by game_id from usagi.conf / frontmatter (or the deprecated _config())
+---One file per game; nest your own structure inside (settings, run state, unlocks).
 ---@param t table   table to serialize. functions, userdata, NaN, and cycles error
 function usagi.save(t) end
 
@@ -736,10 +919,14 @@ function usagi.quit() end
 ---@field game_height? number  game render height in pixels (default 180). Tested range 90..360
 ---@field sprite_size? integer  side length, in pixels, of one cell in sprites.png (default 16). Drives gfx.spr indexing, the tilepicker tool's grid, and the window-icon slicer. sprites.png must be a multiple of this value on both axes.
 ---@field pause_menu? boolean  true (default) = engine handles Esc/P/Enter/Start to open the built-in pause overlay; false = those keys flow through to user code so games can roll their own menu. With it off you also give up keyboard remap UI, the Input Tester, and gamepad-driven menu nav. `usagi.menu_item` registrations no longer render. Suitable for keyboard-driven prototypes.
+---@field pause_on_focus_lost? boolean  true (default) = auto-pause update and music while the window/tab is unfocused; auto-resume on focus regain unless the pause menu is open
+---@field initial_fullscreen? boolean  false (default) = launch windowed. First-run default only; a returning player's saved setting wins, and CLI `--fullscreen` overrides both
+---@field gif_length? number  seconds of gameplay held in the dev-mode rolling GIF buffer (default 5). `0` disables recording. Native + dev only; recording also self-disables above 1280x720
 
 ---Optional. Returns engine config read once before the window opens.
 ---Omit if the defaults are fine.
 ---@return Usagi.Config?
+---@deprecated Move settings to `usagi.conf` or main.lua frontmatter. `_config()` runs after the script's top level, so it cannot seed `usagi.GAME_W` / `GAME_H` in time for top-level reads.
 function _config() end
 
 ---Called once when the game starts. Use for loading assets and initializing state.

@@ -74,12 +74,6 @@ mlua = { version = "0.11", features = ["luajit", "vendored", "serde"] }
 gles = ["sola-raylib/opengl_es_20"]
 luajit = []
 ```
--- config.toml
-```toml
-[target.x86_64-pc-windows-msvc.freetype]
-rustc-link-search = ["C:\\freetype-prebuilt\\x86_64"]
-rustc-link-lib = ["freetype"]
-```
 
 ### Linux with apt (elementary OS, Ubuntu)
 

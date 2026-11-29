@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua
+-- usagi_shim.lua (v2.0)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -52,6 +52,26 @@ local PALETTE = {
 -- "obvious typo" sentinel. Mirror that here.
 local MAGENTA = { 1.0, 0.0, 1.0 }
 
+-- Slot count and reverse (RGB -> slot) index. The engine's `index_of`
+-- scans the whole active palette, not just the first 16 slots, and
+-- returns the first exact match. Rebuilt whenever the palette changes.
+local palette_len = 16
+local palette_reverse = {}
+
+local function rebuild_palette_reverse()
+  palette_reverse = {}
+  for slot = 1, palette_len do
+    local p = PALETTE[slot]
+    if p then
+      local key = math.floor(p[1] * 255 + 0.5) .. "," ..
+                  math.floor(p[2] * 255 + 0.5) .. "," ..
+                  math.floor(p[3] * 255 + 0.5)
+      if not palette_reverse[key] then palette_reverse[key] = slot end
+    end
+  end
+end
+rebuild_palette_reverse()
+
 -- Walk a palette.png at the project root and replace slots 1..N. Pixels
 -- are read row-major (left-to-right, top-to-bottom), one pixel per
 -- slot. Any rectangular shape works. Slot 0 (COLOR_TRUE_WHITE) is
@@ -71,6 +91,8 @@ local function load_palette()
       slot = slot + 1
     end
   end
+  palette_len = slot - 1
+  rebuild_palette_reverse()
 end
 
 -- Canvas + upscale state. Declared up front so the input module (which
@@ -101,6 +123,115 @@ end
 local function set_color(c, alpha)
   local p = rgb(c)
   love.graphics.setColor(p[1], p[2], p[3], alpha or 1.0)
+end
+
+-- Palette-swap recolor, mirroring core/recolor.rs. Per pixel: alpha-0 and
+-- off-palette pixels pass through; otherwise resolve RGB -> slot, remap
+-- once (single-hop), emit the target slot's RGB with alpha preserved.
+-- Out-of-range targets land on the magenta sentinel via rgb().
+local SWAP_CACHE_CAP = 256
+local swap_cache = {}
+local swap_order = {}
+
+local function swaps_signature(swaps)
+  local keys = {}
+  for k in pairs(swaps) do
+    if type(k) == "number" then keys[#keys + 1] = k end
+  end
+  table.sort(keys)
+  local parts = {}
+  for _, k in ipairs(keys) do parts[#parts + 1] = k .. "=" .. tostring(swaps[k]) end
+  return table.concat(parts, ",")
+end
+
+local function recolor_data(src, swaps)
+  local w, h = src:getDimensions()
+  local out = love.image.newImageData(w, h)
+  for y = 0, h - 1 do
+    for x = 0, w - 1 do
+      local r, g, b, a = src:getPixel(x, y)
+      if a ~= 0 then
+        local key = math.floor(r * 255 + 0.5) .. "," ..
+                    math.floor(g * 255 + 0.5) .. "," ..
+                    math.floor(b * 255 + 0.5)
+        local slot = palette_reverse[key]
+        if slot then
+          local target = swaps[slot] or slot
+          if target ~= slot then
+            local p = rgb(target)
+            r, g, b = p[1], p[2], p[3]
+          end
+        end
+      end
+      out:setPixel(x, y, r, g, b, a)
+    end
+  end
+  return out
+end
+
+-- Empty swap table returns nil so callers fall back to the plain source,
+-- exactly as the engine's cache declines and the draw falls through.
+local function swapped_image(id, src, swaps)
+  if not src or not swaps or not next(swaps) then return nil end
+  local key = id .. "|" .. swaps_signature(swaps)
+  local hit = swap_cache[key]
+  if hit then return hit end
+  if #swap_order >= SWAP_CACHE_CAP then
+    swap_cache[table.remove(swap_order, 1)] = nil
+  end
+  local img = love.graphics.newImage(recolor_data(src, swaps))
+  img:setFilter("nearest", "nearest")
+  swap_cache[key] = img
+  swap_order[#swap_order + 1] = key
+  return img
+end
+
+-- love.graphics.points() in Love2D 11.x no longer accepts a flat table
+-- {x1, y1, x2, y2, ...}. Only the varargs form and the table-of-tables
+-- form are valid. Draw in chunks so a very long Bresenham line doesn't
+-- overflow LuaJIT's C-stack argument limit.
+local function draw_points(pts, c, alpha)
+  local n = #pts
+  if n < 2 then return end
+  set_color(c, alpha)
+  pcall(love.graphics.setPointSize, 1)
+  for i = 1, n, 2000 do
+    local stop = math.min(i + 1999, n)
+    local chunk = {}
+    for j = i, stop do chunk[#chunk + 1] = pts[j] end
+    love.graphics.points(unpack(chunk))
+  end
+end
+
+-- Pixel snapping helper. Rounds a coordinate to the nearest integer so
+-- rasterization lands on the pixel grid instead of half a pixel off.
+-- Applied to every draw path below to prevent Love's line/circle
+-- rasterizer from producing faint anti-aliased fringes at fractional
+-- coordinates (common when game logic carries float positions).
+local function snap(v)
+  return math.floor(v + 0.5)
+end
+
+-- Bresenham rasterizer. Appends pixel-center coordinates (x+0.5, y+0.5)
+-- to pts. Used by gfx.line / gfx.tri / gfx.circ to bypass Love's
+-- GL_LINES/GL_LINE_LOOP/GL_LINE_STRIP paths, which can produce
+-- half-texel-sampled or anti-aliased edges even with
+-- setLineStyle("rough"). Drive GL_POINTS directly for byte-identical
+-- output to raylib's DrawLine / DrawCircleLines.
+local function rasterize_line_into(pts, x1, y1, x2, y2)
+  local dx = math.abs(x2 - x1)
+  local dy = math.abs(y2 - y1)
+  local sx = x1 < x2 and 1 or -1
+  local sy = y1 < y2 and 1 or -1
+  local err = dx - dy
+  while true do
+    pts[#pts + 1] = x1 + 0.5
+    pts[#pts + 1] = y1 + 0.5
+    if x1 == x2 and y1 == y2 then break end
+    local e2 = 2 * err
+    if e2 > -dy then err = err - dy; x1 = x1 + sx end
+    if e2 <  dx then err = err + dx; y1 = y1 + sy end
+  end
 end
 
 -- gfx module ----------------------------------------------------------------
@@ -140,106 +271,229 @@ function gfx.clear(c)
   love.graphics.clear(p[1], p[2], p[3], 1.0)
 end
 
+-- Outlines are drawn as filled strips rather than "line" mode. Line
+-- mode uses GL_LINE_LOOP, which is sampled at half-texel offsets on
+-- some drivers and comes out slightly soft even at integer coordinates.
+-- Filled rectangles are guaranteed pixel-aligned.
 function gfx.rect(x, y, w, h, c, alpha)
   set_color(c, alpha)
-  love.graphics.setLineWidth(1)
-  -- Love rasterizes "line" mode centered on the geometric path, so a
-  -- rect at (x, y, w, h) can spill into the row at y+h / col at x+w.
-  -- Insetting by 0.5 puts the path through pixel centers and the
-  -- stroke lands exactly inside the bounding box, matching Usagi
-  -- (raylib) which draws the outline at x..x+w-1, y..y+h-1.
-  love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
+  x, y, w, h = snap(x), snap(y), snap(w), snap(h)
+  if w <= 0 or h <= 0 then return end
+  if w == 1 and h == 1 then
+    love.graphics.rectangle("fill", x, y, 1, 1)
+    return
+  end
+  love.graphics.rectangle("fill", x, y, w, 1)              -- top
+  if h > 1 then
+    love.graphics.rectangle("fill", x, y + h - 1, w, 1)    -- bottom
+  end
+  if h > 2 then
+    love.graphics.rectangle("fill", x, y + 1, 1, h - 2)    -- left
+    if w > 1 then
+      love.graphics.rectangle("fill", x + w - 1, y + 1, 1, h - 2)  -- right
+    end
+  end
 end
 
 function gfx.rect_fill(x, y, w, h, c, alpha)
   set_color(c, alpha)
+  x, y, w, h = snap(x), snap(y), snap(w), snap(h)
+  if w <= 0 or h <= 0 then return end
   love.graphics.rectangle("fill", x, y, w, h)
 end
 
+-- Thick rectangle outline. Same filled-strip technique as gfx.rect,
+-- widened to `thickness` pixels inward from each edge, matching
+-- raylib's DrawRectangleLinesEx which strokes at the outer boundary
+-- and grows inward.
 function gfx.rect_ex(x, y, w, h, thickness, c, alpha)
   set_color(c, alpha)
-  love.graphics.setLineWidth(thickness)
-  -- Inset by thickness/2 for the same reason as gfx.rect: the stroke
-  -- is centered on the path, so we shift in by half its width.
-  local t2 = thickness / 2
-  love.graphics.rectangle("line", x + t2, y + t2, w - thickness, h - thickness)
-  love.graphics.setLineWidth(1)
-end
-
-function gfx.circ(x, y, r, c, alpha)
-  set_color(c, alpha)
-  love.graphics.setLineWidth(1)
-  love.graphics.circle("line", x, y, r)
-end
-
-function gfx.circ_fill(x, y, r, c, alpha)
-  set_color(c, alpha)
-  love.graphics.circle("fill", x, y, r)
-end
-
-function gfx.circ_ex(x, y, r, thickness, c, alpha)
-  set_color(c, alpha)
-  love.graphics.setLineWidth(thickness)
-  love.graphics.circle("line", x, y, r)
-  love.graphics.setLineWidth(1)
+  x, y, w, h = snap(x), snap(y), snap(w), snap(h)
+  local t = math.max(1, snap(thickness))
+  if w <= 0 or h <= 0 then return end
+  if t * 2 >= h or t * 2 >= w then
+    love.graphics.rectangle("fill", x, y, w, h)
+    return
+  end
+  love.graphics.rectangle("fill", x,         y,         w, t)       -- top
+  love.graphics.rectangle("fill", x,         y + h - t, w, t)       -- bottom
+  love.graphics.rectangle("fill", x,         y + t,     t, h - 2*t) -- left
+  love.graphics.rectangle("fill", x + w - t, y + t,     t, h - 2*t) -- right
 end
 
 function gfx.line(x1, y1, x2, y2, c, alpha)
-  set_color(c, alpha)
-  love.graphics.setLineWidth(1)
-  love.graphics.line(x1, y1, x2, y2)
+  x1, y1, x2, y2 = snap(x1), snap(y1), snap(x2), snap(y2)
+  local pts = {}
+  rasterize_line_into(pts, x1, y1, x2, y2)
+  draw_points(pts, c, alpha)
 end
 
+-- Thick line. Draws a filled quad whose four corners sit at ±t/2 from
+-- the line's endpoints, perpendicular to the segment. Matches raylib's
+-- DrawLineEx, which also builds a quad from the segment normal.
 function gfx.line_ex(x1, y1, x2, y2, thickness, c, alpha)
+  local t = math.max(1, snap(thickness))
+  if t == 1 then return gfx.line(x1, y1, x2, y2, c, alpha) end
   set_color(c, alpha)
-  love.graphics.setLineWidth(thickness)
-  love.graphics.line(x1, y1, x2, y2)
-  love.graphics.setLineWidth(1)
+  x1, y1, x2, y2 = snap(x1), snap(y1), snap(x2), snap(y2)
+  local dx, dy = x2 - x1, y2 - y1
+  local len = math.sqrt(dx*dx + dy*dy)
+  if len == 0 then return end
+  local nx, ny = -dy / len * t / 2, dx / len * t / 2
+  love.graphics.polygon("fill",
+    x1 + nx, y1 + ny,
+    x2 + nx, y2 + ny,
+    x2 - nx, y2 - ny,
+    x1 - nx, y1 - ny)
 end
 
 function gfx.tri(x1, y1, x2, y2, x3, y3, c, alpha)
-  set_color(c, alpha)
-  love.graphics.setLineWidth(1)
-  love.graphics.polygon("line", x1, y1, x2, y2, x3, y3)
+  x1, y1, x2, y2, x3, y3 =
+    snap(x1), snap(y1), snap(x2), snap(y2), snap(x3), snap(y3)
+  local pts = {}
+  rasterize_line_into(pts, x1, y1, x2, y2)
+  rasterize_line_into(pts, x2, y2, x3, y3)
+  rasterize_line_into(pts, x3, y3, x1, y1)
+  draw_points(pts, c, alpha)
 end
 
 function gfx.tri_fill(x1, y1, x2, y2, x3, y3, c, alpha)
   set_color(c, alpha)
-  love.graphics.polygon("fill", x1, y1, x2, y2, x3, y3)
+  love.graphics.polygon("fill",
+    snap(x1), snap(y1), snap(x2), snap(y2), snap(x3), snap(y3))
+end
+
+-- Midpoint circle, 8-way symmetric. Single-pixel points, no AA.
+function gfx.circ(x, y, r, c, alpha)
+  x, y, r = snap(x), snap(y), snap(r)
+  if r < 1 then return end
+  local pts = {}
+  local px, py = r, 0
+  local err = 1 - r
+  while px >= py do
+    pts[#pts+1] = x + px + 0.5; pts[#pts+1] = y + py + 0.5
+    pts[#pts+1] = x - px + 0.5; pts[#pts+1] = y + py + 0.5
+    pts[#pts+1] = x + px + 0.5; pts[#pts+1] = y - py + 0.5
+    pts[#pts+1] = x - px + 0.5; pts[#pts+1] = y - py + 0.5
+    pts[#pts+1] = x + py + 0.5; pts[#pts+1] = y + px + 0.5
+    pts[#pts+1] = x - py + 0.5; pts[#pts+1] = y + px + 0.5
+    pts[#pts+1] = x + py + 0.5; pts[#pts+1] = y - px + 0.5
+    pts[#pts+1] = x - py + 0.5; pts[#pts+1] = y - px + 0.5
+    py = py + 1
+    if err < 0 then err = err + 2*py + 1
+    else px = px - 1; err = err + 2*(py - px) + 1 end
+  end
+  draw_points(pts, c, alpha)
+end
+
+-- Span-filled circle. Filled rectangles are exact, so no AA either way.
+function gfx.circ_fill(x, y, r, c, alpha)
+  set_color(c, alpha)
+  x, y, r = snap(x), snap(y), snap(r)
+  if r < 0 then return end
+  for dy = -r, r do
+    local dx = math.floor(math.sqrt(r*r - dy*dy) + 0.5)
+    if dx >= 0 then
+      love.graphics.rectangle("fill", x - dx, y + dy, 2*dx + 1, 1)
+    end
+  end
+end
+
+-- Thick circle outline: span-fill the annulus between r_inner and r.
+function gfx.circ_ex(x, y, r, thickness, c, alpha)
+  set_color(c, alpha)
+  x, y, r = snap(x), snap(y), snap(r)
+  local t = math.max(1, snap(thickness))
+  if r < 1 then return end
+  if t == 1 then return gfx.circ(x, y, r, c, alpha) end
+  local r_inner = math.max(0, r - t + 1)
+  for dy = -r, r do
+    local x_out = math.floor(math.sqrt(r*r - dy*dy) + 0.5)
+    if math.abs(dy) <= r_inner and r_inner > 0 then
+      local x_in = math.floor(math.sqrt(r_inner*r_inner - dy*dy) + 0.5)
+      if x_out > x_in then
+        local width = x_out - x_in + 1
+        love.graphics.rectangle("fill", x - x_out, y + dy, width, 1)
+        love.graphics.rectangle("fill", x + x_in,  y + dy, width, 1)
+      end
+    else
+      love.graphics.rectangle("fill", x - x_out, y + dy, 2*x_out + 1, 1)
+    end
+  end
 end
 
 function gfx.px(x, y, c, alpha)
   set_color(c, alpha)
-  love.graphics.points(x + 0.5, y + 0.5)
+  love.graphics.points(snap(x) + 0.5, snap(y) + 0.5)
 end
 
 function gfx.text(text, x, y, c, alpha)
+  local s = tostring(text)
   if custom_font_meta then
-    draw_text_custom(tostring(text), x, y, 1, 0, c, alpha or 1.0)
+    draw_text_custom(s, x, y, 1, 0, c, alpha or 1.0, 0)
     return
   end
   set_color(c, alpha)
-  love.graphics.print(text, x, y)
+  love.graphics.print(s, snap(x), snap(y))
 end
 
-function gfx.text_ex(text, x, y, scale, rotation, c, alpha)
+function gfx.text_ex(text, x, y, scale, rotation, c, alpha, spacing)
+  local s = tostring(text)
   if custom_font_meta then
-    draw_text_custom(tostring(text), x, y, scale, rotation, c, alpha)
+    draw_text_custom(s, x, y, scale, rotation, c, alpha, spacing or 0)
     return
   end
   set_color(c, alpha)
-  love.graphics.print(text, x, y, rotation or 0, scale or 1, scale or 1)
+  love.graphics.print(s, snap(x), snap(y), rotation or 0, scale or 1, scale or 1)
 end
 
--- Post-process shaders are out of scope for the shim. These two stubs
--- exist so a Usagi project that uses shaders doesn't fail to load —
--- the calls are silent no-ops; use Love's native shader API
--- (love.graphics.newShader / setShader / Shader:send) for real shader
--- work in your port.
-function gfx.shader_set(_name)
+-- Shader registry and active shader state. gfx.shader_set(name) lazily
+-- compiles `shaders/<name>.fs` (Love's GLSL-flavored fragment shader
+-- source). The active shader is applied to the full-screen canvas blit
+-- at the end of love.draw, so every gfx.* call inside _draw is captured
+-- first and the post-process runs on the whole frame. gfx.shader_uniform
+-- sends scalar or table values to the active shader; pcall is used so a
+-- missing uniform fails silently, matching Usagi's permissive API.
+-- For anything more involved, reach for love.graphics.newShader /
+-- setShader / Shader:send directly.
+local shader_registry = {}
+local active_shader = nil
+
+function gfx.shader_set(name)
+  if not name or name == "none" then
+    active_shader = nil
+    return
+  end
+  -- Load and compile the shader if we haven't already
+  if not shader_registry[name] then
+    local path = "shaders/" .. name .. ".fs"
+    local ok, code = pcall(love.filesystem.read, path)
+    if ok and code then
+      local ok2, shader = pcall(love.graphics.newShader, code)
+      if ok2 then
+        shader_registry[name] = shader
+      else
+        print("[SHADER] Failed to compile shader '" .. name .. "': " .. tostring(shader))
+        shader_registry[name] = false -- Mark as failed so we don't try again
+      end
+    else
+      print("[SHADER] Shader file not found: " .. path)
+      shader_registry[name] = false
+    end
+  end
+  -- Set the active shader (or nil if it failed to compile)
+  active_shader = shader_registry[name] or nil
 end
 
-function gfx.shader_uniform(_name, _value)
+function gfx.shader_uniform(name, value)
+  if not active_shader then return end
+  -- Wrapped in pcall so it fails silently if the uniform isn't
+  -- declared in the active shader's GLSL code.
+  if type(value) == "table" then
+    pcall(active_shader.send, active_shader, name, unpack(value))
+  else
+    pcall(active_shader.send, active_shader, name, value)
+  end
 end
 
 -- Sprites -------------------------------------------------------------------
@@ -267,15 +521,17 @@ local function load_sprites()
 end
 
 local function quad_for_index(index)
+  if index < 1 or not sprite_image then return nil end
+  if not sprite_cols or sprite_cols <= 0 then return nil end
   local cached = sprite_quad_cache[index]
   if cached then return cached end
-  local img = sprite_image
-  if not img then return nil end
   local sz = usagi.SPRITE_SIZE
+  if sz <= 0 then return nil end
   local col = (index - 1) % sprite_cols
   local row = math.floor((index - 1) / sprite_cols)
+  if row * sz >= sprite_image:getHeight() then return nil end
   local q = love.graphics.newQuad(col * sz, row * sz, sz, sz,
-    img:getWidth(), img:getHeight())
+    sprite_image:getWidth(), sprite_image:getHeight())
   sprite_quad_cache[index] = q
   return q
 end
@@ -286,7 +542,7 @@ function gfx.spr(index, x, y, alpha)
   local q = quad_for_index(index)
   if not q then return end
   love.graphics.setColor(1, 1, 1, alpha or 1.0)
-  love.graphics.draw(img, q, x, y)
+  love.graphics.draw(img, q, snap(x), snap(y))
 end
 
 function gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha)
@@ -301,7 +557,7 @@ function gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha)
   -- Rotate around sprite center: position the draw at (x + sz/2, y + sz/2)
   -- and use (sz/2, sz/2) as the origin so the sprite stays at (x, y) and
   -- rotates in place.
-  love.graphics.draw(img, q, x + sz / 2, y + sz / 2,
+  love.graphics.draw(img, q, snap(x + sz / 2), snap(y + sz / 2),
     rotation or 0, sx, sy, sz / 2, sz / 2)
 end
 
@@ -311,7 +567,7 @@ function gfx.sspr(sx, sy, sw, sh, dx, dy, alpha)
   local q = love.graphics.newQuad(sx, sy, sw, sh,
     img:getWidth(), img:getHeight())
   love.graphics.setColor(1, 1, 1, alpha or 1.0)
-  love.graphics.draw(img, q, dx, dy)
+  love.graphics.draw(img, q, snap(dx), snap(dy))
 end
 
 function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh,
@@ -323,8 +579,202 @@ function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh,
   local scale_x = (dw / sw) * (flip_x and -1 or 1)
   local scale_y = (dh / sh) * (flip_y and -1 or 1)
   set_color(tint, alpha)
-  love.graphics.draw(img, q, dx + dw / 2, dy + dh / 2,
+  love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
     rotation or 0, scale_x, scale_y, sw / 2, sh / 2)
+end
+
+local function swapped_sheet(swaps)
+  load_sprites()
+  return swapped_image("sheet", sprite_image_data, swaps)
+end
+
+function gfx.spr_swapped(index, x, y, swaps, alpha)
+  local img = swapped_sheet(swaps) or load_sprites()
+  if not img then return end
+  local q = quad_for_index(index)
+  if not q then return end
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, q, snap(x), snap(y))
+end
+
+function gfx.spr_swapped_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
+  local img = swapped_sheet(swaps) or load_sprites()
+  if not img then return end
+  local q = quad_for_index(index)
+  if not q then return end
+  local sz = usagi.SPRITE_SIZE
+  set_color(tint, alpha)
+  love.graphics.draw(img, q, snap(x + sz / 2), snap(y + sz / 2),
+    rotation or 0, flip_x and -1 or 1, flip_y and -1 or 1, sz / 2, sz / 2)
+end
+
+function gfx.sspr_swapped(sx, sy, sw, sh, dx, dy, swaps, alpha)
+  local img = swapped_sheet(swaps) or load_sprites()
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh, img:getWidth(), img:getHeight())
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, q, snap(dx), snap(dy))
+end
+
+function gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh,
+                            flip_x, flip_y, rotation, tint, alpha, swaps)
+  local img = swapped_sheet(swaps) or load_sprites()
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh, img:getWidth(), img:getHeight())
+  set_color(tint, alpha)
+  love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
+    rotation or 0, (dw / sw) * (flip_x and -1 or 1), (dh / sh) * (flip_y and -1 or 1),
+    sw / 2, sh / 2)
+end
+
+-- Custom named images -------------------------------------------------------
+-- gfx.img family loads `sprites/<name>.png` lazily on first use. Names
+-- without a `.png` suffix get one appended, and paths that don't already
+-- start with `sprites/` are prefixed. Mirrors the spr / sspr family but
+-- operates on a standalone image file rather than a sprites.png cell.
+local img_cache = {}
+
+local function resolve_img_path(name)
+  local rel = name
+  if not rel:lower():match("%.png$") then
+    rel = rel .. ".png"
+  end
+  if rel:sub(1, 8) ~= "sprites/" then
+    rel = "sprites/" .. rel
+  end
+  return rel
+end
+
+local function load_img(name)
+  local cached = img_cache[name]
+  if cached ~= nil then return cached or nil end
+  local path = resolve_img_path(name)
+  if not love.filesystem.getInfo(path) then
+    img_cache[name] = false
+    return nil
+  end
+  local img = love.graphics.newImage(path)
+  img:setFilter("nearest", "nearest")
+  img_cache[name] = img
+  return img
+end
+
+function gfx.has_img(name)
+  return load_img(name) ~= nil
+end
+
+function gfx.img_size(name)
+  local img = load_img(name)
+  if not img then return nil, nil end
+  return img:getDimensions()
+end
+
+local img_data_cache = {}
+
+local function load_img_data(name)
+  local cached = img_data_cache[name]
+  if cached ~= nil then return cached or nil end
+  local path = resolve_img_path(name)
+  if not love.filesystem.getInfo(path) then
+    img_data_cache[name] = false
+    return nil
+  end
+  local data = love.image.newImageData(path)
+  img_data_cache[name] = data
+  return data
+end
+
+local function swapped_img(name, swaps)
+  return swapped_image("img:" .. name, load_img_data(name), swaps)
+end
+
+function gfx.img(name, x, y, alpha)
+  local img = load_img(name)
+  if not img then return end
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, snap(x), snap(y))
+end
+
+function gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha)
+  local img = load_img(name)
+  if not img then return end
+  local w, h = img:getDimensions()
+  local sx = flip_x and -1 or 1
+  local sy = flip_y and -1 or 1
+  set_color(tint, alpha)
+  love.graphics.draw(img, snap(x + w / 2), snap(y + h / 2),
+    rotation or 0, sx, sy, w / 2, h / 2)
+end
+
+function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha)
+  local img = load_img(name)
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh,
+    img:getWidth(), img:getHeight())
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, q, snap(dx), snap(dy))
+end
+
+function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh,
+                         flip_x, flip_y, rotation, tint, alpha)
+  local img = load_img(name)
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh,
+    img:getWidth(), img:getHeight())
+  local scale_x = (dw / sw) * (flip_x and -1 or 1)
+  local scale_y = (dh / sh) * (flip_y and -1 or 1)
+  set_color(tint, alpha)
+  love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
+    rotation or 0, scale_x, scale_y, sw / 2, sh / 2)
+end
+
+function gfx.img_swapped(name, x, y, swaps, alpha)
+  local img = swapped_img(name, swaps) or load_img(name)
+  if not img then return end
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, snap(x), snap(y))
+end
+
+function gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
+  local img = swapped_img(name, swaps) or load_img(name)
+  if not img then return end
+  local w, h = img:getDimensions()
+  set_color(tint, alpha)
+  love.graphics.draw(img, snap(x + w / 2), snap(y + h / 2),
+    rotation or 0, flip_x and -1 or 1, flip_y and -1 or 1, w / 2, h / 2)
+end
+
+function gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha)
+  local img = swapped_img(name, swaps) or load_img(name)
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh, img:getWidth(), img:getHeight())
+  love.graphics.setColor(1, 1, 1, alpha or 1.0)
+  love.graphics.draw(img, q, snap(dx), snap(dy))
+end
+
+function gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh,
+                                flip_x, flip_y, rotation, tint, alpha, swaps)
+  local img = swapped_img(name, swaps) or load_img(name)
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh, img:getWidth(), img:getHeight())
+  set_color(tint, alpha)
+  love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
+    rotation or 0, (dw / sw) * (flip_x and -1 or 1), (dh / sh) * (flip_y and -1 or 1),
+    sw / 2, sh / 2)
+end
+
+function gfx.get_img_px(name, x, y)
+  local data = load_img_data(name)
+  if not data then return nil, nil, nil, nil end
+  local xi, yi = snap(x), snap(y)
+  local w, h = data:getDimensions()
+  if xi < 0 or yi < 0 or xi >= w or yi >= h then return nil, nil, nil, nil end
+  local r, g, b, a = data:getPixel(xi, yi)
+  if a == 0 then return nil, nil, nil, nil end
+  local r8 = math.floor(r * 255 + 0.5)
+  local g8 = math.floor(g * 255 + 0.5)
+  local b8 = math.floor(b * 255 + 0.5)
+  return r8, g8, b8, palette_slot_for(r8, g8, b8)
 end
 
 -- Pixel readback -----------------------------------------------------------
@@ -354,8 +804,7 @@ end
 function gfx.get_px(x, y)
   snapshot_requested = true
   if not screen_snapshot then return nil, nil, nil, nil end
-  local xi = math.floor(x + 0.5)
-  local yi = math.floor(y + 0.5)
+  local xi, yi = snap(x), snap(y)
   if xi < 0 or yi < 0 or xi >= usagi.GAME_W or yi >= usagi.GAME_H then
     return nil, nil, nil, nil
   end
@@ -372,8 +821,7 @@ function gfx.get_spr_px(index, x, y)
     return nil, nil, nil, nil
   end
   local sz = usagi.SPRITE_SIZE
-  local xi = math.floor(x + 0.5)
-  local yi = math.floor(y + 0.5)
+  local xi, yi = snap(x), snap(y)
   if xi < 0 or yi < 0 or xi >= sz or yi >= sz then
     return nil, nil, nil, nil
   end
@@ -403,6 +851,9 @@ input.DOWN  = 4
 input.BTN1  = 5
 input.BTN2  = 6
 input.BTN3  = 7
+input.BTN4  = 8
+input.BTN5  = 9
+input.BTN6  = 10
 
 -- Default action -> keyboard bindings, matching Usagi's defaults: each
 -- action accepts arrow / WASD equivalents, with ZXC and JKL bound to
@@ -415,6 +866,9 @@ local ACTION_KEYS = {
   [input.BTN1]  = { "z", "j" },
   [input.BTN2]  = { "x", "k" },
   [input.BTN3]  = { "c", "l" },
+  [input.BTN4]  = { "v", "u" },
+  [input.BTN5]  = { "q", "i" },
+  [input.BTN6]  = { "e", "o" },
 }
 
 -- SDL gamepad-mapped button bindings, mirroring Usagi's BINDINGS gamepad
@@ -426,9 +880,12 @@ local ACTION_PAD_BUTTONS = {
   [input.RIGHT] = { "dpright" },
   [input.UP]    = { "dpup" },
   [input.DOWN]  = { "dpdown" },
-  [input.BTN1]  = { "a", "leftshoulder" },
-  [input.BTN2]  = { "b", "rightshoulder" },
-  [input.BTN3]  = { "y", "x" },
+  [input.BTN1]  = { "a" },
+  [input.BTN2]  = { "b" },
+  [input.BTN3]  = { "y" },
+  [input.BTN4]  = { "x" },
+  [input.BTN5]  = { "leftshoulder" },
+  [input.BTN6]  = { "rightshoulder" },
 }
 
 -- Analog stick → digital action thresholds. Only the four directionals
@@ -490,8 +947,8 @@ function love.joystickremoved(_) refresh_gamepads() end
 -- regardless of which controller they brought to the couch.
 local function pad_buttons_for(action)
   if current_family == "nintendo" then
-    if action == input.BTN1 then return { "b", "leftshoulder" } end
-    if action == input.BTN2 then return { "a", "rightshoulder" } end
+    if action == input.BTN1 then return { "b" } end
+    if action == input.BTN2 then return { "a" } end
   end
   return ACTION_PAD_BUTTONS[action]
 end
@@ -524,94 +981,148 @@ end
 -- pressed/released can return single-frame transitions. Updated at the
 -- tail of love.update.
 local last_action_state = {}
+-- Buffered action transitions. Populated by:
+--   1. love.keypressed / love.keyreleased       (keyboard-bound actions)
+--   2. love.gamepadpressed / love.gamepadreleased (pad button actions)
+--   3. Polling diff at tail of love.update      (analog stick transitions,
+--                                                and a safety net for
+--                                                any events the game may
+--                                                have clobbered)
+-- Cleared at the tail of love.draw so BOTH _update and _draw see the
+-- press before it's discarded. Without this, input.pressed only works
+-- inside _update — the state-diff gets snapshotted away before _draw.
+local frame_action_pressed = {}
+local frame_action_released = {}
 
 function input.held(action)
   return action_held(action)
 end
 
 function input.pressed(action)
+  if frame_action_pressed[action] then return true end
+  -- Fallback for the tiny window inside _update before polling runs:
+  -- catches the transition even if no event was buffered yet.
   return action_held(action) and not last_action_state[action]
 end
 
 function input.released(action)
+  if frame_action_released[action] then return true end
   return (not action_held(action)) and last_action_state[action] == true
 end
 
 -- Direct keyboard -----------------------------------------------------------
--- KEY_* constant values are the Love key-name strings themselves
--- (Love's love.keyboard.isDown takes string names like "a", "left", "f1").
--- This lets `input.key_held(input.KEY_W)` resolve to
--- `love.keyboard.isDown("w")` with no translation table.
+-- Usagi uses numeric constants for KEY_*. We assign unique integers here so
+-- the game's type checks (e.g. `type(key) == "number"`) pass, and map them
+-- to Love's string key names for the actual `love.keyboard.isDown` checks.
 
-input.KEY_A = "a"; input.KEY_B = "b"; input.KEY_C = "c"; input.KEY_D = "d"
-input.KEY_E = "e"; input.KEY_F = "f"; input.KEY_G = "g"; input.KEY_H = "h"
-input.KEY_I = "i"; input.KEY_J = "j"; input.KEY_K = "k"; input.KEY_L = "l"
-input.KEY_M = "m"; input.KEY_N = "n"; input.KEY_O = "o"; input.KEY_P = "p"
-input.KEY_Q = "q"; input.KEY_R = "r"; input.KEY_S = "s"; input.KEY_T = "t"
-input.KEY_U = "u"; input.KEY_V = "v"; input.KEY_W = "w"; input.KEY_X = "x"
-input.KEY_Y = "y"; input.KEY_Z = "z"
+local KEY_TO_LOVE = {}
 
-input.KEY_0 = "0"; input.KEY_1 = "1"; input.KEY_2 = "2"; input.KEY_3 = "3"
-input.KEY_4 = "4"; input.KEY_5 = "5"; input.KEY_6 = "6"; input.KEY_7 = "7"
-input.KEY_8 = "8"; input.KEY_9 = "9"
+local next_key_id = 100
+local function reg(love_name)
+    next_key_id = next_key_id + 1
+    KEY_TO_LOVE[next_key_id] = love_name
+    return next_key_id
+end
 
-input.KEY_F1 = "f1"; input.KEY_F2 = "f2"; input.KEY_F3 = "f3"
-input.KEY_F4 = "f4"; input.KEY_F5 = "f5"; input.KEY_F6 = "f6"
-input.KEY_F7 = "f7"; input.KEY_F8 = "f8"; input.KEY_F9 = "f9"
-input.KEY_F10 = "f10"; input.KEY_F11 = "f11"; input.KEY_F12 = "f12"
+input.KEY_A = reg("a"); input.KEY_B = reg("b"); input.KEY_C = reg("c"); input.KEY_D = reg("d")
+input.KEY_E = reg("e"); input.KEY_F = reg("f"); input.KEY_G = reg("g"); input.KEY_H = reg("h")
+input.KEY_I = reg("i"); input.KEY_J = reg("j"); input.KEY_K = reg("k"); input.KEY_L = reg("l")
+input.KEY_M = reg("m"); input.KEY_N = reg("n"); input.KEY_O = reg("o"); input.KEY_P = reg("p")
+input.KEY_Q = reg("q"); input.KEY_R = reg("r"); input.KEY_S = reg("s"); input.KEY_T = reg("t")
+input.KEY_U = reg("u"); input.KEY_V = reg("v"); input.KEY_W = reg("w"); input.KEY_X = reg("x")
+input.KEY_Y = reg("y"); input.KEY_Z = reg("z")
 
-input.KEY_SPACE = "space"
-input.KEY_ENTER = "return"
-input.KEY_ESCAPE = "escape"
-input.KEY_TAB = "tab"
-input.KEY_BACKSPACE = "backspace"
-input.KEY_DELETE = "delete"
+input.KEY_0 = reg("0"); input.KEY_1 = reg("1"); input.KEY_2 = reg("2"); input.KEY_3 = reg("3")
+input.KEY_4 = reg("4"); input.KEY_5 = reg("5"); input.KEY_6 = reg("6"); input.KEY_7 = reg("7")
+input.KEY_8 = reg("8"); input.KEY_9 = reg("9")
 
-input.KEY_LEFT = "left"
-input.KEY_RIGHT = "right"
-input.KEY_UP = "up"
-input.KEY_DOWN = "down"
+input.KEY_F1 = reg("f1"); input.KEY_F2 = reg("f2"); input.KEY_F3 = reg("f3")
+input.KEY_F4 = reg("f4"); input.KEY_F5 = reg("f5"); input.KEY_F6 = reg("f6")
+input.KEY_F7 = reg("f7"); input.KEY_F8 = reg("f8"); input.KEY_F9 = reg("f9")
+input.KEY_F10 = reg("f10"); input.KEY_F11 = reg("f11"); input.KEY_F12 = reg("f12")
 
-input.KEY_LSHIFT = "lshift"; input.KEY_RSHIFT = "rshift"
-input.KEY_LCTRL  = "lctrl";  input.KEY_RCTRL  = "rctrl"
-input.KEY_LALT   = "lalt";   input.KEY_RALT   = "ralt"
+input.KEY_SPACE = reg("space")
+input.KEY_ENTER = reg("return")
+input.KEY_ESCAPE = reg("escape")
+input.KEY_TAB = reg("tab")
+input.KEY_BACKSPACE = reg("backspace")
+input.KEY_DELETE = reg("delete")
 
-input.KEY_BACKTICK = "`"
-input.KEY_MINUS = "-"
-input.KEY_EQUAL = "="
-input.KEY_LBRACKET = "["
-input.KEY_RBRACKET = "]"
-input.KEY_BACKSLASH = "\\"
-input.KEY_SEMICOLON = ";"
-input.KEY_APOSTROPHE = "'"
-input.KEY_COMMA = ","
-input.KEY_PERIOD = "."
-input.KEY_SLASH = "/"
+input.KEY_LEFT = reg("left")
+input.KEY_RIGHT = reg("right")
+input.KEY_UP = reg("up")
+input.KEY_DOWN = reg("down")
+
+input.KEY_LSHIFT = reg("lshift"); input.KEY_RSHIFT = reg("rshift")
+input.KEY_LCTRL  = reg("lctrl");  input.KEY_RCTRL  = reg("rctrl")
+input.KEY_LALT   = reg("lalt");   input.KEY_RALT   = reg("ralt")
+
+input.KEY_BACKTICK = reg("`")
+input.KEY_MINUS = reg("-")
+input.KEY_EQUAL = reg("=")
+input.KEY_LBRACKET = reg("[")
+input.KEY_RBRACKET = reg("]")
+input.KEY_BACKSLASH = reg("\\")
+input.KEY_SEMICOLON = reg(";")
+input.KEY_APOSTROPHE = reg("'")
+input.KEY_COMMA = reg(",")
+input.KEY_PERIOD = reg(".")
+input.KEY_SLASH = reg("/")
 
 -- Lazy tracking: only keys queried since boot are snapshot each frame.
 -- Cheaper than scanning all 75 every update.
 local tracked_keys = {}
 local last_key_state = {}
+-- Event-buffered key input. Polling love.keyboard.isDown() once per frame
+-- misses fast taps and reads stale as soon as last_key_state is snapshotted
+-- at the end of love.update. If the game checks input from _draw (the usual
+-- place for UI/search boxes) the press is already in last_key_state and
+-- key_pressed returns false. Buffering keypressed events catches every
+-- physical press regardless of where the game reads it.
+local frame_key_pressed  = {}
+local frame_key_released = {}
 
 function input.key_held(key)
   tracked_keys[key] = true
-  return love.keyboard.isDown(key)
+  local love_key = KEY_TO_LOVE[key]
+  return love_key and love.keyboard.isDown(love_key) or false
 end
 
 function input.key_pressed(key)
   tracked_keys[key] = true
-  return love.keyboard.isDown(key) and not last_key_state[key]
+  local love_key = KEY_TO_LOVE[key]
+  if not love_key then return false end
+  -- Event path: a keypressed event fired this frame is a definitive press.
+  if frame_key_pressed[love_key] then return true end
+  -- Fallback: polling diff against last frame's snapshot. Catches presses
+  -- that were already down when our event handler installed (e.g. on the
+  -- very first frame).
+  return love.keyboard.isDown(love_key) and not last_key_state[key]
 end
 
 function input.key_released(key)
   tracked_keys[key] = true
-  return (not love.keyboard.isDown(key)) and last_key_state[key] == true
+  local love_key = KEY_TO_LOVE[key]
+  if not love_key then return false end
+  if frame_key_released[love_key] then return true end
+  return (not love.keyboard.isDown(love_key)) and last_key_state[key] == true
 end
 
 -- Mouse ---------------------------------------------------------------------
 -- Usagi numbers MOUSE_LEFT=0, RIGHT=1, MIDDLE=2; Love uses 1, 2, 3. Use
 -- Love's numbering directly so the user passes constants and we don't
 -- have to translate.
+
+local mouse_pressed_this_frame = {}
+local mouse_released_this_frame = {}
+
+function love.mousepressed(x, y, button, istouch)
+    mouse_pressed_this_frame[button] = true
+end
+
+function love.mousereleased(x, y, button, istouch)
+    mouse_released_this_frame[button] = true
+end
 
 input.MOUSE_LEFT   = 1
 input.MOUSE_RIGHT  = 2
@@ -636,22 +1147,34 @@ function input.mouse_over()
 end
 
 local last_mouse_state = {}
+-- Usagi numbers MOUSE_LEFT=0, RIGHT=1, MIDDLE=2; Love uses 1, 2, 3.
+-- Expose Usagi's numbering and translate at the boundary so games that
+-- hardcode 0 or compare against the constant behave identically.
+input.MOUSE_LEFT   = 0
+input.MOUSE_RIGHT  = 1
+input.MOUSE_MIDDLE = 2
+
+local MOUSE_TO_LOVE = { [0] = 1, [1] = 2, [2] = 3 }
 
 function input.mouse_held(button)
-  return love.mouse.isDown(button)
+  local lb = MOUSE_TO_LOVE[button]
+  if not lb then return false end
+  return love.mouse.isDown(lb)
 end
 
 function input.mouse_pressed(button)
-  return love.mouse.isDown(button) and not last_mouse_state[button]
+  local lb = MOUSE_TO_LOVE[button]
+  return lb ~= nil and mouse_pressed_this_frame[lb] == true
 end
 
 function input.mouse_released(button)
-  return (not love.mouse.isDown(button)) and last_mouse_state[button] == true
+  local lb = MOUSE_TO_LOVE[button]
+  return lb ~= nil and mouse_released_this_frame[lb] == true
 end
 
 -- Per-frame vertical scroll delta. love.wheelmoved fires per OS scroll
 -- event; we accumulate over the frame and reset at the tail of
--- love.update so _update / _draw within the same frame see the same
+-- love.draw so _update / _draw within the same frame see the same
 -- value.
 local scroll_delta = 0.0
 
@@ -679,7 +1202,7 @@ input.SOURCE_GAMEPAD = "gamepad"
 local current_source = "keyboard"
 
 local function any_action_keyboard_active()
-  for action = input.LEFT, input.BTN3 do
+  for action = input.LEFT, input.BTN6 do
     for _, k in ipairs(ACTION_KEYS[action]) do
       if love.keyboard.isDown(k) then return true end
     end
@@ -689,7 +1212,7 @@ end
 
 local function any_action_gamepad_active()
   for _, pad in ipairs(connected_gamepads) do
-    for action = input.LEFT, input.BTN3 do
+    for action = input.LEFT, input.BTN6 do
       local buttons = pad_buttons_for(action)
       if buttons then
         for _, b in ipairs(buttons) do
@@ -776,8 +1299,8 @@ function input.mapping_for(action)
   end
   local axis = ACTION_PAD_AXES[action]
   if axis then
-    local base = (axis.axis == "leftx") and "Left X" or "Left Y"
-    return (axis.sign < 0 and "-" or "+") .. base
+    if axis.axis == "leftx" then return axis.sign < 0 and "Left" or "Right" end
+    return axis.sign < 0 and "Up" or "Down"
   end
   return nil
 end
@@ -803,8 +1326,8 @@ usagi.PLATFORM =
 -- dev vs. shipped distinction (you run `love .` either way), so default
 -- false and let users override it themselves if their dev/release
 -- builds need different code paths.
-usagi.IS_DEV = false
 usagi.IS_RELEASE = true
+usagi.IS_DEV = false
 
 function usagi.quit()
   love.event.quit()
@@ -1186,13 +1709,32 @@ local function quad_for_cp(cp)
 end
 
 -- Forward-declared at the top of the file; assigning the body here.
-draw_text_custom = function(text, x, y, scale_, rotation, c, alpha)
+local function measure_custom(text, spacing)
+  local w, n = 0, 0
+  local i = 1
+  while i <= #text do
+    local cp, next_i = utf8_iter(text, i)
+    if not cp then break end
+    local g = custom_font_meta.glyphs[tostring(cp)]
+    if g then w = w + g.advance; n = n + 1 end
+    i = next_i
+  end
+  if n > 1 then w = w + spacing * (n - 1) end
+  return w, custom_font_meta.line_height or 0
+end
+
+-- Rotation pivots on the measured box center, matching gfx.text_ex:
+-- (x, y) stays the visual top-left at rotation 0.
+draw_text_custom = function(text, x, y, scale_, rotation, c, alpha, spacing)
+  spacing = spacing or 0
+  scale_ = scale_ or 1
+  local w, h = measure_custom(text, spacing)
   set_color(c, alpha)
   love.graphics.push()
-  love.graphics.translate(x, y)
+  love.graphics.translate(snap(x + w * scale_ / 2), snap(y + h * scale_ / 2))
   if rotation and rotation ~= 0 then love.graphics.rotate(rotation) end
-  if scale_ and scale_ ~= 1 then love.graphics.scale(scale_, scale_) end
-  local pen_x = 0
+  love.graphics.scale(scale_, scale_)
+  local pen_x, pen_y = -w / 2, -h / 2
   local i = 1
   while i <= #text do
     local cp, next_i = utf8_iter(text, i)
@@ -1202,10 +1744,10 @@ draw_text_custom = function(text, x, y, scale_, rotation, c, alpha)
       if g.w > 0 then
         local q = quad_for_cp(cp)
         if q then
-          love.graphics.draw(custom_font_image, q, pen_x + g.ox, g.oy)
+          love.graphics.draw(custom_font_image, q, snap(pen_x + g.ox), snap(pen_y + g.oy))
         end
       end
-      pen_x = pen_x + g.advance
+      pen_x = pen_x + g.advance + spacing
     end
     i = next_i
   end
@@ -1469,6 +2011,20 @@ local sfx = {}
 local SFX_POOL_SIZE = 8
 local sfx_pools = {}
 
+-- Love 11.5 has no Source:setPan. Place the source on the unit circle
+-- around the listener: distance stays 1 so gain is unchanged, and the
+-- angle produces the stereo image. pan -1 = hard left, +1 = hard right.
+local function apply_pan(src, pan)
+  pan = math.max(-1, math.min(1, pan or 0))
+  if pan == 0 then
+    src:setRelative(false)
+    src:setPosition(0, 0, 0)
+  else
+    src:setRelative(true)
+    src:setPosition(pan, 0, -math.sqrt(1 - pan * pan))
+  end
+end
+
 local function load_sfx(name)
   local path = "sfx/" .. name .. ".wav"
   if not love.filesystem.getInfo(path) then return nil end
@@ -1514,7 +2070,8 @@ function sfx.play_ex(name, volume, pitch, _pan)
   if not pool then return end
   local src = pick_sfx_voice(pool)
   src:setVolume(volume or 1.0)
-  src:setPitch(pitch or 1.0)
+  src:setPitch(math.max(0.01, pitch or 1.0))
+  apply_pan(src, _pan)
   src:play()
 end
 
@@ -1603,14 +2160,16 @@ function music.play_ex(name, volume, pitch, _pan, looping)
   src:setVolume(volume or 1.0)
   src:setPitch(pitch or 1.0)
   src:setLooping(looping == true)
+  apply_pan(src, _pan)
   src:play()
   current_music = src
 end
 
-function music.mutate(volume, pitch, _pan)
+function music.mutate(volume, pitch, pan)
   if not current_music then return end
-  if volume then current_music:setVolume(volume) end
-  if pitch then current_music:setPitch(pitch) end
+  current_music:setVolume(math.max(0, math.min(1, volume or 1)))
+  current_music:setPitch(math.max(0.01, pitch or 1))
+  apply_pan(current_music, pan)
 end
 
 -- effect module -----------------------------------------------------------
@@ -1707,11 +2266,20 @@ local function recompute_scale()
   local sx = ww / usagi.GAME_W
   local sy = wh / usagi.GAME_H
   scale = math.min(sx, sy)
+
   if pixel_perfect then
-    scale = math.max(1, math.floor(scale))
+    scale = math.max(1, math.floor(scale + 0.02))
   end
+
+  -- Ensure we never scale below 1x to prevent shrinking
+  if scale < 1 then scale = 1 end
+
   letterbox_x = math.floor((ww - usagi.GAME_W * scale) / 2)
   letterbox_y = math.floor((wh - usagi.GAME_H * scale) / 2)
+
+  -- Failsafe: if letterbox is negative due to some OS quirk, force to 0
+  if letterbox_x < 0 then letterbox_x = 0 end
+  if letterbox_y < 0 then letterbox_y = 0 end
 end
 
 -- Coerces one config value to the type its key expects, matching the
@@ -1751,6 +2319,32 @@ local function read_frontmatter(cfg)
   end
 end
 
+-- Map a raw Love key/button name to the corresponding input action (or
+-- nil if not bound). Used by the event handlers below.
+local function match_key_to_action(key)
+  for action = input.LEFT, input.BTN6 do
+    local keys = ACTION_KEYS[action]
+    if keys then
+      for _, k in ipairs(keys) do
+        if k == key then return action end
+      end
+    end
+  end
+  return nil
+end
+
+local function match_button_to_action(button)
+  for action = input.LEFT, input.BTN6 do
+    local buttons = pad_buttons_for(action)
+    if buttons then
+      for _, b in ipairs(buttons) do
+        if b == button then return action end
+      end
+    end
+  end
+  return nil
+end
+
 function love.load()
   -- Precedence matches the engine: frontmatter > usagi.conf > _config().
   local cfg = {}
@@ -1767,23 +2361,17 @@ function love.load()
 
   -- game_id namespaces the save dir under Love's identity system.
   -- Called early so any usagi.save / load in _init resolves correctly.
-  if cfg.game_id then
-    love.filesystem.setIdentity(cfg.game_id)
-  end
-
+  if cfg.game_id then love.filesystem.setIdentity(cfg.game_id) end
   if cfg.name then love.window.setTitle(cfg.name) end
 
   -- Starting window size: the game resolution at the largest integer scale
   -- that fits the primary display within 0.66 of each axis (matching the
   -- engine).
   local dw, dh = love.window.getDesktopDimensions()
-  local target_scale = math.max(
-    1,
-    math.min(
-      math.floor(dw * 0.66 / usagi.GAME_W),
-      math.floor(dh * 0.66 / usagi.GAME_H)
-    )
-  )
+  local target_scale = math.max(1, math.min(
+    math.floor(dw * 0.66 / usagi.GAME_W),
+    math.floor(dh * 0.66 / usagi.GAME_H)))
+
   love.window.setMode(usagi.GAME_W * target_scale, usagi.GAME_H * target_scale, {
     resizable = true,
     vsync = true,
@@ -1826,6 +2414,42 @@ function love.load()
   if type(_G._init) == "function" then
     _G._init()
   end
+
+  -- Chained event handlers. Captured AFTER user code ran so a game that
+  -- also defines love.keypressed / love.gamepadpressed gets its version
+  -- called through ours instead of clobbered.
+  local user_keypressed      = love.keypressed
+  local user_keyreleased     = love.keyreleased
+  local user_gamepadpressed  = love.gamepadpressed
+  local user_gamepadreleased = love.gamepadreleased
+
+  love.keypressed = function(key, scancode, isrepeat)
+    if not isrepeat then
+      frame_key_pressed[key] = true
+      local a = match_key_to_action(key)
+      if a then frame_action_pressed[a] = true end
+    end
+    if user_keypressed then user_keypressed(key, scancode, isrepeat) end
+  end
+
+  love.keyreleased = function(key, scancode)
+    frame_key_released[key] = true
+    local a = match_key_to_action(key)
+    if a then frame_action_released[a] = true end
+    if user_keyreleased then user_keyreleased(key, scancode) end
+  end
+
+  love.gamepadpressed = function(joystick, button)
+    local a = match_button_to_action(button)
+    if a then frame_action_pressed[a] = true end
+    if user_gamepadpressed then user_gamepadpressed(joystick, button) end
+  end
+
+  love.gamepadreleased = function(joystick, button)
+    local a = match_button_to_action(button)
+    if a then frame_action_released[a] = true end
+    if user_gamepadreleased then user_gamepadreleased(joystick, button) end
+  end
 end
 
 function love.resize(_w, _h)
@@ -1839,6 +2463,7 @@ function love.update(dt)
   usagi.elapsed = usagi.elapsed + dt
   effect_tick(dt)
   update_current_source()
+
   -- Hitstop freezes _update entirely; slow_mo scales dt. Both decay
   -- on real wall-clock dt above so the effect still expires while
   -- frozen.
@@ -1846,15 +2471,25 @@ function love.update(dt)
     local scaled_dt = efx.slow_mo_left > 0 and (dt * efx.slow_mo_scale) or dt
     _G._update(scaled_dt)
   end
-  -- Snapshot per-action state for next frame's pressed/released checks.
-  -- Done at the tail of update so input.pressed within _update compares
-  -- "now" against "start of this frame".
-  for action = input.LEFT, input.BTN3 do
-    last_action_state[action] = action_held(action)
+
+  -- Poll state transitions. Catches analog stick deflections and any
+  -- press the event handler missed (e.g. game clobbered love.keypressed).
+  -- Also catches _update's own reads: the fallback in input.pressed
+  -- fires during _update, this loop fires for _draw.
+  for action = input.LEFT, input.BTN6 do
+    local now = action_held(action)
+    local was = last_action_state[action]
+    if now and not was then
+      frame_action_pressed[action] = true
+    elseif not now and was then
+      frame_action_released[action] = true
+    end
+    last_action_state[action] = now
   end
   -- Same trick for tracked keys and the three mouse buttons.
   for key in pairs(tracked_keys) do
-    last_key_state[key] = love.keyboard.isDown(key)
+    local love_key = KEY_TO_LOVE[key]
+    last_key_state[key] = love_key and love.keyboard.isDown(love_key) or false
   end
   last_mouse_state[1] = love.mouse.isDown(1)
   last_mouse_state[2] = love.mouse.isDown(2)
@@ -1864,9 +2499,11 @@ end
 function love.draw()
   love.graphics.setCanvas(canvas)
   love.graphics.clear(0, 0, 0, 1)
+
   if type(_G._draw) == "function" then
     _G._draw(math.min(love.timer.getDelta(), 0.1))
   end
+
   -- Flash overlay: drawn on the canvas after _draw so it scales
   -- nearest-neighbor with the rest of the frame. Alpha decays linearly
   -- from 1.0 to 0 over the flash duration.
@@ -1875,17 +2512,28 @@ function love.draw()
     set_color(efx.flash_color, alpha)
     love.graphics.rectangle("fill", 0, 0, usagi.GAME_W, usagi.GAME_H)
   end
+
   -- Snapshot the just-rendered frame for next frame's gfx.get_px. Only
   -- pay the GPU->CPU download cost if the game has actually called
   -- gfx.get_px at least once.
   if snapshot_requested then
     screen_snapshot = canvas:newImageData()
   end
+
   love.graphics.setCanvas()
+
+  if active_shader then
+    love.graphics.setShader(active_shader)
+  end
+
   -- Screen shake nudges the canvas blit position. Multiply by scale so
   -- a 4-pixel intensity reads as 4 game pixels regardless of window
-  -- size.
+  -- size, then snap to a whole screen pixel to avoid sub-pixel blur on
+  -- the upscaled blit.
   local shx, shy = effect_shake_offset()
+  local screen_shx = snap(shx * scale)
+  local screen_shy = snap(shy * scale)
+
   -- Mirrors Usagi: letterbox bars stay black (the window's default
   -- backbuffer color), but when shake is active we fill the unshaken
   -- game viewport with the last gfx.clear color first. The shifted
@@ -1893,19 +2541,33 @@ function love.draw()
   -- the strip exposed at the offset edge, which reads as the game's bg
   -- instead of letterbox black. When no shake is active the canvas
   -- blit covers the full viewport and the fill is unneeded.
-  if shx ~= 0 or shy ~= 0 then
+  if screen_shx ~= 0 or screen_shy ~= 0 then
     love.graphics.setColor(
       last_clear_color[1], last_clear_color[2], last_clear_color[3], 1.0)
     love.graphics.rectangle("fill",
       letterbox_x, letterbox_y,
       usagi.GAME_W * scale, usagi.GAME_H * scale)
   end
+
   love.graphics.setColor(1, 1, 1, 1)
+  -- Draw canvas at integer coordinates and integer scale
+  canvas:setFilter("nearest", "nearest")
   love.graphics.draw(canvas,
-    letterbox_x + shx * scale, letterbox_y + shy * scale,
+    letterbox_x + screen_shx, letterbox_y + screen_shy,
     0, scale, scale)
+
+  if active_shader then
+      love.graphics.setShader()
+  end
+
   -- Per-frame scroll resets at the tail of draw so _update and _draw
   -- in the same frame see the same value, then the next frame's
   -- love.wheelmoved events accumulate from zero.
   scroll_delta = 0.0
+  mouse_pressed_this_frame = {}
+  mouse_released_this_frame = {}
+  frame_key_pressed = {}
+  frame_key_released = {}
+  frame_action_pressed = {}
+  frame_action_released = {}
 end

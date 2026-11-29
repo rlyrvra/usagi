@@ -1,6 +1,7 @@
+# Cargo.toml (v1.2)
 [package]
 name = "usagi"
-version = "1.4.3-dev-zeafy"
+version = "1.5.0"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -12,15 +13,16 @@ categories = ["game-engines"]
 exclude = ["examples", ".zed", "docs", "justfile", "*.sh"]
 
 [features]
+default = ["lua55"]
+lua55 = ["mlua/lua55"]
+luajit = ["mlua/luajit"]
 # Build against OpenGL ES 2.0 (GLSL 100) instead of desktop GL 3.3. Used by
-# the linux-aarch64 release for better compat
+# the linux-aarch64 release for better compat.
 gles = ["sola-raylib/opengl_es_20"]
-# luajit = []
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-# mlua = { version = "0.11", features = ["luajit", "vendored", "serde"] }
-mlua = { version = "0.11", features = ["lua55", "vendored", "serde"] }
+mlua = { version = "0.11", features = ["vendored", "serde"] }
 serde_json = "1"
 # Used for SHA-256 verification of downloaded templates against published
 # sidecars and game_id hash fallback.

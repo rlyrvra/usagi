@@ -1,0 +1,231 @@
+//! core/input/state.rs (v1.0)
+//!
+//! Per-frame sampling and the snapshot accessors. The `InputState` struct
+//! itself lives in the parent so its private fields stay reachable to the
+//! swallow mask and the tests without visibility widening; this file owns the
+//! behavior. `sample` polls raylib once; closures read the stored snapshot.
+
+use super::{
+    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE,
+    action_down, action_pressed, action_released, current_gamepad_family, detect_source,
+    key_bit_index, mapping_for, mouse_button_from_u32, pad_family, point_in_game_area,
+    screen_to_game,
+};
+use crate::keymap::Keymap;
+use crate::pad_map::PadMap;
+use sola_raylib::prelude::*;
+
+/// Render-side knobs `InputState::sample` needs to translate the OS mouse
+/// position into game pixels.
+#[derive(Copy, Clone)]
+pub struct SampleConfig {
+    pub res: crate::config::Resolution,
+    pub pixel_perfect: bool,
+    /// Display rotation in degrees; mirrored into the mouse inversion.
+    pub rotation: u16,
+}
+
+/// State-side context for `InputState::sample`: override maps, the previous
+/// axis snapshot, and the previous source/pad so glyphs stay stable when idle.
+#[derive(Copy, Clone)]
+pub struct SampleContext<'a> {
+    pub keymap: &'a Keymap,
+    pub pad_map: &'a PadMap,
+    pub axes: &'a AxisEdgeTracker,
+    pub prior_source: InputSource,
+    pub prior_pad: Option<i32>,
+}
+
+impl InputState {
+    /// Polls raylib once and rolls the result into a snapshot. Called at the
+    /// top of each frame before user Lua runs. `prior_source` / `prior_pad`
+    /// carry forward when nothing bound fired.
+    pub fn sample(rl: &RaylibHandle, cfg: SampleConfig, ctx: SampleContext<'_>) -> Self {
+        let SampleConfig {
+            res,
+            pixel_perfect,
+            rotation,
+        } = cfg;
+        let SampleContext {
+            keymap,
+            pad_map,
+            axes,
+            prior_source,
+            prior_pad,
+        } = ctx;
+
+        let mut down = 0u32;
+        let mut pressed = 0u32;
+        let mut released = 0u32;
+        for (i, _) in BINDINGS.iter().enumerate() {
+            let action = (i + 1) as u32;
+            if action_down(rl, keymap, pad_map, action) {
+                down |= 1 << i;
+            }
+            if action_pressed(rl, keymap, pad_map, axes, action) {
+                pressed |= 1 << i;
+            }
+            if action_released(rl, keymap, pad_map, axes, action) {
+                released |= 1 << i;
+            }
+        }
+
+        let m = rl.get_mouse_position();
+        let sw = rl.get_screen_width();
+        let sh = rl.get_screen_height();
+        let (mx, my) = screen_to_game(m.x, m.y, sw, sh, res, pixel_perfect, rotation);
+        let mouse_over = rl.is_cursor_on_screen() && point_in_game_area(mx, my, res);
+
+        let (last_source, fired_pad) = detect_source(rl, keymap, pad_map, prior_source);
+        let last_pad = fired_pad.or(prior_pad);
+        let gamepad_family = match last_pad {
+            Some(pad) => pad_family(rl, pad),
+            None => current_gamepad_family(rl),
+        };
+        let mapping = std::array::from_fn(|i| {
+            mapping_for((i + 1) as u32, keymap, pad_map, last_source, gamepad_family)
+        });
+
+        let mut keys_held = 0u128;
+        let mut keys_pressed = 0u128;
+        let mut keys_released = 0u128;
+        for (i, (_, key)) in KEY_TABLE.iter().enumerate() {
+            let bit = 1u128 << i;
+            if rl.is_key_down(*key) {
+                keys_held |= bit;
+            }
+            if rl.is_key_pressed(*key) {
+                keys_pressed |= bit;
+            }
+            if rl.is_key_released(*key) {
+                keys_released |= bit;
+            }
+        }
+
+        Self {
+            actions_down: down,
+            actions_pressed: pressed,
+            actions_released: released,
+            keys_held,
+            keys_pressed,
+            keys_released,
+            mouse_left_down: rl.is_mouse_button_down(MouseButton::MOUSE_BUTTON_LEFT),
+            mouse_right_down: rl.is_mouse_button_down(MouseButton::MOUSE_BUTTON_RIGHT),
+            mouse_middle_down: rl.is_mouse_button_down(MouseButton::MOUSE_BUTTON_MIDDLE),
+            mouse_left_pressed: rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_LEFT),
+            mouse_right_pressed: rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_RIGHT),
+            mouse_middle_pressed: rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_MIDDLE),
+            mouse_left_released: rl.is_mouse_button_released(MouseButton::MOUSE_BUTTON_LEFT),
+            mouse_right_released: rl.is_mouse_button_released(MouseButton::MOUSE_BUTTON_RIGHT),
+            mouse_middle_released: rl.is_mouse_button_released(MouseButton::MOUSE_BUTTON_MIDDLE),
+            mouse_x: mx,
+            mouse_y: my,
+            mouse_over,
+            mouse_scroll: rl.get_mouse_wheel_move(),
+            mapping,
+            last_source,
+            last_pad,
+            gamepad_family,
+        }
+    }
+
+    pub fn mapping_for(&self, action: u32) -> Option<&'static str> {
+        let i = action.checked_sub(1)? as usize;
+        self.mapping.get(i).copied().flatten()
+    }
+
+    pub fn last_source(&self) -> InputSource {
+        self.last_source
+    }
+
+    pub fn last_pad(&self) -> Option<i32> {
+        self.last_pad
+    }
+
+    pub fn gamepad_family(&self) -> GamepadFamily {
+        self.gamepad_family
+    }
+
+    pub fn action_down(&self, action: u32) -> bool {
+        action
+            .checked_sub(1)
+            .filter(|i| (*i as usize) < BINDINGS.len())
+            .map(|i| self.actions_down & (1 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn action_pressed(&self, action: u32) -> bool {
+        action
+            .checked_sub(1)
+            .filter(|i| (*i as usize) < BINDINGS.len())
+            .map(|i| self.actions_pressed & (1 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn action_released(&self, action: u32) -> bool {
+        action
+            .checked_sub(1)
+            .filter(|i| (*i as usize) < BINDINGS.len())
+            .map(|i| self.actions_released & (1 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn mouse_button_down(&self, button: u32) -> bool {
+        match mouse_button_from_u32(button) {
+            Some(MouseButton::MOUSE_BUTTON_LEFT) => self.mouse_left_down,
+            Some(MouseButton::MOUSE_BUTTON_RIGHT) => self.mouse_right_down,
+            Some(MouseButton::MOUSE_BUTTON_MIDDLE) => self.mouse_middle_down,
+            _ => false,
+        }
+    }
+
+    pub fn mouse_button_pressed(&self, button: u32) -> bool {
+        match mouse_button_from_u32(button) {
+            Some(MouseButton::MOUSE_BUTTON_LEFT) => self.mouse_left_pressed,
+            Some(MouseButton::MOUSE_BUTTON_RIGHT) => self.mouse_right_pressed,
+            Some(MouseButton::MOUSE_BUTTON_MIDDLE) => self.mouse_middle_pressed,
+            _ => false,
+        }
+    }
+
+    pub fn mouse_button_released(&self, button: u32) -> bool {
+        match mouse_button_from_u32(button) {
+            Some(MouseButton::MOUSE_BUTTON_LEFT) => self.mouse_left_released,
+            Some(MouseButton::MOUSE_BUTTON_RIGHT) => self.mouse_right_released,
+            Some(MouseButton::MOUSE_BUTTON_MIDDLE) => self.mouse_middle_released,
+            _ => false,
+        }
+    }
+
+    pub fn key_held(&self, key: u32) -> bool {
+        key_bit_index(key)
+            .map(|i| self.keys_held & (1u128 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn key_pressed(&self, key: u32) -> bool {
+        key_bit_index(key)
+            .map(|i| self.keys_pressed & (1u128 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn key_released(&self, key: u32) -> bool {
+        key_bit_index(key)
+            .map(|i| self.keys_released & (1u128 << i) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn mouse_position(&self) -> (i32, i32) {
+        (self.mouse_x, self.mouse_y)
+    }
+
+    pub fn mouse_over(&self) -> bool {
+        self.mouse_over
+    }
+
+    /// Per-frame vertical scroll delta. Compare against `> 0` / `< 0`, not
+    /// equality with `1` / `-1`: trackpads emit fractional values.
+    pub fn mouse_scroll(&self) -> f32 {
+        self.mouse_scroll
+    }
+}

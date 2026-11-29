@@ -1,3 +1,4 @@
+# .github/workflows/ci.yml (v1.1)
 name: CI
 
 on:
@@ -111,6 +112,42 @@ jobs:
             target/release/usagi
             target/release/usagi.exe
           if-no-files-found: ignore
+          
+  # LuaJIT is a separate compile-time backend, so its code paths (the GC
+  # gate in core/lua/vm.rs, LuaJIT's debug.getinfo tail-call behavior, and
+  # 5.1 syntax acceptance) are only exercised by a dedicated pass. One
+  # Linux runner covers them; the per-OS matrix above stays Lua 5.5.
+  luajit:
+    name: luajit (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Pin toolchain bin in PATH
+        run: echo "$(dirname $(rustup which cargo))" >> $GITHUB_PATH
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: luajit-ubuntu-22.04
+      - name: Install Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libx11-dev libxcursor-dev \
+            libxinerama-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
+            libgles-dev libglvnd-dev libegl-dev
+      - name: Clippy (luajit)
+        run: cargo clippy --all-targets --no-default-features --features luajit -- -D warnings
+      - name: Tests (luajit)
+        run: cargo test --no-default-features --features luajit
+      - name: Release build (luajit)
+        run: cargo build --release --no-default-features --features luajit
+      # The linux-aarch64 release combines both features; verify the pair
+      # compiles together rather than discovering it at tag time.
+      - name: Release build (luajit + gles)
+        run: cargo build --release --no-default-features --features luajit,gles
 
   web:
     name: emscripten

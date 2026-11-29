@@ -1,0 +1,104 @@
+//! core/vfs/mod.rs (v3.0)
+//!
+//! Asset boundary: every read goes through `VirtualFs`, so disk projects and
+//! fused bundles are indistinguishable downstream. Paths are slash-relative;
+//! `FsBacked` has mtimes, `BundleBacked` is immutable.
+//!
+//! Layout: the trait and shared guards live here; backends, walkers, and path
+//! validation live in the concern files. `FsBacked`'s struct stays here so its
+//! private fields remain reachable to the tests without visibility widening
+//! (same ruling as `core/input`'s `InputState`).
+
+pub mod bundle;
+mod bundle_backed;
+mod fs_backed;
+mod safe_path;
+mod walk;
+
+pub use bundle::Bundle;
+pub use bundle_backed::BundleBacked;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+/// Recognized `music/` extensions. OGG is the safest shipping format: the
+/// emscripten build explicitly enables its decoder.
+pub(crate) const MUSIC_EXTS: &[&str] = &["ogg", "mp3", "wav", "flac"];
+
+pub trait VirtualFs {
+    /// Chunk name used in Lua stack traces and error messages.
+    fn script_name(&self) -> String;
+    fn read_script(&self) -> Option<Vec<u8>>;
+    fn read_sprites(&self) -> Option<Vec<u8>>;
+    fn sprites_mtime(&self) -> Option<SystemTime>;
+    fn sprite_stems(&self) -> Vec<String>;
+    fn read_sprite(&self, stem: &str) -> Option<Vec<u8>>;
+    fn sprite_manifest(&self) -> HashMap<String, SystemTime>;
+    /// Optional `palette.png`, read row-major at any rectangular size.
+    fn read_palette(&self) -> Option<Vec<u8>>;
+    fn palette_mtime(&self) -> Option<SystemTime>;
+    fn sfx_stems(&self) -> Vec<String>;
+    fn read_sfx(&self, stem: &str) -> Option<Vec<u8>>;
+    fn sfx_manifest(&self) -> HashMap<String, SystemTime>;
+    /// `(stem, lowercased ext)` for every recognized `music/` file.
+    fn music_entries(&self) -> Vec<(String, String)>;
+    fn read_music(&self, stem: &str, ext: &str) -> Option<Vec<u8>>;
+    fn music_manifest(&self) -> HashMap<String, SystemTime>;
+    /// Dotted module name → `(bytes, chunk_name)`; tries `name.lua` then
+    /// `name/init.lua`. None for invalid names, meta stubs, or misses.
+    fn read_module(&self, mod_name: &str) -> Option<(Vec<u8>, String)>;
+    /// Mtime of the file `read_module` would read; None on bundle backends.
+    fn module_mtime(&self, _mod_name: &str) -> Option<SystemTime> {
+        None
+    }
+    /// Slash-relative read under the project root; traversal rejected.
+    fn read_file(&self, rel: &str) -> Option<Vec<u8>>;
+    fn file_mtime(&self, _rel: &str) -> Option<SystemTime> {
+        None
+    }
+    /// Newest mtime across all project `.lua` files. Tree walk, not
+    /// `package.loaded`: orphaned modules must still trigger reload.
+    fn freshest_lua_mtime(&self) -> Option<SystemTime> {
+        None
+    }
+    /// Newest mtime across `data/`; drives read_json/read_text hot reload.
+    fn freshest_data_mtime(&self) -> Option<SystemTime> {
+        None
+    }
+    fn supports_reload(&self) -> bool;
+    /// Directory/script-stem hint for the `game_id` fallback; None on bundles.
+    fn project_name_hint(&self) -> Option<String> {
+        None
+    }
+    /// The backing bundle, for the `game_id` hash fallback.
+    fn as_bundle(&self) -> Option<&Bundle> {
+        None
+    }
+}
+
+/// True when the first non-blank line carries the LSP `---@meta` marker.
+/// Such files must never execute or ship: they would clobber engine globals.
+pub(crate) fn is_meta_chunk(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(256)];
+    let s = std::str::from_utf8(head).unwrap_or("");
+    for line in s.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        return trimmed.starts_with("---@meta");
+    }
+    false
+}
+
+/// Disk-backed vfs. `root` holds `sprites.png`, `sfx/`, etc.;
+/// `script_filename` is None for asset-only browsing (the tools window).
+#[derive(Clone)]
+pub struct FsBacked {
+    root: PathBuf,
+    script_filename: Option<String>,
+}
+
+#[cfg(test)]
+mod tests;
