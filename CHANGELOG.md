@@ -3,9 +3,16 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v1.5.1-zeafy - December 01, 2026
+
+Fixes:
+
+- Fixed some refactor drifts for ci to build properly.
+
 ## v1.5.0-zeafy - December 01, 2026
 
 Architecture:
+
 - **Major Structural Refactor**: the engine is reorganized into a three-layer
   split (`core/`, `features/`, `cli/`) with `session/` as the sole orchestrator.
   Improves maintainability, scalability, and comprehension without changing
@@ -35,6 +42,7 @@ Expansion and rebind of BTN inputs (PS1-based):
 Examples: `examples/swapped_and_buttons`
 
 LuaJIT backend selection (`--luajit`):
+
 - The Lua backend (Lua 5.5 vs LuaJIT) is chosen at engine **build** time via the `luajit` Cargo feature; `--luajit` selects or asserts it at the CLI.
 - `usagi run --luajit` / `usagi dev --luajit` — asserts the binary was built with LuaJIT; errors with an actionable message if it was built with Lua 5.5.
 - `usagi export --luajit` — exports against the LuaJIT runtime template (a distinct
@@ -45,9 +53,11 @@ LuaJIT backend selection (`--luajit`):
 - Host-fuse exports (`--target host`, or the host slice of `--target all`) only fuse the running binary when its backend matches the request; a mismatch is refused rather than mislabeled.
 
 Versioning:
+
 - Cargo manifest carries bare semver (`1.5.0`); the fork suffix is applied only to the display version (`usagi v1.5.0-zeafy`, `--version`, init/refresh stamps). Keeps `usagi update` and release artifact filenames working.
 
 CI:
+
 - Added a dedicated LuaJIT job (clippy, tests, release build, and a luajit+gles build) so the alternate backend is exercised on every push.
 
 ## v1.4.3-zeafy - November 28, 2026

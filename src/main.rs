@@ -1,4 +1,4 @@
-//! main.rs (v1.20)
+//! main.rs (v1.21)
 //! Usagi: rapid 2D game prototyping with Lua.
 //!
 //! Module tree + compatibility facade. `main()` delegates to `cli::run()`,
@@ -11,7 +11,6 @@
 mod cli;
 mod core;
 mod features;
-#[cfg(not(target_os = "emscripten"))]
 mod session;
 
 pub use core::error::{Error, Result};

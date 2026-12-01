@@ -1,7 +1,7 @@
-# Cargo.toml (v1.2)
+# Cargo.toml (v1.4)
 [package]
 name = "usagi"
-version = "1.5.0"
+version = "1.5.1"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -21,7 +21,6 @@ luajit = ["mlua/luajit"]
 gles = ["sola-raylib/opengl_es_20"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
 mlua = { version = "0.11", features = ["vendored", "serde"] }
 serde_json = "1"
 # Used for SHA-256 verification of downloaded templates against published
@@ -34,21 +33,13 @@ sola-raylib = { version = "6.4", features = ["noscreenshot"] }
 # the native `usagi font bake` subcommand.
 png = "0.17"
 
-# Export-only deps. The wasm runtime never reaches `usagi export`
+# Export-only / CLI deps. The wasm runtime never reaches `usagi export`
 # (there's no CLI on web), and `ureq`'s rustls dep transitively pulls in
 # `ring`, which doesn't build for wasm32-unknown-emscripten. Gating the
 # whole export+templates dep chain keeps the wasm build green and the
 # wasm binary smaller.
-# Enables ANSI virtual-terminal processing on Windows so the colorized
-# `[usagi]` log prefix renders correctly in cmd.exe. Modern Win10+ conhost
-# supports VT sequences but only after a process opts in via
-# `SetConsoleMode(handle, ENABLE_VIRTUAL_TERMINAL_PROCESSING)`. Windows
-# Terminal and PowerShell inherit this from the parent; bare cmd.exe does
-# not. Called once lazily from `src/msg.rs`.
-[target.'cfg(windows)'.dependencies]
-enable-ansi-support = "0.3"
-
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
+clap = { version = "4", features = ["derive"] }
 # Archive extraction for `usagi export --template-path`. Pure-Rust gzip
 # (no system zlib needed); zip with only the deflate codec to keep size
 # down. `tempfile` is also used at runtime to extract templates into a
@@ -88,6 +79,15 @@ self-replace = "1"
 # which most pixel fonts (ttfautohint output) require for crisp mono
 # rasterization.
 freetype-rs = { version = "0.38", default-features = false, features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+# Enables ANSI virtual-terminal processing on Windows so the colorized
+# `[usagi]` log prefix renders correctly in cmd.exe. Modern Win10+ conhost
+# supports VT sequences but only after a process opts in via
+# `SetConsoleMode(handle, ENABLE_VIRTUAL_TERMINAL_PROCESSING)`. Windows
+# Terminal and PowerShell inherit this from the parent; bare cmd.exe does
+# not. Called once lazily from `src/msg.rs`.
+enable-ansi-support = "0.3"
 
 # Smaller binaries on all targets. Cargo automatically uses panic=unwind
 # for the test profile so `cargo test` is unaffected. Note this does NOT
