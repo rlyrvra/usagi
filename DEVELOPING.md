@@ -64,17 +64,6 @@ The canonical reference for the Windows setup is the
 `Install Windows zlib for freetype-sys` step in
 [ci.yml](https://github.com/brettchalupa/usagi/blob/main/.github/workflows/ci.yml).
 
-### Compiling in LuaJIT
-
--- Cargo.toml
-```toml
-mlua = { version = "0.11", features = ["luajit", "vendored", "serde"] }
-
-[features]
-gles = ["sola-raylib/opengl_es_20"]
-luajit = []
-```
-
 ### Linux with apt (elementary OS, Ubuntu)
 
 Here are the various dependencies needed to be installed to compile Usagi on
@@ -125,8 +114,8 @@ eyeballing the terms, or replace the dep.
 When new Lua functions and enum-like table entries are added, the following
 needs to happen to ensure everywhere is properly updated:
 
-- `README_DEV.md` detailed documentation
-- `README_DEV.md` cheatsheet
+- `README.md` cheatsheet and user-facing documentation
+- `README_DEV.md` technical specifications (if the change affects engine architecture)
 - `meta/usagi.lua` docs
 - Changelog entry
 - Loveify implementation (no-op is fine if not viable)
@@ -138,16 +127,11 @@ needs to happen to ensure everywhere is properly updated:
 Documentation is written in Markdown. It's formatted with `deno fmt`, but it's
 not a huge deal if there's drift there, so CI doesn't enforce this.
 
-Changes to the README should be made in `README_DEV.md`, which is used to stage
-docs for the next release. The `README.md` is for the most recently released
-version of Usagi, so that when people come to GitHub they don't see
-documentation for features that aren't in a shipped version yet.
-
-Only update `README.md` too when fixing a typo or adding something that's not
-version-specific.
-
-`CHANGELOG.md` contains a list of changes for each version. Pre-release notes
-get squashed into the full release when it happens.
+- `README.md` is the user-facing documentation.
+- `README_DEV.md` is the technical specification and architecture guide for engine developers.
+- `DEVELOPING.md` (this file) covers the build, test, and release workflows.
+- `CHANGELOG.md` contains a list of changes for each version. Pre-release notes
+  get squashed into the full release when it happens.
 
 ## Local
 
@@ -178,7 +162,7 @@ See `justfile` for the full list of recipes.
   (requires `emcc` on PATH; see
   [Web Build notes](#web-build-wasm32-unknown-emscripten-notes))
 
-### Testing the loveify commandRegenerating the loveify reference port
+### Testing the loveify command / Regenerating the loveify reference port
 
 Generate the gitignored notetris to test out that `usagi loveify` is working as
 expected:
@@ -192,7 +176,7 @@ just loveify
 Every Rust callback exposed to user Lua (anything registered with
 `lua.create_function` or `scope.create_function` and assigned onto `gfx`,
 `input`, `sfx`, `music`, `usagi`, `effect`, etc.) MUST go through the `wrap`
-helper in `src/api.rs` before being attached to its public table.
+helper in `src/core/lua/wrap.rs` before being attached to its public table.
 
 Pattern:
 
@@ -211,8 +195,7 @@ Lua's only error mechanism is `lua_error`, which is `longjmp`. When a Rust
 callback returns `Err`, mlua re-raises via `lua_error`, and the longjmp has to
 unwind back to the nearest `lua_pcall`, crossing every Rust frame on the way. On
 Windows MSVC that trips the GS stack-cookie check and aborts the process with
-`STATUS_STACK_BUFFER_OVERRUN`. See
-[#103](https://github.com/brettchalupa/usagi/issues/103).
+`STATUS_STACK_BUFFER_OVERRUN`.
 
 The wrapper sidesteps this by validating in Lua-land first. When a user calls
 `gfx.clear(nil)`, the validator's `error(...)` originates from Lua's `error`
@@ -226,9 +209,6 @@ the scope alongside the `scope.create_function` call.
 If the new binding accepts something mlua's typed conversion can't easily
 express (an `Option<T>`, a serializable `LuaValue`, a multi-type union), use
 `"any"` for that arg and let the Rust closure handle the variant.
-
-There are regression tests in `src/api.rs` (`wrap_rejects_bad_arg_*`) that lock
-the contract in place.
 
 ## Testing the Web Build Locally
 
@@ -294,18 +274,17 @@ them for spot-checking a PR. For distribution, cut a release.
 8. Run `just licenses` to regenerate `THIRD_PARTY_LICENSES.md` from the current
    `Cargo.lock`. Review the diff and commit it. (See
    [Third-party licenses](#third-party-licenses) for setup.)
-9. Update the current version in README_DEV.md
-10. Update CHANGELOG.md
-11. `cp README_DEV.md README.md`
+9. Update `CHANGELOG.md` with the new release notes
+10. Update `README.md` with the new version number and any user-facing changes
 
 ### Tagging
 
 Push a tag matching `v*` to trigger a release build:
 
 ```sh
-git tag -a v0.1.0
+git tag -a v1.5.0
 # paste in the changelog into the tag
-git push origin v0.1.0
+git push origin v1.5.0
 ```
 
 ### Publishing the Release
@@ -315,11 +294,11 @@ and creates a GitHub Release **as a draft** with the archives attached. Once the
 workflow finishes, there will be a draft release.
 
 Copy the Changelog notes and assets on the Releases page, then click Publish to
-make it public. Tags containing a hyphen (`v0.1.0-rc.1`) are flagged as
+make it public. Tags containing a hyphen (`v1.5.0-rc.1`) are flagged as
 prereleases following semver convention.
 
 Then copy and paste the release notes and the artifacts (e.g.,
-`gh release download v1.3.3 --dir tmp/gh/v1.3.3`) into the Codeberg release.
+`gh release download v1.5.0 --dir tmp/gh/v1.5.0`) into the Codeberg release.
 
 ### Release Artifacts
 
@@ -365,8 +344,8 @@ Share the release:
 Push a new version of notetris to itch.io: `./examples/notetris/push.rb`
 
 After the release is made, bump the version in `Cargo.toml` to the next version
-that will be worked on and add the `-dev` suffix. So if `v1.1.0` was just
-released, update it to `1.2.0-dev` and run `cargo update -p usagi`. Commit and
+that will be worked on and add the `-dev` suffix. So if `v1.5.0` was just
+released, update it to `1.6.0-dev` and run `cargo update -p usagi`. Commit and
 push this to GitHub. This helps make it clear that what's on `main` is not the
 published version nor the upcoming version (yet).
 
@@ -432,8 +411,8 @@ symbols like `__cxa_find_matching_catch_3`.
    raylib's CMake build is invoked through emcc directly, bypassing cc-rs, so it
    needs the same flags via `EMCC_CFLAGS`.
 
-If you change one of these, change them together. A mismatch shows up as either
-a `__cxa_find_matching_catch_*` undefined symbol error (some object file used
+If you change one of these, change them together. A mismatch shows up as either a
+`__cxa_find_matching_catch_*` undefined symbol error (some object file used
 JS-EH ABI) or as a
 `SUPPORT_LONGJMP=emscripten is not compatible
 with -fwasm-exceptions` rejection

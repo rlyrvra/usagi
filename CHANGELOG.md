@@ -3,6 +3,53 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v1.5.0-zeafy - December 01, 2026
+
+Architecture:
+- **Major Structural Refactor**: the engine is reorganized into a three-layer
+  split (`core/`, `features/`, `cli/`) with `session/` as the sole orchestrator.
+  Improves maintainability, scalability, and comprehension without changing
+  runtime behavior.
+- Baseline version for the zeafy fork.
+
+Features:
+
+Palette-swapped draws — a `*_swapped` variant for every sprite/image draw, taking a trailing `swaps` table `{[from_slot]=to_slot}`. Backed by a bounded recolor texture cache (LRU + TTL), so repeated swapped draws of the same source + swaps reuse one GPU texture:
+- `gfx.spr_swapped(index, x, y, swaps, alpha?)`
+- `gfx.spr_swapped_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)`
+- `gfx.sspr_swapped(sx, sy, sw, sh, dx, dy, swaps, alpha?)`
+- `gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)`
+- `gfx.img_swapped(name, x, y, swaps, alpha?)`
+- `gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)`
+- `gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha?)`
+- `gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)`. 
+Examples: `examples/swapped_and_buttons`
+
+Expansion and rebind of BTN inputs (PS1-based):
+- BTN1:  Z, J; gamepad south face (Xbox A, PS Cross, Switch B)
+- BTN2:  X, K; gamepad east face  (Xbox B, PS Circle, Switch A)
+- BTN3:  C, L; gamepad north face (Xbox Y, PS Triangle, Switch X)
+- BTN4:  V, U; gamepad west face  (Xbox X, PS Square, Switch Y)
+- BTN5:  Q, I; left shoulder  (Xbox LB, PS L1, Switch L)
+- BTN6:  E, O; right shoulder (Xbox RB, PS R1, Switch R)
+Examples: `examples/swapped_and_buttons`
+
+LuaJIT backend selection (`--luajit`):
+- The Lua backend (Lua 5.5 vs LuaJIT) is chosen at engine **build** time via the `luajit` Cargo feature; `--luajit` selects or asserts it at the CLI.
+- `usagi run --luajit` / `usagi dev --luajit` — asserts the binary was built with LuaJIT; errors with an actionable message if it was built with Lua 5.5.
+- `usagi export --luajit` — exports against the LuaJIT runtime template (a distinct
+  `-luajit` release artifact and cache key) instead of Lua 5.5. Ignored for
+  `--target web` (the wasm runtime ships one backend) and when an explicit
+  `--template-path` / `--template-url` is supplied.
+- `usagi update` — preserves the running backend, so updating a LuaJIT install fetches the LuaJIT archive rather than silently swapping interpreters.
+- Host-fuse exports (`--target host`, or the host slice of `--target all`) only fuse the running binary when its backend matches the request; a mismatch is refused rather than mislabeled.
+
+Versioning:
+- Cargo manifest carries bare semver (`1.5.0`); the fork suffix is applied only to the display version (`usagi v1.5.0-zeafy`, `--version`, init/refresh stamps). Keeps `usagi update` and release artifact filenames working.
+
+CI:
+- Added a dedicated LuaJIT job (clippy, tests, release build, and a luajit+gles build) so the alternate backend is exercised on every push.
+
 ## v1.4.3-zeafy - November 28, 2026
 
 Fixes:
@@ -23,11 +70,7 @@ Multiple Sprite Sheet support (follows the gfx.spr_* signature closely):
 - `gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha)`
 - `gfx.img_size(name)`
 - `gfx.has_img(name)`
-
-LuaJIT compilation support:
-- [DEVELOPING.md](DEVELOPING.md#dependencies)
-
--`$env:USAGI_TEMPLATE_VERSION = "1.3.3"` - for export releases
+Examples: `examples/multiple_sprites`
 
 Features:
 

@@ -2,15 +2,11 @@
 
 # Usagi - Simple 2D Game Engine for Rapid Prototyping (zeafy-fork)
 
-Usagi is a 2D game engine for making pixel art games in **Lua** 5.5. It features
-live reload, single-command cross-platform export, and a pause menu with input
-remapping built in.
+Usagi is a 2D game engine for making pixel art games in **Lua** 5.5 (and LuaJIT). It features live reload, single-command cross-platform export, and a pause menu with input remapping built in.
 
 [▶ Watch the 55 second engine trailer.](https://assets.brettchalupa.com/usagi.mp4)
 
-Usagi is free software made by [Brett Chalupa](https://brettchalupa.com) and
-dedicated to the public domain.
-[Support development of the engine by buying me a coffee.](https://www.buymeacoffee.com/brettchalupa)
+Usagi is free software originally created by [Brett Chalupa](https://brettchalupa.com) and dedicated to the public domain. This fork is maintained by **zeafy**.
 
 **Links:** [usagiengine.com](https://usagiengine.com) •
 [Book](https://book.usagiengine.com) •
@@ -24,7 +20,7 @@ Download the Usagi executable for your operating system from one of the
 following official locations:
 
 - [Codeberg](https://codeberg.org/brettchalupa/usagi/releases/latest)
-- [GitHub](https://github.com/brettchalupa/usagi/releases/latest)
+- [GitHub](https://github.com/rlyrvra/usagi/releases)
 - [itch.io](https://brettchalupa.itch.io/usagi)
 
 Or you can install it via the **Homebrew (package manager)** using the community
@@ -35,7 +31,7 @@ brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
 brew install usagi
 ```
 
-Latest release: **v1.3.3**.
+Latest release: **v1.5.0**.
 
 [View the changelog.](https://usagiengine.com/changelog)
 
@@ -262,6 +258,14 @@ gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha)
 gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_size(name)
 gfx.has_img(name)
+gfx.spr_swapped(index, x, y, swaps, alpha?)
+gfx.spr_swapped_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
+gfx.sspr_swapped(sx, sy, sw, sh, dx, dy, swaps, alpha?)
+gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)
+gfx.img_swapped(name, x, y, swaps, alpha?)
+gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
+gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha?)
+gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)
 gfx.shader_set(name)
 gfx.shader_uniform(name, value)
 
@@ -297,7 +301,7 @@ input.mapping_for(action)
 input.last_source()
 
 input.LEFT, input.RIGHT, input.UP, input.DOWN
-input.BTN1, input.BTN2, input.BTN3
+input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6
 input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD
 
 -- Input -- mouse
@@ -375,7 +379,7 @@ util.ease.expo_out(a, b, progress)
 util.ease.expo_in_out(a, b, progress)
 ```
 
-### Compound assignment operators
+### Compound assignment operators (Lua 5.5)
 
 Usagi runs each `.lua` source through a tiny preprocessor before handing it to
 the Lua VM, adding compound assignment sugar:
@@ -426,7 +430,9 @@ pixel_perfect = true
 # game_height = 270    # optional; default 180
 # sprite_size = 32     # optional; default 16
 # pause_menu = false   # optional; default true
+# pause_on_focus_lost  # optional; default true
 # initial_fullscreen = true  # optional; default false
+# icon                 # optional; default 1
 # gif_length = 10      # optional; default 5
 ```
 
@@ -670,6 +676,7 @@ Every `gfx` drawing call below takes an optional trailing `alpha` (opacity in
   tint, fine if you want that look, but `gfx.COLOR_TRUE_WHITE` is the no-op.
   (Indices below `0` or above the active palette's length render as magenta as
   an obvious "unknown color" sentinel.)
+- TODO: add new gfx.* features here
 
 The `_ex` variants pack every power-arg into one fixed signature instead of
 trailing optionals. With a single `_ex` per primitive there's exactly one
@@ -1896,6 +1903,13 @@ the current session with `$env:NO_COLOR = "1"`, or persistently via
   (requires `emcc` on PATH; see
   [Web Build notes](DEVELOPING.md#web-build-wasm32-unknown-emscripten-notes))
 
+## Developing the Engine
+
+If you want to build, test, or contribute to the Usagi Engine itself, please refer to:
+
+- **[DEVELOPING.md](DEVELOPING.md)**: Guide on toolchains, dependencies, CI, and the release process.
+- **[README_DEV.md](README_DEV.md)**: Technical specification, project structure, and architectural invariants of the codebase.
+
 ## Reference and Inspiration
 
 - Pico-8
@@ -1908,6 +1922,12 @@ the current session with `$env:NO_COLOR = "1"`, or persistently via
 
 [Download the Usagi Engine logo assets](https://chalupa.storageshare.net/s/Gp9Nzfy9dt7takH)
 if you need them for any reason.
+
+## Zeafy-Fork Credits
+
+- [Brett Chalupa](https://github.com/brettchalupa) — Author of the Usagi Engine.
+- [Official Usagi Engine](https://github.com/brettchalupa/usagi) — Alignments from this fork come from the Official Usagi Engine.
+- [Usagi Engine Discord Community](https://usagiengine.com/discord) — Features and other helpful discussions are done here.
 
 ## Credits
 

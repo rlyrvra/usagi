@@ -8,4 +8,4 @@ See DEVELOPING.md for more details on working with the underlying engine code.
 
 Contributions made to Usagi are in the public domain.
 
-This project does not accept contributions made by AI coding agents or LLMs.
+Any contributions on this fork are welcome if they provide sufficient documentation and is rigorously tested.
