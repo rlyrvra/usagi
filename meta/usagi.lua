@@ -1,5 +1,5 @@
 ---@meta
--- meta/usagi.lua (v1.1)
+-- meta/usagi.lua (v1.4)
 -- Usagi API stubs for lua-language-server.
 -- Declarations only; this file is never executed by the runtime.
 
@@ -57,6 +57,14 @@ function gfx.text(text, x, y, color, alpha) end
 ---@param spacing? number  extra pixels between glyphs (default 0)
 function gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing) end
 
+---Batch text: one draw call per entry, but every string in a single FFI
+---crossing. Same rendering path as `gfx.text` (user font, base size).
+---Each entry is `{text, x, y, color, alpha?}`. Text is coerced via
+---`tostring`, so numbers and booleans work. Use for damage numbers,
+---floating labels, and any UI that emits many short strings per frame.
+---@param entries table<{any, number, number, integer, number?}>
+function gfx.texts(entries) end
+
 ---Draws a rectangle outline.
 ---@param x     number  left edge in game-space pixels
 ---@param y     number  top edge in game-space pixels
@@ -65,6 +73,11 @@ function gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing) end
 ---@param color integer  a gfx.COLOR_* constant
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.rect(x, y, w, h, color, alpha) end
+
+---Batch rectangle outlines. Same visual result as N `gfx.rect` calls,
+---one FFI crossing. Each entry is `{x, y, w, h, color, alpha?}`.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.rects(entries) end
 
 ---Draws a filled rectangle.
 ---@param x     number  left edge in game-space pixels
@@ -75,6 +88,14 @@ function gfx.rect(x, y, w, h, color, alpha) end
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.rect_fill(x, y, w, h, color, alpha) end
 
+---Batch filled rectangles. Same visual result as N `gfx.rect_fill`
+---calls, but one FFI crossing for the whole list. Each entry is
+---`{x, y, w, h, color, alpha?}`; every entry carries its own color and
+---optional alpha. Use for tilemaps, particle fills, heatmaps, and any
+---scene with many small filled rects.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.rects_fill(entries) end
+
 ---Draws a circle outline centered at (x, y).
 ---@param x     number  center x in game-space pixels
 ---@param y     number  center y in game-space pixels
@@ -83,6 +104,10 @@ function gfx.rect_fill(x, y, w, h, color, alpha) end
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.circ(x, y, r, color, alpha) end
 
+---Batch circle outlines. Each entry is `{x, y, r, color, alpha?}`.
+---@param entries table<{number, number, number, integer, number?}>
+function gfx.circs(entries) end
+
 ---Draws a filled circle centered at (x, y).
 ---@param x     number  center x in game-space pixels
 ---@param y     number  center y in game-space pixels
@@ -90,6 +115,13 @@ function gfx.circ(x, y, r, color, alpha) end
 ---@param color integer  a gfx.COLOR_* constant
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.circ_fill(x, y, r, color, alpha) end
+
+---Batch filled circles. Same visual result as N `gfx.circ_fill`
+---calls, one FFI crossing. Each entry is `{x, y, r, color, alpha?}`.
+---Use for particle systems, radar pips, and any scene that draws many
+---filled dots per frame.
+---@param entries table<{number, number, number, integer, number?}>
+function gfx.circs_fill(entries) end
 
 ---Draws a line from (x1, y1) to (x2, y2).
 ---@param x1    number  start x in game-space pixels
@@ -110,6 +142,11 @@ function gfx.line(x1, y1, x2, y2, color, alpha) end
 ---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
 function gfx.rect_ex(x, y, w, h, thickness, color, alpha) end
 
+---Batch extended rects: outline with per-entry thickness. Each entry is
+---`{x, y, w, h, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, number, integer, number?}>
+function gfx.rects_ex(entries) end
+
 ---Extended `circ`: circle outline with a thickness param. Stroke is
 ---centered on the nominal radius so concentric `circ_ex` calls at
 ---radii `r`, `r-1`, `r-2`, ... draw flush rings with no gaps.
@@ -121,6 +158,11 @@ function gfx.rect_ex(x, y, w, h, thickness, color, alpha) end
 ---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
 function gfx.circ_ex(x, y, r, thickness, color, alpha) end
 
+---Batch extended circles: centered stroke with per-entry thickness.
+---Each entry is `{x, y, r, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.circs_ex(entries) end
+
 ---Extended `line`: line with a thickness param.
 ---@param x1        number   start x in game-space pixels
 ---@param y1        number   start y in game-space pixels
@@ -130,6 +172,19 @@ function gfx.circ_ex(x, y, r, thickness, color, alpha) end
 ---@param color     integer  a gfx.COLOR_* constant
 ---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
 function gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha) end
+
+---Batch lines. Same visual result as N `gfx.line` calls, one FFI
+---crossing. Each entry is `{x1, y1, x2, y2, color, alpha?}`. Every
+---entry carries its own color and optional alpha. Use for debug
+---overlays, wireframe grids, and any scene that draws many short
+---segments per frame.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.lines(entries) end
+
+---Batch extended lines: thick lines via per-entry thickness. Each
+---entry is `{x1, y1, x2, y2, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, number, integer, number?}>
+function gfx.lines_ex(entries) end
 
 ---Draws a triangle outline from three points.
 ---@param x1    number   first vertex x in game-space pixels
@@ -142,6 +197,12 @@ function gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha) end
 ---@param alpha? number   opacity in `0..1`; omit or `1.0` for opaque
 function gfx.tri(x1, y1, x2, y2, x3, y3, color, alpha) end
 
+---Batch triangle outlines. Each entry is
+---`{x1, y1, x2, y2, x3, y3, color, alpha?}`. Vertex order doesn't
+---matter for outlines (they connect in order).
+---@param entries table<{number, number, number, number, number, number, integer, number?}>
+function gfx.tris(entries) end
+
 ---Draws a filled triangle from three points. Vertex order doesn't
 ---matter; winding is corrected internally.
 ---@param x1    number   first vertex x in game-space pixels
@@ -153,6 +214,14 @@ function gfx.tri(x1, y1, x2, y2, x3, y3, color, alpha) end
 ---@param color integer  a gfx.COLOR_* constant
 ---@param alpha? number   opacity in `0..1`; omit or `1.0` for opaque
 function gfx.tri_fill(x1, y1, x2, y2, x3, y3, color, alpha) end
+
+---Batch filled triangles. Same visual result as N `gfx.tri_fill`
+---calls, one FFI crossing. Each entry is
+---`{x1, y1, x2, y2, x3, y3, color, alpha?}`. Vertex winding is
+---corrected per triangle as in `gfx.tri_fill`, so entry vertex order
+---doesn't matter.
+---@param entries table<{number, number, number, number, number, number, integer, number?}>
+function gfx.tris_fill(entries) end
 
 --- Draw an individual sprite from `sprites/<name>.png` at its native
 --- size. Missing names silently no-op (matches `gfx.spr`).
@@ -199,6 +268,11 @@ function gfx.has_img(name) end
 ---@param color integer  a gfx.COLOR_* constant
 ---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
 function gfx.px(x, y, color, alpha) end
+
+---Batch single pixels. Each entry is `{x, y, color, alpha?}`. Use for
+---brush-stroke effects, per-pixel particles, and low-res rasterizers.
+---@param entries table<{number, number, integer, number?}>
+function gfx.pxs(entries) end
 
 ---Reads a pixel from the most recently rendered frame. Returns the
 ---RGB channels of the color at `(x, y)` plus the 1-based palette
@@ -300,6 +374,29 @@ function gfx.sspr(sx, sy, sw, sh, dx, dy, alpha) end
 ---@param alpha    number   opacity in `0..1`; `1.0` is opaque
 function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
 
+---Batch `sspr_ex`: same source rect and transform reused across many
+---destinations. `positions` is a flat `{x1, y1, x2, y2, ...}` array of
+---top-left destinations; `sw, sh` select the source rect once, and
+---`dw, dh, flip_x, flip_y, rotation, tint, alpha` apply to every
+---sprite. Source is sampled at the destination's center so (x, y)
+---stays the visual top-left at rotation 0, same as `gfx.sspr_ex`.
+---Odd-length `positions` reads as many pairs as fit; the trailing
+---unpaired value is ignored.
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param positions number[]                flat {x1, y1, x2, y2, ...}
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number                  radians
+---@param tint     integer
+---@param alpha    number
+function gfx.sspr_batch(sx, sy, sw, sh, positions, dw, dh,
+                        flip_x, flip_y, rotation, tint, alpha) end
+
 ---Draws a standalone image from `sprites/<name>.png` at (x, y) at its
 ---native size. `.png` is appended when omitted. Missing images no-op.
 ---@param name  string   image name under `sprites/`, with or without `.png`
@@ -347,6 +444,25 @@ function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha) end
 ---@param tint     integer
 ---@param alpha    number
 function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+---Batch `img_sspr_ex`: one source rect reused across many named-image
+---destinations. Same signature as `gfx.sspr_batch`, plus `name`.
+---Missing images are a silent no-op, matching the singular variant.
+---@param name       string
+---@param sx         number
+---@param sy         number
+---@param sw         number
+---@param sh         number
+---@param positions  number[]              flat {x1, y1, x2, y2, ...}
+---@param dw         number
+---@param dh         number
+---@param flip_x     boolean
+---@param flip_y     boolean
+---@param rotation   number
+---@param tint       integer
+---@param alpha      number
+function gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh,
+                            flip_x, flip_y, rotation, tint, alpha) end
 
 ---True when `sprites/<name>.png` exists and decoded.
 ---@param name string

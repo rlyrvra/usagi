@@ -1,4 +1,4 @@
-//! core/api/gfx/draw.rs (v1.2)
+//! core/api/gfx/draw.rs (v1.4)
 //!
 //! Sprite-sheet and named-image draws. Missing sheet, missing image, or an
 //! out-of-range index is a silent no-op. Palette slot 0 is the identity tint,
@@ -391,6 +391,165 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             &[
                 "string", "number", "number", "number", "number", "number", "number", "number",
                 "number", "boolean", "boolean", "number", "number", "number",
+            ],
+        )?,
+    )?;
+    let spr_rc = Rc::clone(ctx.sprites);
+    let sspr_batch = lua.create_function(
+        move |_,
+              (sx, sy, sw, sh, positions, dw, dh, flip_x, flip_y, rotation, tint_idx, alpha): (
+            f32,
+            f32,
+            f32,
+            f32,
+            LuaTable,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+        )| {
+            let tint = tinted(tint_idx, alpha);
+            let len = positions.raw_len();
+            with_draw(|d| -> LuaResult<()> {
+                let sprites = spr_rc.borrow();
+                if let Some(tex) = sprites.texture() {
+                    let src_w = if flip_x { -sw } else { sw };
+                    let src_h = if flip_y { -sh } else { sh };
+                    let source = Rectangle {
+                        x: sx,
+                        y: sy,
+                        width: src_w,
+                        height: src_h,
+                    };
+                    let half_w = dw / 2.0;
+                    let half_h = dh / 2.0;
+                    let rot_deg = rotation.to_degrees();
+                    let mut i = 1;
+                    while i < len {
+                        let x: f32 = positions.raw_get(i)?;
+                        let y: f32 = positions.raw_get(i + 1)?;
+                        let dest = Rectangle {
+                            x: x.round() + half_w,
+                            y: y.round() + half_h,
+                            width: dw,
+                            height: dh,
+                        };
+                        d.draw_texture_pro(
+                            tex,
+                            source,
+                            dest,
+                            Vector2::new(half_w, half_h),
+                            rot_deg,
+                            tint,
+                        );
+                        i += 2;
+                    }
+                }
+                Ok(())
+            })??;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "sspr_batch",
+        wrap(
+            lua,
+            sspr_batch,
+            "gfx.sspr_batch",
+            &[
+                "number", "number", "number", "number", "table", "number", "number", "boolean",
+                "boolean", "number", "number", "number",
+            ],
+        )?,
+    )?;
+
+    let img_rc = Rc::clone(ctx.images);
+    let img_sspr_batch = lua.create_function(
+        move |_,
+              (
+            name,
+            sx,
+            sy,
+            sw,
+            sh,
+            positions,
+            dw,
+            dh,
+            flip_x,
+            flip_y,
+            rotation,
+            tint_idx,
+            alpha,
+        ): (
+            LuaString,
+            f32,
+            f32,
+            f32,
+            f32,
+            LuaTable,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+        )| {
+            let name = name.to_string_lossy();
+            let tint = tinted(tint_idx, alpha);
+            let len = positions.raw_len();
+            with_draw(|d| -> LuaResult<()> {
+                let images = img_rc.borrow();
+                if let Some(asset) = images.get(&name) {
+                    let src_w = if flip_x { -sw } else { sw };
+                    let src_h = if flip_y { -sh } else { sh };
+                    let source = Rectangle {
+                        x: sx,
+                        y: sy,
+                        width: src_w,
+                        height: src_h,
+                    };
+                    let half_w = dw / 2.0;
+                    let half_h = dh / 2.0;
+                    let rot_deg = rotation.to_degrees();
+                    let mut i = 1;
+                    while i < len {
+                        let x: f32 = positions.raw_get(i)?;
+                        let y: f32 = positions.raw_get(i + 1)?;
+                        let dest = Rectangle {
+                            x: x.round() + half_w,
+                            y: y.round() + half_h,
+                            width: dw,
+                            height: dh,
+                        };
+                        d.draw_texture_pro(
+                            &asset.texture,
+                            source,
+                            dest,
+                            Vector2::new(half_w, half_h),
+                            rot_deg,
+                            tint,
+                        );
+                        i += 2;
+                    }
+                }
+                Ok(())
+            })??;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "img_sspr_batch",
+        wrap(
+            lua,
+            img_sspr_batch,
+            "gfx.img_sspr_batch",
+            &[
+                "string", "number", "number", "number", "number", "table", "number", "number",
+                "boolean", "boolean", "number", "number", "number",
             ],
         )?,
     )?;

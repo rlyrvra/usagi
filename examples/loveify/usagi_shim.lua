@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.0)
+-- usagi_shim.lua (v2.3)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -295,11 +295,26 @@ function gfx.rect(x, y, w, h, c, alpha)
   end
 end
 
+function gfx.rects_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.rect_ex(e[1], e[2], e[3], e[4], e[5], e[6], e[7])
+  end
+end
+
 function gfx.rect_fill(x, y, w, h, c, alpha)
   set_color(c, alpha)
   x, y, w, h = snap(x), snap(y), snap(w), snap(h)
   if w <= 0 or h <= 0 then return end
   love.graphics.rectangle("fill", x, y, w, h)
+end
+
+-- Batch rects: per-entry color handled by gfx.rect_fill's own set_color.
+function gfx.rects_fill(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.rect_fill(e[1], e[2], e[3], e[4], e[5], e[6])
+  end
 end
 
 -- Thick rectangle outline. Same filled-strip technique as gfx.rect,
@@ -347,6 +362,16 @@ function gfx.line_ex(x1, y1, x2, y2, thickness, c, alpha)
     x1 - nx, y1 - ny)
 end
 
+-- Batch lines: iterate gfx.line so the shared rasterizer applies per
+-- entry. The per-call cost in the shim is Lua->Lua, not FFI, so an
+-- inline loop is the honest mirror — no cached state to hoist.
+function gfx.lines(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.line(e[1], e[2], e[3], e[4], e[5], e[6])
+  end
+end
+
 function gfx.tri(x1, y1, x2, y2, x3, y3, c, alpha)
   x1, y1, x2, y2, x3, y3 =
     snap(x1), snap(y1), snap(x2), snap(y2), snap(x3), snap(y3)
@@ -357,10 +382,24 @@ function gfx.tri(x1, y1, x2, y2, x3, y3, c, alpha)
   draw_points(pts, c, alpha)
 end
 
+function gfx.tris(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.tri(e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8])
+  end
+end
+
 function gfx.tri_fill(x1, y1, x2, y2, x3, y3, c, alpha)
   set_color(c, alpha)
   love.graphics.polygon("fill",
     snap(x1), snap(y1), snap(x2), snap(y2), snap(x3), snap(y3))
+end
+
+function gfx.tris_fill(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.tri_fill(e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8])
+  end
 end
 
 -- Midpoint circle, 8-way symmetric. Single-pixel points, no AA.
@@ -399,6 +438,13 @@ function gfx.circ_fill(x, y, r, c, alpha)
   end
 end
 
+function gfx.circs_fill(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.circ_fill(e[1], e[2], e[3], e[4], e[5])
+  end
+end
+
 -- Thick circle outline: span-fill the annulus between r_inner and r.
 function gfx.circ_ex(x, y, r, thickness, c, alpha)
   set_color(c, alpha)
@@ -422,9 +468,23 @@ function gfx.circ_ex(x, y, r, thickness, c, alpha)
   end
 end
 
+function gfx.circs_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.circ_ex(e[1], e[2], e[3], e[4], e[5], e[6])
+  end
+end
+
 function gfx.px(x, y, c, alpha)
   set_color(c, alpha)
   love.graphics.points(snap(x) + 0.5, snap(y) + 0.5)
+end
+
+function gfx.pxs(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.px(e[1], e[2], e[3], e[4])
+  end
 end
 
 function gfx.text(text, x, y, c, alpha)
@@ -445,6 +505,16 @@ function gfx.text_ex(text, x, y, scale, rotation, c, alpha, spacing)
   end
   set_color(c, alpha)
   love.graphics.print(s, snap(x), snap(y), rotation or 0, scale or 1, scale or 1)
+end
+
+-- Batch text: iterate gfx.text so the same custom-font and set_color
+-- paths apply per entry. Simplicity over micro-FFI savings here, since
+-- the shim's per-call cost is already dominated by Lua->Love crossings.
+function gfx.texts(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.text(e[1], e[2], e[3], e[4], e[5])
+  end
 end
 
 -- Shader registry and active shader state. gfx.shader_set(name) lazily
@@ -581,6 +651,30 @@ function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh,
   set_color(tint, alpha)
   love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
     rotation or 0, scale_x, scale_y, sw / 2, sh / 2)
+end
+
+-- Batch sspr: hoist Quad + tint + flip out of the loop (the singular
+-- sspr_ex rebuilds a Quad per call, which the whole point of batching
+-- is to avoid). Origin is in source-pixel space, so the destination
+-- center offset plus (sw/2, sh/2) origin keeps (x, y) at the visual
+-- top-left at rotation 0, matching the singular variant.
+function gfx.sspr_batch(sx, sy, sw, sh, positions, dw, dh,
+                        flip_x, flip_y, rotation, tint, alpha)
+  local img = load_sprites()
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh,
+    img:getWidth(), img:getHeight())
+  set_color(tint, alpha)
+  local scale_x = (dw / sw) * (flip_x and -1 or 1)
+  local scale_y = (dh / sh) * (flip_y and -1 or 1)
+  local ox, oy = sw / 2, sh / 2
+  local half_w, half_h = dw / 2, dh / 2
+  local rot = rotation or 0
+  for i = 1, #positions - 1, 2 do
+    local x, y = positions[i], positions[i + 1]
+    love.graphics.draw(img, q, snap(x + half_w), snap(y + half_h),
+      rot, scale_x, scale_y, ox, oy)
+  end
 end
 
 local function swapped_sheet(swaps)
@@ -726,6 +820,25 @@ function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh,
   set_color(tint, alpha)
   love.graphics.draw(img, q, snap(dx + dw / 2), snap(dy + dh / 2),
     rotation or 0, scale_x, scale_y, sw / 2, sh / 2)
+end
+
+function gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh,
+                            flip_x, flip_y, rotation, tint, alpha)
+  local img = load_img(name)
+  if not img then return end
+  local q = love.graphics.newQuad(sx, sy, sw, sh,
+    img:getWidth(), img:getHeight())
+  set_color(tint, alpha)
+  local scale_x = (dw / sw) * (flip_x and -1 or 1)
+  local scale_y = (dh / sh) * (flip_y and -1 or 1)
+  local ox, oy = sw / 2, sh / 2
+  local half_w, half_h = dw / 2, dh / 2
+  local rot = rotation or 0
+  for i = 1, #positions - 1, 2 do
+    local x, y = positions[i], positions[i + 1]
+    love.graphics.draw(img, q, snap(x + half_w), snap(y + half_h),
+      rot, scale_x, scale_y, ox, oy)
+  end
 end
 
 function gfx.img_swapped(name, x, y, swaps, alpha)

@@ -1,13 +1,15 @@
-//! core/api/tests/mod.rs (v1.0)
+//! core/api/tests/mod.rs (v1.1)
 //!
-//! 20 tests grouped by the concern each one locks: the FFI-boundary guards,
-//! error recording, static setup (globals / constants / platform), the full-API
-//! smoke script, and the pure-Lua `util` / `usagi.dump` surfaces.
+//! 26 tests grouped by the concern each one locks: the FFI-boundary
+//! guards, error recording, static setup (globals / constants /
+//! platform), the full-API smoke script, the six batch-draw smoke
+//! tests, and the pure-Lua `util` / `usagi.dump` surfaces.
 //!
 //! Every submodule imports explicitly — no glob chains. Data-reader and
 //! shader-uniform coverage lives in the sibling domain test modules
 //! (`api/data/tests.rs`, `api/shader/tests.rs`).
 
+mod batch;
 mod errors;
 mod guards;
 mod setup;

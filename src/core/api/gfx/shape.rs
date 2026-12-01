@@ -1,4 +1,4 @@
-//! core/api/gfx/shape.rs (v1.2)
+//! core/api/gfx/shape.rs (v1.6)
 //!
 //! `gfx.clear` plus the geometric draws. All reach the render target through
 //! `with_draw`, so calling them outside `_draw` is a catchable Lua error.
@@ -16,6 +16,8 @@ use crate::core::palette::color;
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
 use std::rc::Rc;
+type TriBatch = (f32, f32, f32, f32, f32, f32, i32, Option<f32>);
+type ThickLineRect = (f32, f32, f32, f32, f32, i32, Option<f32>);
 
 pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
     let lc = Rc::clone(ctx.last_clear);
@@ -329,6 +331,371 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         "px",
         wrap(lua, px, "gfx.px", &["number", "number", "number"])?,
     )?;
+    let rects_fill = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let w: f32 = e.raw_get(3)?;
+            let h: f32 = e.raw_get(4)?;
+            let c: i32 = e.raw_get(5)?;
+            let a: Option<f32> = e.raw_get(6)?;
+            items.push((x, y, w, h, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, w, h, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_rectangle(
+                    x.round() as i32,
+                    y.round() as i32,
+                    w.round() as i32,
+                    h.round() as i32,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set(
+        "rects_fill",
+        wrap(lua, rects_fill, "gfx.rects_fill", &["table"])?,
+    )?;
+
+    let circs_fill = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let r: f32 = e.raw_get(3)?;
+            let c: i32 = e.raw_get(4)?;
+            let a: Option<f32> = e.raw_get(5)?;
+            items.push((x, y, r, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, r, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_circle(x.round() as i32, y.round() as i32, r, tint);
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set(
+        "circs_fill",
+        wrap(lua, circs_fill, "gfx.circs_fill", &["table"])?,
+    )?;
+
+    let tris_fill = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<TriBatch> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x1: f32 = e.raw_get(1)?;
+            let y1: f32 = e.raw_get(2)?;
+            let x2: f32 = e.raw_get(3)?;
+            let y2: f32 = e.raw_get(4)?;
+            let x3: f32 = e.raw_get(5)?;
+            let y3: f32 = e.raw_get(6)?;
+            let c: i32 = e.raw_get(7)?;
+            let a: Option<f32> = e.raw_get(8)?;
+            items.push((x1, y1, x2, y2, x3, y3, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x1, y1, x2, y2, x3, y3, c, a) in items {
+                let x1r = x1.round();
+                let y1r = y1.round();
+                let x2r = x2.round();
+                let y2r = y2.round();
+                let x3r = x3.round();
+                let y3r = y3.round();
+                let cross = (x2r - x1r) * (y3r - y1r) - (x3r - x1r) * (y2r - y1r);
+                let (va, vb, vc) = if cross > 0.0 {
+                    (
+                        Vector2::new(x1r, y1r),
+                        Vector2::new(x3r, y3r),
+                        Vector2::new(x2r, y2r),
+                    )
+                } else {
+                    (
+                        Vector2::new(x1r, y1r),
+                        Vector2::new(x2r, y2r),
+                        Vector2::new(x3r, y3r),
+                    )
+                };
+                let tint = shape_color(c, a);
+                d.draw_triangle(va, vb, vc, tint);
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set(
+        "tris_fill",
+        wrap(lua, tris_fill, "gfx.tris_fill", &["table"])?,
+    )?;
+
+    let lines = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x1: f32 = e.raw_get(1)?;
+            let y1: f32 = e.raw_get(2)?;
+            let x2: f32 = e.raw_get(3)?;
+            let y2: f32 = e.raw_get(4)?;
+            let c: i32 = e.raw_get(5)?;
+            let a: Option<f32> = e.raw_get(6)?;
+            items.push((x1, y1, x2, y2, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x1, y1, x2, y2, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_line(
+                    x1.round() as i32,
+                    y1.round() as i32,
+                    x2.round() as i32,
+                    y2.round() as i32,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("lines", wrap(lua, lines, "gfx.lines", &["table"])?)?;
+    let rects = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let w: f32 = e.raw_get(3)?;
+            let h: f32 = e.raw_get(4)?;
+            let c: i32 = e.raw_get(5)?;
+            let a: Option<f32> = e.raw_get(6)?;
+            items.push((x, y, w, h, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, w, h, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_rectangle_lines_ex(
+                    Rectangle {
+                        x: x.round(),
+                        y: y.round(),
+                        width: w.round(),
+                        height: h.round(),
+                    },
+                    1.0,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("rects", wrap(lua, rects, "gfx.rects", &["table"])?)?;
+
+    let rects_ex = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<ThickLineRect> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let w: f32 = e.raw_get(3)?;
+            let h: f32 = e.raw_get(4)?;
+            let t: f32 = e.raw_get(5)?;
+            let c: i32 = e.raw_get(6)?;
+            let a: Option<f32> = e.raw_get(7)?;
+            items.push((x, y, w, h, t, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, w, h, t, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_rectangle_lines_ex(
+                    Rectangle {
+                        x: x.round(),
+                        y: y.round(),
+                        width: w.round(),
+                        height: h.round(),
+                    },
+                    t,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("rects_ex", wrap(lua, rects_ex, "gfx.rects_ex", &["table"])?)?;
+
+    let circs = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let r: f32 = e.raw_get(3)?;
+            let c: i32 = e.raw_get(4)?;
+            let a: Option<f32> = e.raw_get(5)?;
+            items.push((x, y, r, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, r, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_circle_lines(x.round() as i32, y.round() as i32, r, tint);
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("circs", wrap(lua, circs, "gfx.circs", &["table"])?)?;
+
+    let circs_ex = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let r: f32 = e.raw_get(3)?;
+            let t: f32 = e.raw_get(4)?;
+            let c: i32 = e.raw_get(5)?;
+            let a: Option<f32> = e.raw_get(6)?;
+            items.push((x, y, r, t, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, r, t, c, a) in items {
+                let inner = (r - t / 2.0).max(0.0);
+                let outer = r + t / 2.0;
+                let tint = shape_color(c, a);
+                d.draw_ring(
+                    Vector2::new(x.round(), y.round()),
+                    inner,
+                    outer,
+                    0.0,
+                    360.0,
+                    36,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("circs_ex", wrap(lua, circs_ex, "gfx.circs_ex", &["table"])?)?;
+
+    let tris = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<TriBatch> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x1: f32 = e.raw_get(1)?;
+            let y1: f32 = e.raw_get(2)?;
+            let x2: f32 = e.raw_get(3)?;
+            let y2: f32 = e.raw_get(4)?;
+            let x3: f32 = e.raw_get(5)?;
+            let y3: f32 = e.raw_get(6)?;
+            let c: i32 = e.raw_get(7)?;
+            let a: Option<f32> = e.raw_get(8)?;
+            items.push((x1, y1, x2, y2, x3, y3, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x1, y1, x2, y2, x3, y3, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_triangle_lines(
+                    Vector2::new(x1.round(), y1.round()),
+                    Vector2::new(x2.round(), y2.round()),
+                    Vector2::new(x3.round(), y3.round()),
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("tris", wrap(lua, tris, "gfx.tris", &["table"])?)?;
+
+    let lines_ex = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<ThickLineRect> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x1: f32 = e.raw_get(1)?;
+            let y1: f32 = e.raw_get(2)?;
+            let x2: f32 = e.raw_get(3)?;
+            let y2: f32 = e.raw_get(4)?;
+            let t: f32 = e.raw_get(5)?;
+            let c: i32 = e.raw_get(6)?;
+            let a: Option<f32> = e.raw_get(7)?;
+            items.push((x1, y1, x2, y2, t, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x1, y1, x2, y2, t, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_line_ex(
+                    Vector2::new(x1.round(), y1.round()),
+                    Vector2::new(x2.round(), y2.round()),
+                    t,
+                    tint,
+                );
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("lines_ex", wrap(lua, lines_ex, "gfx.lines_ex", &["table"])?)?;
+
+    let pxs = lua.create_function(|_, entries: LuaTable| {
+        let mut items: Vec<(f32, f32, i32, Option<f32>)> = Vec::new();
+        let len = entries.raw_len();
+        let mut i = 1;
+        while i <= len {
+            let e: LuaTable = entries.raw_get(i)?;
+            let x: f32 = e.raw_get(1)?;
+            let y: f32 = e.raw_get(2)?;
+            let c: i32 = e.raw_get(3)?;
+            let a: Option<f32> = e.raw_get(4)?;
+            items.push((x, y, c, a));
+            i += 1;
+        }
+        with_draw(|d| {
+            for (x, y, c, a) in items {
+                let tint = shape_color(c, a);
+                d.draw_pixel(x.round() as i32, y.round() as i32, tint);
+            }
+            ()
+        })?;
+        Ok(())
+    })?;
+    gfx_tbl.set("pxs", wrap(lua, pxs, "gfx.pxs", &["table"])?)?;
 
     Ok(())
 }
