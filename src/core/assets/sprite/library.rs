@@ -5,8 +5,8 @@
 //! rebuild, and deleted files drop out.
 
 use super::load_texture_and_pixels;
-use crate::core::vfs::VirtualFs;
 use crate::core::pixels::Pixels;
+use crate::core::vfs::VirtualFs;
 use sola_raylib::prelude::*;
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -68,7 +68,8 @@ impl SpriteLibrary {
         if new_manifest == self.manifest {
             return false;
         }
-        self.sprites.retain(|stem, _| new_manifest.contains_key(stem));
+        self.sprites
+            .retain(|stem, _| new_manifest.contains_key(stem));
         for (stem, new_mtime) in &new_manifest {
             let should_load = match self.manifest.get(stem) {
                 Some(old_mtime) if old_mtime == new_mtime => false,
@@ -82,7 +83,8 @@ impl SpriteLibrary {
                 .and_then(|bytes| load_texture_and_pixels(rl, thread, &bytes))
             {
                 Some((texture, pixels)) => {
-                    self.sprites.insert(stem.clone(), SpriteAsset { texture, pixels });
+                    self.sprites
+                        .insert(stem.clone(), SpriteAsset { texture, pixels });
                 }
                 None => {
                     self.sprites.remove(stem);

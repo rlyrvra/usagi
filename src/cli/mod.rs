@@ -24,14 +24,14 @@ pub mod templates;
 #[cfg(not(target_os = "emscripten"))]
 pub mod update;
 
-use crate::{Error, Result};
-use crate::core::vfs::{Bundle, BundleBacked, FsBacked};
-use std::path::Path;
-use std::process::ExitCode;
-#[cfg(not(target_os = "emscripten"))]
-use clap::{Parser, Subcommand};
 #[cfg(not(target_os = "emscripten"))]
 use self::export::ExportTarget;
+use crate::core::vfs::{Bundle, BundleBacked, FsBacked};
+use crate::{Error, Result};
+#[cfg(not(target_os = "emscripten"))]
+use clap::{Parser, Subcommand};
+use std::path::Path;
+use std::process::ExitCode;
 
 /// Accepts a `.lua` file, a directory containing `main.lua`, or an
 /// extensionless name with a sibling `.lua`. Errors carry the offending path.

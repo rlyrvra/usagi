@@ -15,8 +15,8 @@ use super::PauseAction;
 use super::PauseMenu;
 use super::inputs::{Maps, MenuInputs};
 use crate::input::{
-    ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6,
-    ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, GamepadFamily, binding_columns,
+    ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
+    ACTION_LEFT, ACTION_RIGHT, ACTION_UP, GamepadFamily, binding_columns,
 };
 use crate::palette;
 use crate::palette::Pal;
@@ -124,8 +124,18 @@ impl PauseMenu {
             (btn_x + (btn_cell + gap) * 2.0, btn_y, ACTION_BTN3, "3"),
             // Row 1: PS1 Square (BTN4) on the left, then L1/R1.
             (btn_x, btn_y + btn_cell + gap, ACTION_BTN4, "4"),
-            (btn_x + (btn_cell + gap) * 1.0, btn_y + btn_cell + gap, ACTION_BTN5, "5"),
-            (btn_x + (btn_cell + gap) * 2.0, btn_y + btn_cell + gap, ACTION_BTN6, "6"),
+            (
+                btn_x + (btn_cell + gap) * 1.0,
+                btn_y + btn_cell + gap,
+                ACTION_BTN5,
+                "5",
+            ),
+            (
+                btn_x + (btn_cell + gap) * 2.0,
+                btn_y + btn_cell + gap,
+                ACTION_BTN6,
+                "6",
+            ),
         ];
         for (cx, cy, action, label) in btn_cells {
             let on = self.tester_input[action as usize - 1];

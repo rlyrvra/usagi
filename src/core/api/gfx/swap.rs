@@ -32,7 +32,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             let tint = shape_color(0, a);
             let recolored = {
                 let sheet = spr_rc.borrow();
-                recolor_rc.borrow_mut().sheet_sprite(&thread_sw, &sheet, sprite_size, idx, &swaps)
+                recolor_rc
+                    .borrow_mut()
+                    .sheet_sprite(&thread_sw, &sheet, sprite_size, idx, &swaps)
             };
             with_draw(|d| match recolored {
                 Some(tex) => {
@@ -66,7 +68,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     )?;
     gfx_tbl.set(
         "spr_swapped",
-        wrap(lua, spr_swapped, "gfx.spr_swapped", &["number", "number", "number", "table"])?,
+        wrap(
+            lua,
+            spr_swapped,
+            "gfx.spr_swapped",
+            &["number", "number", "number", "table"],
+        )?,
     )?;
 
     let spr_rc = Rc::clone(ctx.sprites);
@@ -75,13 +82,23 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let spr_swapped_ex = lua.create_function(
         move |_,
               (idx, x, y, flip_x, flip_y, rotation, tint_idx, alpha, swaps_tbl): (
-            i32, f32, f32, bool, bool, f32, i32, f32, LuaTable,
+            i32,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+            LuaTable,
         )| {
             let swaps = parse_swaps(&swaps_tbl)?;
             let tint = tinted(tint_idx, alpha);
             let recolored = {
                 let sheet = spr_rc.borrow();
-                recolor_rc.borrow_mut().sheet_sprite(&thread_sw, &sheet, sprite_size, idx, &swaps)
+                recolor_rc
+                    .borrow_mut()
+                    .sheet_sprite(&thread_sw, &sheet, sprite_size, idx, &swaps)
             };
             with_draw(|d| match recolored {
                 Some(tex) => {
@@ -89,7 +106,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     let half = cell / 2.0;
                     let src_w = if flip_x { -cell } else { cell };
                     let src_h = if flip_y { -cell } else { cell };
-                    let src = Rectangle { x: 0.0, y: 0.0, width: src_w, height: src_h };
+                    let src = Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: src_w,
+                        height: src_h,
+                    };
                     let dst = Rectangle {
                         x: x.round() + half,
                         y: y.round() + half,
@@ -97,7 +119,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         height: cell,
                     };
                     d.draw_texture_pro(
-                        &tex, src, dst, Vector2::new(half, half), rotation.to_degrees(), tint,
+                        &tex,
+                        src,
+                        dst,
+                        Vector2::new(half, half),
+                        rotation.to_degrees(),
+                        tint,
                     );
                     ()
                 }
@@ -122,7 +149,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                             height: cell as f32,
                         };
                         d.draw_texture_pro(
-                            tex, src, dst, Vector2::new(half, half), rotation.to_degrees(), tint,
+                            tex,
+                            src,
+                            dst,
+                            Vector2::new(half, half),
+                            rotation.to_degrees(),
+                            tint,
                         );
                     }
                     ()
@@ -150,7 +182,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let sspr_swapped = lua.create_function(
         move |_,
               (sx, sy, sw, sh, dx, dy, swaps_tbl, a): (
-            f32, f32, f32, f32, f32, f32, LuaTable, Option<f32>,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            LuaTable,
+            Option<f32>,
         )| {
             let swaps = parse_swaps(&swaps_tbl)?;
             let tint = shape_color(0, a);
@@ -162,9 +201,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             );
             let recolored = {
                 let sheet = spr_rc.borrow();
-                recolor_rc.borrow_mut().sheet_rect(
-                    &thread_sw, &sheet, rect.0, rect.1, rect.2, rect.3, &swaps,
-                )
+                recolor_rc
+                    .borrow_mut()
+                    .sheet_rect(&thread_sw, &sheet, rect.0, rect.1, rect.2, rect.3, &swaps)
             };
             with_draw(|d| match recolored {
                 Some(tex) => {
@@ -180,7 +219,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 None => {
                     let sheet = spr_rc.borrow();
                     if let Some(tex) = sheet.texture() {
-                        let src = Rectangle { x: sx, y: sy, width: sw, height: sh };
+                        let src = Rectangle {
+                            x: sx,
+                            y: sy,
+                            width: sw,
+                            height: sh,
+                        };
                         d.draw_texture_rec(tex, src, Vector2::new(dx.round(), dy.round()), tint);
                     }
                     ()
@@ -195,7 +239,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             sspr_swapped,
             "gfx.sspr_swapped",
-            &["number", "number", "number", "number", "number", "number", "table"],
+            &[
+                "number", "number", "number", "number", "number", "number", "table",
+            ],
         )?,
     )?;
 
@@ -204,8 +250,36 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let thread_sw = thread.clone();
     let sspr_swapped_ex = lua.create_function(
         move |_,
-              (sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint_idx, alpha, swaps_tbl): (
-            f32, f32, f32, f32, f32, f32, f32, f32, bool, bool, f32, i32, f32, LuaTable,
+              (
+            sx,
+            sy,
+            sw,
+            sh,
+            dx,
+            dy,
+            dw,
+            dh,
+            flip_x,
+            flip_y,
+            rotation,
+            tint_idx,
+            alpha,
+            swaps_tbl,
+        ): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+            LuaTable,
         )| {
             let swaps = parse_swaps(&swaps_tbl)?;
             let tint = tinted(tint_idx, alpha);
@@ -217,9 +291,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             );
             let recolored = {
                 let sheet = spr_rc.borrow();
-                recolor_rc.borrow_mut().sheet_rect(
-                    &thread_sw, &sheet, rect.0, rect.1, rect.2, rect.3, &swaps,
-                )
+                recolor_rc
+                    .borrow_mut()
+                    .sheet_rect(&thread_sw, &sheet, rect.0, rect.1, rect.2, rect.3, &swaps)
             };
             with_draw(|d| {
                 let mut apply = |tex: &dyn AsRef<sola_raylib::ffi::Texture2D>, src: Rectangle| {
@@ -239,12 +313,25 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 match recolored {
                     Some(tex) => apply(
                         &tex,
-                        Rectangle { x: 0.0, y: 0.0, width: src_w, height: src_h },
+                        Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: src_w,
+                            height: src_h,
+                        },
                     ),
                     None => {
                         let sheet = spr_rc.borrow();
                         if let Some(tex) = sheet.texture() {
-                            apply(tex, Rectangle { x: sx, y: sy, width: src_w, height: src_h });
+                            apply(
+                                tex,
+                                Rectangle {
+                                    x: sx,
+                                    y: sy,
+                                    width: src_w,
+                                    height: src_h,
+                                },
+                            );
                         }
                     }
                 }
@@ -276,7 +363,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             let tint = shape_color(0, a);
             let recolored = {
                 let images = img_rc.borrow();
-                recolor_rc.borrow_mut().image(&thread_sw, &images, &name, &swaps)
+                recolor_rc
+                    .borrow_mut()
+                    .image(&thread_sw, &images, &name, &swaps)
             };
             with_draw(|d| match recolored {
                 Some(tex) => {
@@ -313,7 +402,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     )?;
     gfx_tbl.set(
         "img_swapped",
-        wrap(lua, img_swapped, "gfx.img_swapped", &["string", "number", "number", "table"])?,
+        wrap(
+            lua,
+            img_swapped,
+            "gfx.img_swapped",
+            &["string", "number", "number", "table"],
+        )?,
     )?;
 
     let img_rc = Rc::clone(ctx.images);
@@ -322,20 +416,35 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let img_swapped_ex = lua.create_function(
         move |_,
               (name, x, y, flip_x, flip_y, rotation, tint_idx, alpha, swaps_tbl): (
-            LuaString, f32, f32, bool, bool, f32, i32, f32, LuaTable,
+            LuaString,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+            LuaTable,
         )| {
             let name = name.to_string_lossy();
             let swaps = parse_swaps(&swaps_tbl)?;
             let tint = tinted(tint_idx, alpha);
             let recolored = {
                 let images = img_rc.borrow();
-                recolor_rc.borrow_mut().image(&thread_sw, &images, &name, &swaps)
+                recolor_rc
+                    .borrow_mut()
+                    .image(&thread_sw, &images, &name, &swaps)
             };
             with_draw(|d| {
                 let mut apply = |tex: &dyn AsRef<sola_raylib::ffi::Texture2D>, w: f32, h: f32| {
                     let src_w = if flip_x { -w } else { w };
                     let src_h = if flip_y { -h } else { h };
-                    let src = Rectangle { x: 0.0, y: 0.0, width: src_w, height: src_h };
+                    let src = Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: src_w,
+                        height: src_h,
+                    };
                     let half_w = w / 2.0;
                     let half_h = h / 2.0;
                     let dst = Rectangle {
@@ -384,7 +493,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let img_sspr_swapped = lua.create_function(
         move |_,
               (name, sx, sy, sw, sh, dx, dy, swaps_tbl, a): (
-            LuaString, f32, f32, f32, f32, f32, f32, LuaTable, Option<f32>,
+            LuaString,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            LuaTable,
+            Option<f32>,
         )| {
             let name = name.to_string_lossy();
             let swaps = parse_swaps(&swaps_tbl)?;
@@ -415,7 +532,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 None => {
                     let images = img_rc.borrow();
                     if let Some(asset) = images.get(&name) {
-                        let src = Rectangle { x: sx, y: sy, width: sw, height: sh };
+                        let src = Rectangle {
+                            x: sx,
+                            y: sy,
+                            width: sw,
+                            height: sh,
+                        };
                         d.draw_texture_rec(
                             &asset.texture,
                             src,
@@ -435,7 +557,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             img_sspr_swapped,
             "gfx.img_sspr_swapped",
-            &["string", "number", "number", "number", "number", "number", "number", "table"],
+            &[
+                "string", "number", "number", "number", "number", "number", "number", "table",
+            ],
         )?,
     )?;
 
@@ -444,8 +568,38 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let thread_sw = thread.clone();
     let img_sspr_swapped_ex = lua.create_function(
         move |_,
-              (name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint_idx, alpha, swaps_tbl): (
-            LuaString, f32, f32, f32, f32, f32, f32, f32, f32, bool, bool, f32, i32, f32, LuaTable,
+              (
+            name,
+            sx,
+            sy,
+            sw,
+            sh,
+            dx,
+            dy,
+            dw,
+            dh,
+            flip_x,
+            flip_y,
+            rotation,
+            tint_idx,
+            alpha,
+            swaps_tbl,
+        ): (
+            LuaString,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
+            LuaTable,
         )| {
             let name = name.to_string_lossy();
             let swaps = parse_swaps(&swaps_tbl)?;
@@ -480,14 +634,24 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 match recolored {
                     Some(tex) => apply(
                         &tex,
-                        Rectangle { x: 0.0, y: 0.0, width: src_w, height: src_h },
+                        Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: src_w,
+                            height: src_h,
+                        },
                     ),
                     None => {
                         let images = img_rc.borrow();
                         if let Some(asset) = images.get(&name) {
                             apply(
                                 &asset.texture,
-                                Rectangle { x: sx, y: sy, width: src_w, height: src_h },
+                                Rectangle {
+                                    x: sx,
+                                    y: sy,
+                                    width: src_w,
+                                    height: src_h,
+                                },
                             );
                         }
                     }

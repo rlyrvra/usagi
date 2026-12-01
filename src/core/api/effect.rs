@@ -19,7 +19,10 @@ pub fn register_effect_api(lua: &Lua, effects: &Rc<RefCell<Effects>>) -> LuaResu
         e.borrow_mut().hitstop(time);
         Ok(())
     })?;
-    effect.set("hitstop", wrap(lua, hitstop, "effect.hitstop", &["number"])?)?;
+    effect.set(
+        "hitstop",
+        wrap(lua, hitstop, "effect.hitstop", &["number"])?,
+    )?;
 
     let e = Rc::clone(effects);
     let screen_shake = lua.create_function(move |_, (time, intensity): (f32, f32)| {
@@ -28,7 +31,12 @@ pub fn register_effect_api(lua: &Lua, effects: &Rc<RefCell<Effects>>) -> LuaResu
     })?;
     effect.set(
         "screen_shake",
-        wrap(lua, screen_shake, "effect.screen_shake", &["number", "number"])?,
+        wrap(
+            lua,
+            screen_shake,
+            "effect.screen_shake",
+            &["number", "number"],
+        )?,
     )?;
 
     let e = Rc::clone(effects);
@@ -36,14 +44,20 @@ pub fn register_effect_api(lua: &Lua, effects: &Rc<RefCell<Effects>>) -> LuaResu
         e.borrow_mut().flash(time, color_index);
         Ok(())
     })?;
-    effect.set("flash", wrap(lua, flash, "effect.flash", &["number", "number"])?)?;
+    effect.set(
+        "flash",
+        wrap(lua, flash, "effect.flash", &["number", "number"])?,
+    )?;
 
     let e = Rc::clone(effects);
     let slow_mo = lua.create_function(move |_, (time, scale): (f32, f32)| {
         e.borrow_mut().slow_mo(time, scale);
         Ok(())
     })?;
-    effect.set("slow_mo", wrap(lua, slow_mo, "effect.slow_mo", &["number", "number"])?)?;
+    effect.set(
+        "slow_mo",
+        wrap(lua, slow_mo, "effect.slow_mo", &["number", "number"])?,
+    )?;
 
     let e = Rc::clone(effects);
     let stop = lua.create_function(move |_, ()| {

@@ -272,8 +272,7 @@ fn encode_frame(
         }
     }
 
-    let mut frame =
-        gif::Frame::from_indexed_pixels(out_w as u16, out_h as u16, upscaled, None);
+    let mut frame = gif::Frame::from_indexed_pixels(out_w as u16, out_h as u16, upscaled, None);
     frame.palette = Some(palette);
     frame.delay = delay_cs;
     frame

@@ -105,7 +105,19 @@ fn parse_swaps(tbl: &LuaTable) -> LuaResult<SwapMap> {
 
 /// `(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation_rad, tint, alpha)`.
 type SsprExArgs = (
-    f32, f32, f32, f32, f32, f32, f32, f32, bool, bool, f32, i32, f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    bool,
+    bool,
+    f32,
+    i32,
+    f32,
 );
 
 /// `(idx, x, y, flip_x, flip_y, rotation_rad, tint, alpha)`.

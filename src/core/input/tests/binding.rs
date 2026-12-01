@@ -101,19 +101,27 @@ fn binding_columns_reflects_nintendo_face_swap() {
 fn btn_family_covers_ps1_layout_south_east_north_west() {
     use GamepadButton::*;
     assert_eq!(
-        effective_face_buttons(ACTION_BTN1, GamepadFamily::Xbox).first().copied(),
+        effective_face_buttons(ACTION_BTN1, GamepadFamily::Xbox)
+            .first()
+            .copied(),
         Some(GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
     );
     assert_eq!(
-        effective_face_buttons(ACTION_BTN2, GamepadFamily::Xbox).first().copied(),
+        effective_face_buttons(ACTION_BTN2, GamepadFamily::Xbox)
+            .first()
+            .copied(),
         Some(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
     );
     assert_eq!(
-        effective_face_buttons(ACTION_BTN3, GamepadFamily::Xbox).first().copied(),
+        effective_face_buttons(ACTION_BTN3, GamepadFamily::Xbox)
+            .first()
+            .copied(),
         Some(GAMEPAD_BUTTON_RIGHT_FACE_UP),
     );
     assert_eq!(
-        effective_face_buttons(ACTION_BTN4, GamepadFamily::Xbox).first().copied(),
+        effective_face_buttons(ACTION_BTN4, GamepadFamily::Xbox)
+            .first()
+            .copied(),
         Some(GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
     );
     // sola-raylib's GamepadButton has no Ord; dedup through a Vec instead.

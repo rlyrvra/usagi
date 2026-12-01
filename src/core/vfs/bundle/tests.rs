@@ -21,7 +21,10 @@ fn roundtrip_preserves_files() {
         decoded.get("sprites.png"),
         Some([0x89, 0x50, 0x4E, 0x47].as_slice())
     );
-    assert_eq!(decoded.get("sfx/jump.wav"), Some([1, 2, 3, 4, 5].as_slice()));
+    assert_eq!(
+        decoded.get("sfx/jump.wav"),
+        Some([1, 2, 3, 4, 5].as_slice())
+    );
     assert_eq!(decoded.file_count(), 3);
 }
 
@@ -151,7 +154,10 @@ fn from_project_picks_up_data_files_at_any_depth() {
         Some(b"{\"hp\":3}".as_slice())
     );
     assert_eq!(bundle.get("data/notes.txt"), Some(b"hello".as_slice()));
-    assert_eq!(bundle.get("data/grid.csv"), Some(b"1,2,3\n4,5,6".as_slice()));
+    assert_eq!(
+        bundle.get("data/grid.csv"),
+        Some(b"1,2,3\n4,5,6".as_slice())
+    );
     assert_eq!(bundle.get("data/levels/01.json"), Some(b"[1]".as_slice()));
 }
 

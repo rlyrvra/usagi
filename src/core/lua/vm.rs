@@ -27,5 +27,9 @@ pub(crate) fn new_lua() -> Lua {
 /// mutually exclusive, so this is a compile-time fact. `run`/`dev --luajit`
 /// validate against it; export uses it to pick a matching runtime template.
 pub fn backend_name() -> &'static str {
-    if cfg!(feature = "luajit") { "luajit" } else { "lua55" }
+    if cfg!(feature = "luajit") {
+        "luajit"
+    } else {
+        "lua55"
+    }
 }

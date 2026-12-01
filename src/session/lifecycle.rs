@@ -262,9 +262,9 @@ impl Session {
         helpers::load_palette_from_vfs(vfs.as_ref());
         let palette_mtime = vfs.palette_mtime();
 
-        let font: &'static Font = &*Box::leak(Box::new(
-            crate::core::assets::font::load_bundled(&mut rl, &thread),
-        ));
+        let font: &'static Font = &*Box::leak(Box::new(crate::core::assets::font::load_bundled(
+            &mut rl, &thread,
+        )));
         let user_font: &'static Font =
             match crate::core::assets::font::load_user(&mut rl, &thread, vfs.as_ref()) {
                 Some(f) => &*Box::leak(Box::new(f)),

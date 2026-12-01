@@ -9,8 +9,8 @@ mod vm;
 mod wrap;
 
 pub use error::record_err;
-pub use wrap::{install_wrap_helper, wrap};
 pub use vm::backend_name;
+pub use wrap::{install_wrap_helper, wrap};
 
 pub(crate) use vm::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE, new_lua};
 pub(crate) use wrap::fallible;

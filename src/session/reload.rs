@@ -43,11 +43,22 @@ impl Session {
             self.last_modified = new_mtime;
             self.last_data_mtime = new_data_mtime;
         }
-        if self.sprites.borrow_mut().reload_if_changed(&mut self.rl, &self.thread, self.vfs.as_ref()) {
+        if self.sprites.borrow_mut().reload_if_changed(
+            &mut self.rl,
+            &self.thread,
+            self.vfs.as_ref(),
+        ) {
             crate::msg::info!("reloaded sprites.png");
         }
-        if self.images.borrow_mut().reload_if_changed(&mut self.rl, &self.thread, self.vfs.as_ref()) {
-            crate::msg::info!("reloaded sprites/ ({} image(s))", self.images.borrow().len());
+        if self
+            .images
+            .borrow_mut()
+            .reload_if_changed(&mut self.rl, &self.thread, self.vfs.as_ref())
+        {
+            crate::msg::info!(
+                "reloaded sprites/ ({} image(s))",
+                self.images.borrow().len()
+            );
         }
         let new_palette_mtime = self.vfs.palette_mtime();
         if new_palette_mtime != self.palette_mtime {

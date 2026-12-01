@@ -4,8 +4,8 @@
 //! replaces both the texture and the CPU mirror together.
 
 use super::load_texture_and_pixels;
-use crate::core::vfs::VirtualFs;
 use crate::core::pixels::Pixels;
+use crate::core::vfs::VirtualFs;
 use sola_raylib::prelude::*;
 use std::time::SystemTime;
 

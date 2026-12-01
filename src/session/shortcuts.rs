@@ -95,7 +95,8 @@ impl Session {
             self.settings.sfx_volume = s;
             self.music.borrow_mut().set_volume(m);
             self.sfx.borrow_mut().set_volume(s);
-            if let Err(e) = crate::core::persistence::settings::write(&self.game_id, &self.settings) {
+            if let Err(e) = crate::core::persistence::settings::write(&self.game_id, &self.settings)
+            {
                 crate::msg::err!("settings write failed: {e}");
             }
             crate::msg::err!("music: {m:.2}, sfx: {s:.2}");

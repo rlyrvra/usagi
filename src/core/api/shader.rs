@@ -25,7 +25,10 @@ pub fn register_shader_api(lua: &Lua, mgr: &Rc<RefCell<ShaderManager>>) -> LuaRe
     })?;
     // `name` is optional (nil clears), so "any" lets mlua's Option conversion
     // sort it out.
-    gfx.set("shader_set", wrap(lua, shader_set, "gfx.shader_set", &["any"])?)?;
+    gfx.set(
+        "shader_set",
+        wrap(lua, shader_set, "gfx.shader_set", &["any"])?,
+    )?;
 
     let m = Rc::clone(mgr);
     let shader_uniform = lua.create_function(move |_, (name, value): (LuaString, LuaValue)| {
@@ -36,7 +39,12 @@ pub fn register_shader_api(lua: &Lua, mgr: &Rc<RefCell<ShaderManager>>) -> LuaRe
     })?;
     gfx.set(
         "shader_uniform",
-        wrap(lua, shader_uniform, "gfx.shader_uniform", &["string", "any"])?,
+        wrap(
+            lua,
+            shader_uniform,
+            "gfx.shader_uniform",
+            &["string", "any"],
+        )?,
     )?;
     Ok(())
 }

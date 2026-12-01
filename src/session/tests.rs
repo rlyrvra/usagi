@@ -8,10 +8,10 @@
 //! `initial_window_scale` / `seed_dimensions` import from `helpers` (14b) and
 //! `setup_api` from `core::api` directly (14e), since the registration helpers
 //! left `mod.rs`.
-use super::*;
 use super::helpers::{initial_window_scale, seed_dimensions};
-use crate::core::api::setup_api;
+use super::*;
 use crate::config::Resolution;
+use crate::core::api::setup_api;
 use crate::core::lua::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE};
 
 #[test]

@@ -9,9 +9,9 @@
 //! `FsBacked::root` field, and several tests call private free functions; both
 //! reach them through the glob import below, so no visibility changes are
 //! needed.
-use super::*;
 use super::safe_path::module_candidates;
 use super::walk::on_disk_case;
+use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;

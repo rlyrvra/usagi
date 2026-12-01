@@ -14,12 +14,12 @@
 //! - String parameters take `LuaString` + `to_string_lossy`, never `String`.
 //! - `install_wrap_helper` runs before any registration; `setup_api` calls it.
 
-pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use crate::core::config::{DEFAULT_SPRITE_SIZE, Resolution};
 use crate::core::input::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
     ACTION_LEFT, ACTION_RIGHT, ACTION_UP, KEY_TABLE, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT,
 };
+pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use mlua::prelude::*;
 
 pub mod data;
@@ -27,8 +27,8 @@ pub mod effect;
 pub mod gfx;
 pub mod input;
 pub mod music;
-pub mod shader;
 pub mod sfx;
+pub mod shader;
 pub mod usagi;
 
 pub use data::register_data_api;

@@ -39,8 +39,7 @@ fn script_can_call_full_api_under_scope() {
         )?;
         gfx.set(
             "rect_ex",
-            scope
-                .create_function(|_, _a: (f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()))?,
+            scope.create_function(|_, _a: (f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()))?,
         )?;
         gfx.set(
             "circ_ex",
@@ -48,20 +47,19 @@ fn script_can_call_full_api_under_scope() {
         )?;
         gfx.set(
             "line_ex",
-            scope
-                .create_function(|_, _a: (f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()))?,
+            scope.create_function(|_, _a: (f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()))?,
         )?;
         gfx.set(
             "tri",
-            scope.create_function(
-                |_, _a: (f32, f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()),
-            )?,
+            scope.create_function(|_, _a: (f32, f32, f32, f32, f32, f32, i32, Option<f32>)| {
+                Ok(())
+            })?,
         )?;
         gfx.set(
             "tri_fill",
-            scope.create_function(
-                |_, _a: (f32, f32, f32, f32, f32, f32, i32, Option<f32>)| Ok(()),
-            )?,
+            scope.create_function(|_, _a: (f32, f32, f32, f32, f32, f32, i32, Option<f32>)| {
+                Ok(())
+            })?,
         )?;
         gfx.set(
             "text",
@@ -79,13 +77,11 @@ fn script_can_call_full_api_under_scope() {
         )?;
         gfx.set(
             "spr_ex",
-            scope
-                .create_function(|_, _a: (i32, f32, f32, bool, bool, f32, i32, f32)| Ok(()))?,
+            scope.create_function(|_, _a: (i32, f32, f32, bool, bool, f32, i32, f32)| Ok(()))?,
         )?;
         gfx.set(
             "sspr",
-            scope
-                .create_function(|_, _a: (f32, f32, f32, f32, f32, f32, Option<f32>)| Ok(()))?,
+            scope.create_function(|_, _a: (f32, f32, f32, f32, f32, f32, Option<f32>)| Ok(()))?,
         )?;
         type SsprExArgs = (
             f32,

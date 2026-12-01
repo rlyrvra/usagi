@@ -33,7 +33,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     )?;
     gfx_tbl.set(
         "text",
-        wrap(lua, text, "gfx.text", &["any", "number", "number", "number"])?,
+        wrap(
+            lua,
+            text,
+            "gfx.text",
+            &["any", "number", "number", "number"],
+        )?,
     )?;
 
     let text_ex = lua.create_function(
@@ -80,7 +85,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             text_ex,
             "gfx.text_ex",
-            &["any", "number", "number", "number", "number", "number", "number"],
+            &[
+                "any", "number", "number", "number", "number", "number", "number",
+            ],
         )?,
     )?;
 

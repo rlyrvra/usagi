@@ -23,11 +23,20 @@ pub fn register_sfx_api(lua: &Lua, sfx: &Rc<RefCell<SfxLibrary<'static>>>) -> Lu
     let s = Rc::clone(sfx);
     let play_ex = lua.create_function(
         move |_, (name, volume, pitch, pan): (LuaString, f32, f32, f32)| {
-            s.borrow().play_with(&name.to_string_lossy(), volume, pitch, pan);
+            s.borrow()
+                .play_with(&name.to_string_lossy(), volume, pitch, pan);
             Ok(())
         },
     )?;
-    sfx_tbl.set("play_ex", wrap(lua, play_ex, "sfx.play_ex", &["string", "number", "number", "number"])?)?;
+    sfx_tbl.set(
+        "play_ex",
+        wrap(
+            lua,
+            play_ex,
+            "sfx.play_ex",
+            &["string", "number", "number", "number"],
+        )?,
+    )?;
 
     let s = Rc::clone(sfx);
     let stop = lua.create_function(move |_, name: LuaString| {
@@ -47,7 +56,10 @@ pub fn register_sfx_api(lua: &Lua, sfx: &Rc<RefCell<SfxLibrary<'static>>>) -> Lu
     let is_playing = lua.create_function(move |_, name: LuaString| {
         Ok(s.borrow().is_playing(&name.to_string_lossy()))
     })?;
-    sfx_tbl.set("is_playing", wrap(lua, is_playing, "sfx.is_playing", &["string"])?)?;
+    sfx_tbl.set(
+        "is_playing",
+        wrap(lua, is_playing, "sfx.is_playing", &["string"])?,
+    )?;
 
     Ok(())
 }

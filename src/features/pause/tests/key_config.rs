@@ -14,12 +14,7 @@ fn open_to_key_config(m: &mut PauseMenu, s: &Settings, k: &Keymap) {
     step(m, s, k, btn1());
 }
 
-fn capture(
-    m: &mut PauseMenu,
-    s: &Settings,
-    k: &Keymap,
-    key: KeyboardKey,
-) -> Option<PauseAction> {
+fn capture(m: &mut PauseMenu, s: &Settings, k: &Keymap, key: KeyboardKey) -> Option<PauseAction> {
     let p = PadMap::default();
     let cap = CaptureInputs {
         kc: KeyConfigInputs {

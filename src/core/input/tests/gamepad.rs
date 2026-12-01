@@ -17,9 +17,15 @@ fn effective_face_buttons_swaps_only_btn1_and_btn2_on_nintendo() {
     assert_eq!(xbox.first().copied(), Some(GAMEPAD_BUTTON_RIGHT_FACE_DOWN));
 
     let n_btn1 = effective_face_buttons(ACTION_BTN1, GamepadFamily::Nintendo);
-    assert_eq!(n_btn1.first().copied(), Some(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT));
+    assert_eq!(
+        n_btn1.first().copied(),
+        Some(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)
+    );
     let n_btn2 = effective_face_buttons(ACTION_BTN2, GamepadFamily::Nintendo);
-    assert_eq!(n_btn2.first().copied(), Some(GAMEPAD_BUTTON_RIGHT_FACE_DOWN));
+    assert_eq!(
+        n_btn2.first().copied(),
+        Some(GAMEPAD_BUTTON_RIGHT_FACE_DOWN)
+    );
 
     let n_btn3 = effective_face_buttons(ACTION_BTN3, GamepadFamily::Nintendo);
     assert_eq!(n_btn3.first().copied(), Some(GAMEPAD_BUTTON_RIGHT_FACE_UP));
@@ -28,7 +34,10 @@ fn effective_face_buttons_swaps_only_btn1_and_btn2_on_nintendo() {
     let n_btn5 = effective_face_buttons(ACTION_BTN5, GamepadFamily::Nintendo);
     assert_eq!(n_btn5.first().copied(), Some(GAMEPAD_BUTTON_LEFT_TRIGGER_1));
     let n_btn6 = effective_face_buttons(ACTION_BTN6, GamepadFamily::Nintendo);
-    assert_eq!(n_btn6.first().copied(), Some(GAMEPAD_BUTTON_RIGHT_TRIGGER_1));
+    assert_eq!(
+        n_btn6.first().copied(),
+        Some(GAMEPAD_BUTTON_RIGHT_TRIGGER_1)
+    );
 }
 
 /// Xbox 360 surfaces LT/RT as `_TRIGGER_2`; without an explicit arm those fell
@@ -39,8 +48,14 @@ fn trigger_2_buttons_have_family_specific_labels() {
     use GamepadFamily::*;
     assert_eq!(button_label(GAMEPAD_BUTTON_LEFT_TRIGGER_2, Xbox), "LT");
     assert_eq!(button_label(GAMEPAD_BUTTON_RIGHT_TRIGGER_2, Xbox), "RT");
-    assert_eq!(button_label(GAMEPAD_BUTTON_LEFT_TRIGGER_2, PlayStation), "L2");
-    assert_eq!(button_label(GAMEPAD_BUTTON_RIGHT_TRIGGER_2, PlayStation), "R2");
+    assert_eq!(
+        button_label(GAMEPAD_BUTTON_LEFT_TRIGGER_2, PlayStation),
+        "L2"
+    );
+    assert_eq!(
+        button_label(GAMEPAD_BUTTON_RIGHT_TRIGGER_2, PlayStation),
+        "R2"
+    );
     assert_eq!(button_label(GAMEPAD_BUTTON_LEFT_TRIGGER_2, Nintendo), "ZL");
     assert_eq!(button_label(GAMEPAD_BUTTON_RIGHT_TRIGGER_2, Nintendo), "ZR");
 }
@@ -67,7 +82,10 @@ fn gamepad_family_detect_classifies_known_names() {
         GamepadFamily::detect("Nintendo Switch Pro Controller"),
         GamepadFamily::Nintendo,
     );
-    assert_eq!(GamepadFamily::detect("Joy-Con (L)"), GamepadFamily::Nintendo);
+    assert_eq!(
+        GamepadFamily::detect("Joy-Con (L)"),
+        GamepadFamily::Nintendo
+    );
     assert_eq!(
         GamepadFamily::detect("Xbox Wireless Controller"),
         GamepadFamily::Xbox,

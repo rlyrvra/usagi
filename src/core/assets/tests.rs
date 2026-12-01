@@ -201,8 +201,7 @@ fn install_require_preserves_package_preload_searcher() {
     let lua = Lua::new();
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("main.lua"), "").unwrap();
-    let vfs: Rc<dyn VirtualFs> =
-        Rc::new(FsBacked::from_script_path(&dir.path().join("main.lua")));
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&dir.path().join("main.lua")));
     install_require(&lua, vfs).unwrap();
     lua.load(
         r#"
@@ -221,8 +220,7 @@ fn require_unknown_module_errors_with_helpful_message() {
     let lua = Lua::new();
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("main.lua"), "").unwrap();
-    let vfs: Rc<dyn VirtualFs> =
-        Rc::new(FsBacked::from_script_path(&dir.path().join("main.lua")));
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&dir.path().join("main.lua")));
     install_require(&lua, vfs).unwrap();
     let err = lua
         .load("require 'nope'")

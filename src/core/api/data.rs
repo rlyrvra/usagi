@@ -44,7 +44,10 @@ pub fn register_data_api(lua: &Lua, vfs: Rc<dyn VirtualFs>) -> LuaResult<()> {
         },
     )?;
     let read_json = fallible(lua, read_json)?;
-    usagi.set("read_json", wrap(lua, read_json, "usagi.read_json", &["string"])?)?;
+    usagi.set(
+        "read_json",
+        wrap(lua, read_json, "usagi.read_json", &["string"])?,
+    )?;
 
     let vfs_for_text = vfs;
     let read_text = lua.create_function(
@@ -69,7 +72,10 @@ pub fn register_data_api(lua: &Lua, vfs: Rc<dyn VirtualFs>) -> LuaResult<()> {
         },
     )?;
     let read_text = fallible(lua, read_text)?;
-    usagi.set("read_text", wrap(lua, read_text, "usagi.read_text", &["string"])?)?;
+    usagi.set(
+        "read_text",
+        wrap(lua, read_text, "usagi.read_text", &["string"])?,
+    )?;
 
     let to_json = lua.create_function(|lua, value: LuaValue| save::lua_to_json(lua, value))?;
     usagi.set("to_json", wrap(lua, to_json, "usagi.to_json", &["table"])?)?;

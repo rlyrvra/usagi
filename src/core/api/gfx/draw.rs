@@ -39,7 +39,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         })?;
         Ok(())
     })?;
-    gfx_tbl.set("spr", wrap(lua, spr, "gfx.spr", &["number", "number", "number"])?)?;
+    gfx_tbl.set(
+        "spr",
+        wrap(lua, spr, "gfx.spr", &["number", "number", "number"])?,
+    )?;
 
     let spr_rc = Rc::clone(ctx.sprites);
     let spr_ex = lua.create_function(
@@ -85,7 +88,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             spr_ex,
             "gfx.spr_ex",
-            &["number", "number", "number", "boolean", "boolean", "number", "number", "number"],
+            &[
+                "number", "number", "number", "boolean", "boolean", "number", "number", "number",
+            ],
         )?,
     )?;
 
@@ -96,7 +101,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             with_draw(|d| {
                 let sprites = spr_rc.borrow();
                 if let Some(tex) = sprites.texture() {
-                    let source = Rectangle { x: sx, y: sy, width: sw, height: sh };
+                    let source = Rectangle {
+                        x: sx,
+                        y: sy,
+                        width: sw,
+                        height: sh,
+                    };
                     d.draw_texture_rec(tex, source, Vector2::new(dx.round(), dy.round()), tint);
                 }
                 ()
@@ -106,7 +116,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     )?;
     gfx_tbl.set(
         "sspr",
-        wrap(lua, sspr, "gfx.sspr", &["number", "number", "number", "number", "number", "number"])?,
+        wrap(
+            lua,
+            sspr,
+            "gfx.sspr",
+            &["number", "number", "number", "number", "number", "number"],
+        )?,
     )?;
 
     let spr_rc = Rc::clone(ctx.sprites);
@@ -181,13 +196,23 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             Ok(())
         },
     )?;
-    gfx_tbl.set("img", wrap(lua, img, "gfx.img", &["string", "number", "number"])?)?;
+    gfx_tbl.set(
+        "img",
+        wrap(lua, img, "gfx.img", &["string", "number", "number"])?,
+    )?;
 
     let img_rc = Rc::clone(ctx.images);
     let img_ex = lua.create_function(
         move |_,
               (name, x, y, flip_x, flip_y, rotation, tint_idx, alpha): (
-            LuaString, f32, f32, bool, bool, f32, i32, f32,
+            LuaString,
+            f32,
+            f32,
+            bool,
+            bool,
+            f32,
+            i32,
+            f32,
         )| {
             let name = name.to_string_lossy();
             let tint = tinted(tint_idx, alpha);
@@ -198,7 +223,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     let h = asset.texture.height as f32;
                     let sw = if flip_x { -w } else { w };
                     let sh = if flip_y { -h } else { h };
-                    let source = Rectangle { x: 0.0, y: 0.0, width: sw, height: sh };
+                    let source = Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: sw,
+                        height: sh,
+                    };
                     let half_w = w / 2.0;
                     let half_h = h / 2.0;
                     let dest = Rectangle {
@@ -227,7 +257,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             img_ex,
             "gfx.img_ex",
-            &["string", "number", "number", "boolean", "boolean", "number", "number", "number"],
+            &[
+                "string", "number", "number", "boolean", "boolean", "number", "number", "number",
+            ],
         )?,
     )?;
 
@@ -235,14 +267,26 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let img_sspr = lua.create_function(
         move |_,
               (name, sx, sy, sw, sh, dx, dy, a): (
-            LuaString, f32, f32, f32, f32, f32, f32, Option<f32>,
+            LuaString,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Option<f32>,
         )| {
             let name = name.to_string_lossy();
             let tint = shape_color(0, a);
             with_draw(|d| {
                 let images = img_rc.borrow();
                 if let Some(asset) = images.get(&name) {
-                    let source = Rectangle { x: sx, y: sy, width: sw, height: sh };
+                    let source = Rectangle {
+                        x: sx,
+                        y: sy,
+                        width: sw,
+                        height: sh,
+                    };
                     d.draw_texture_rec(
                         &asset.texture,
                         source,
@@ -261,46 +305,82 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             lua,
             img_sspr,
             "gfx.img_sspr",
-            &["string", "number", "number", "number", "number", "number", "number"],
+            &[
+                "string", "number", "number", "number", "number", "number", "number",
+            ],
         )?,
     )?;
 
     let img_rc = Rc::clone(ctx.images);
-    let img_sspr_ex = lua.create_function(
-        move |_,
-              (name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint_idx, alpha): (
-            LuaString, f32, f32, f32, f32, f32, f32, f32, f32, bool, bool, f32, i32, f32,
-        )| {
-            let name = name.to_string_lossy();
-            let tint = tinted(tint_idx, alpha);
-            with_draw(|d| {
-                let images = img_rc.borrow();
-                if let Some(asset) = images.get(&name) {
-                    let src_w = if flip_x { -sw } else { sw };
-                    let src_h = if flip_y { -sh } else { sh };
-                    let source = Rectangle { x: sx, y: sy, width: src_w, height: src_h };
-                    let half_w = dw / 2.0;
-                    let half_h = dh / 2.0;
-                    let dest = Rectangle {
-                        x: dx.round() + half_w,
-                        y: dy.round() + half_h,
-                        width: dw,
-                        height: dh,
-                    };
-                    d.draw_texture_pro(
-                        &asset.texture,
-                        source,
-                        dest,
-                        Vector2::new(half_w, half_h),
-                        rotation.to_degrees(),
-                        tint,
-                    );
-                }
-                ()
-            })?;
-            Ok(())
-        },
-    )?;
+    let img_sspr_ex =
+        lua.create_function(
+            move |_,
+                  (
+                name,
+                sx,
+                sy,
+                sw,
+                sh,
+                dx,
+                dy,
+                dw,
+                dh,
+                flip_x,
+                flip_y,
+                rotation,
+                tint_idx,
+                alpha,
+            ): (
+                LuaString,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                bool,
+                bool,
+                f32,
+                i32,
+                f32,
+            )| {
+                let name = name.to_string_lossy();
+                let tint = tinted(tint_idx, alpha);
+                with_draw(|d| {
+                    let images = img_rc.borrow();
+                    if let Some(asset) = images.get(&name) {
+                        let src_w = if flip_x { -sw } else { sw };
+                        let src_h = if flip_y { -sh } else { sh };
+                        let source = Rectangle {
+                            x: sx,
+                            y: sy,
+                            width: src_w,
+                            height: src_h,
+                        };
+                        let half_w = dw / 2.0;
+                        let half_h = dh / 2.0;
+                        let dest = Rectangle {
+                            x: dx.round() + half_w,
+                            y: dy.round() + half_h,
+                            width: dw,
+                            height: dh,
+                        };
+                        d.draw_texture_pro(
+                            &asset.texture,
+                            source,
+                            dest,
+                            Vector2::new(half_w, half_h),
+                            rotation.to_degrees(),
+                            tint,
+                        );
+                    }
+                    ()
+                })?;
+                Ok(())
+            },
+        )?;
     gfx_tbl.set(
         "img_sspr_ex",
         wrap(

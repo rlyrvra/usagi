@@ -15,9 +15,7 @@
 //! `input::button_label`, which is family-aware.
 
 use crate::game_id::GameId;
-use crate::input::{
-    ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6,
-};
+use crate::input::{ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6};
 use sola_raylib::prelude::*;
 
 #[cfg(not(target_os = "emscripten"))]
@@ -28,7 +26,12 @@ pub const PAD_OVERRIDE_COUNT: usize = 6;
 
 /// Action ids the pad config screen iterates. Order matches `overrides`.
 pub const PAD_ACTIONS: [u32; PAD_OVERRIDE_COUNT] = [
-    ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6,
+    ACTION_BTN1,
+    ACTION_BTN2,
+    ACTION_BTN3,
+    ACTION_BTN4,
+    ACTION_BTN5,
+    ACTION_BTN6,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

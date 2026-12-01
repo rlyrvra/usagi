@@ -185,8 +185,7 @@ mod export_path {
 
     #[test]
     fn resolve_for_export_falls_through_invalid_explicit_to_name() {
-        let (_d, cfg) =
-            config_from_main(r#"function _config() return { game_id = "../bad" } end"#);
+        let (_d, cfg) = config_from_main(r#"function _config() return { game_id = "../bad" } end"#);
         let bundle = Bundle::new();
         assert_eq!(
             resolve_for_export(&cfg, "snake", &bundle).as_str(),

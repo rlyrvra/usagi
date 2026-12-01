@@ -48,7 +48,10 @@ fn shake_offset_bounded_by_intensity_and_decays() {
     e.tick(0.5);
     let (x, y) = e.shake_offset();
     let mag = (x * x + y * y).sqrt();
-    assert!(mag <= 2.0 + 1e-4, "expected decayed |offset| <= 2, got {mag}");
+    assert!(
+        mag <= 2.0 + 1e-4,
+        "expected decayed |offset| <= 2, got {mag}"
+    );
 }
 
 #[test]

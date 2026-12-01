@@ -75,9 +75,7 @@ fn wrap_rejects_short_arg_call_at_missing_index() {
         .expect_err("short-arg call must be rejected by wrap");
     let s = err.to_string();
     assert!(
-        s.contains("test.text_ex")
-            && s.contains("argument #7")
-            && s.contains("number expected"),
+        s.contains("test.text_ex") && s.contains("argument #7") && s.contains("number expected"),
         "expected wrap-style short-arg rejection, got: {s}"
     );
 }

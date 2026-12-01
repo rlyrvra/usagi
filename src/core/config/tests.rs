@@ -6,9 +6,9 @@
 //! The three `pause_on_focus_lost` tests use `combine`'s 4-arg form
 //! `(lua, conf, fm, warn)`; the arity was corrected in v1.1.
 
-use super::*;
 use super::merge::combine;
 use super::parse::{conf_partial, frontmatter_partial, strip_bom};
+use super::*;
 
 #[test]
 fn frontmatter_reads_leading_comment_block() {

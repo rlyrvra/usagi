@@ -119,13 +119,11 @@ fn every_input_constant_is_a_valid_action() {
     let mut checked = 0;
     for pair in input.pairs::<String, mlua::Value>() {
         let (name, value) = pair.unwrap();
-        if name.starts_with("MOUSE_") || name.starts_with("SOURCE_") || name.starts_with("KEY_")
-        {
+        if name.starts_with("MOUSE_") || name.starts_with("SOURCE_") || name.starts_with("KEY_") {
             continue;
         }
-        let code: u32 = mlua::FromLua::from_lua(value, &lua).unwrap_or_else(|e| {
-            panic!("input.{name} should be a u32 action id but was not: {e}")
-        });
+        let code: u32 = mlua::FromLua::from_lua(value, &lua)
+            .unwrap_or_else(|e| panic!("input.{name} should be a u32 action id but was not: {e}"));
         assert!(
             is_valid_action(code),
             "input.{name} = {code} is not a valid action",

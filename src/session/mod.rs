@@ -14,11 +14,11 @@
 //! `recolor`, `shader`) must precede `thread` / `rl`, or `CloseWindow` kills
 //! the GL context before the textures unload.
 
-use crate::core::api::input::InputBridge;
-use crate::core::lua::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE};
 use crate::assets::{MusicLibrary, SfxLibrary, SpriteLibrary, SpriteSheet};
 #[cfg(not(target_os = "emscripten"))]
 use crate::capture::Recorder;
+use crate::core::api::input::InputBridge;
+use crate::core::lua::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE};
 use crate::effect::Effects;
 use crate::input;
 use crate::pause::PauseMenu;

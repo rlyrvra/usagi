@@ -30,7 +30,10 @@ fn unknown_mouse_buttons_map_to_none() {
 fn screen_to_game_at_clean_4x_scale() {
     let (sw, sh) = (1280, 720);
     let res = Resolution::DEFAULT;
-    assert_eq!(screen_to_game(640.0, 360.0, sw, sh, res, false, 0), (160, 90));
+    assert_eq!(
+        screen_to_game(640.0, 360.0, sw, sh, res, false, 0),
+        (160, 90)
+    );
     assert_eq!(screen_to_game(0.0, 0.0, sw, sh, res, false, 0), (0, 0));
     assert_eq!(
         screen_to_game(1280.0, 720.0, sw, sh, res, false, 0),

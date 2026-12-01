@@ -83,7 +83,8 @@ pub fn run(
     })?;
     let path_hint = path_name_hint(&script_path).to_owned();
     let template_target = template_target_for(target);
-    if template_target.is_none() && (flags.template_path.is_some() || flags.template_url.is_some()) {
+    if template_target.is_none() && (flags.template_path.is_some() || flags.template_url.is_some())
+    {
         return Err(Error::Cli(
             "--template-path / --template-url only apply to \
              --target {linux,macos,windows,web}"

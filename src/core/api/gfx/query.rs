@@ -18,7 +18,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         spu.set(true);
         Ok(read_screen(sp.borrow().as_ref(), x, y))
     })?;
-    gfx_tbl.set("get_px", wrap(lua, get_px, "gfx.get_px", &["number", "number"])?)?;
+    gfx_tbl.set(
+        "get_px",
+        wrap(lua, get_px, "gfx.get_px", &["number", "number"])?,
+    )?;
 
     let spr_rc = Rc::clone(ctx.sprites);
     let cell = ctx.sprite_size;
@@ -28,18 +31,32 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     })?;
     gfx_tbl.set(
         "get_spr_px",
-        wrap(lua, get_spr_px, "gfx.get_spr_px", &["number", "number", "number"])?,
+        wrap(
+            lua,
+            get_spr_px,
+            "gfx.get_spr_px",
+            &["number", "number", "number"],
+        )?,
     )?;
 
     let img_rc = Rc::clone(ctx.images);
     let get_img_px = lua.create_function(move |_, (name, x, y): (LuaString, f32, f32)| {
         let name = name.to_string_lossy();
         let images = img_rc.borrow();
-        Ok(read_image_px(images.get(&name).map(|asset| &asset.pixels), x, y))
+        Ok(read_image_px(
+            images.get(&name).map(|asset| &asset.pixels),
+            x,
+            y,
+        ))
     })?;
     gfx_tbl.set(
         "get_img_px",
-        wrap(lua, get_img_px, "gfx.get_img_px", &["string", "number", "number"])?,
+        wrap(
+            lua,
+            get_img_px,
+            "gfx.get_img_px",
+            &["string", "number", "number"],
+        )?,
     )?;
 
     let img_rc = Rc::clone(ctx.images);
@@ -51,7 +68,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             None => Ok((None, None)),
         }
     })?;
-    gfx_tbl.set("img_size", wrap(lua, img_size, "gfx.img_size", &["string"])?)?;
+    gfx_tbl.set(
+        "img_size",
+        wrap(lua, img_size, "gfx.img_size", &["string"])?,
+    )?;
 
     let img_rc = Rc::clone(ctx.images);
     let has_img = lua.create_function(move |_, name: LuaString| {

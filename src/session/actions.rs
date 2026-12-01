@@ -16,7 +16,9 @@ impl Session {
                 let v = v.clamp(0.0, 1.0);
                 self.settings.music_volume = v;
                 self.music.borrow_mut().set_volume(v);
-                if let Err(e) = crate::core::persistence::settings::write(&self.game_id, &self.settings) {
+                if let Err(e) =
+                    crate::core::persistence::settings::write(&self.game_id, &self.settings)
+                {
                     crate::msg::err!("settings write failed: {e}");
                 }
             }
@@ -24,7 +26,9 @@ impl Session {
                 let v = v.clamp(0.0, 1.0);
                 self.settings.sfx_volume = v;
                 self.sfx.borrow_mut().set_volume(v);
-                if let Err(e) = crate::core::persistence::settings::write(&self.game_id, &self.settings) {
+                if let Err(e) =
+                    crate::core::persistence::settings::write(&self.game_id, &self.settings)
+                {
                     crate::msg::err!("settings write failed: {e}");
                 }
             }
@@ -33,27 +37,35 @@ impl Session {
             }
             PauseAction::SetRotation(deg) => {
                 // Normalize defensively; render/input read settings.rotation directly.
-                self.settings.rotation = crate::core::persistence::settings::normalize_rotation(deg as i32);
-                if let Err(e) = crate::core::persistence::settings::write(&self.game_id, &self.settings) {
+                self.settings.rotation =
+                    crate::core::persistence::settings::normalize_rotation(deg as i32);
+                if let Err(e) =
+                    crate::core::persistence::settings::write(&self.game_id, &self.settings)
+                {
                     crate::msg::err!("settings write failed: {e}");
                 }
             }
             PauseAction::ResetGame => {
                 self.reset_game();
             }
-            PauseAction::ClearSave => match crate::core::persistence::save::clear_save(&self.game_id) {
-                Ok(()) => crate::msg::info!("save data cleared"),
-                Err(e) => crate::msg::err!("save clear failed: {e}"),
-            },
+            PauseAction::ClearSave => {
+                match crate::core::persistence::save::clear_save(&self.game_id) {
+                    Ok(()) => crate::msg::info!("save data cleared"),
+                    Err(e) => crate::msg::err!("save clear failed: {e}"),
+                }
+            }
             PauseAction::SetKeymap(km) => {
                 self.keymap = km;
-                if let Err(e) = crate::core::persistence::keymap::write(&self.game_id, &self.keymap) {
+                if let Err(e) = crate::core::persistence::keymap::write(&self.game_id, &self.keymap)
+                {
                     crate::msg::err!("keymap write failed: {e}");
                 }
             }
             PauseAction::SetGamepadMap(pm) => {
                 self.pad_map = pm;
-                if let Err(e) = crate::core::persistence::pad_map::write(&self.game_id, &self.pad_map) {
+                if let Err(e) =
+                    crate::core::persistence::pad_map::write(&self.game_id, &self.pad_map)
+                {
                     crate::msg::err!("pad_map write failed: {e}");
                 }
             }

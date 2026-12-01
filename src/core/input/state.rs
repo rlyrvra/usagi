@@ -6,10 +6,9 @@
 //! behavior. `sample` polls raylib once; closures read the stored snapshot.
 
 use super::{
-    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE,
-    action_down, action_pressed, action_released, current_gamepad_family, detect_source,
-    key_bit_index, mapping_for, mouse_button_from_u32, pad_family, point_in_game_area,
-    screen_to_game,
+    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE, action_down,
+    action_pressed, action_released, current_gamepad_family, detect_source, key_bit_index,
+    mapping_for, mouse_button_from_u32, pad_family, point_in_game_area, screen_to_game,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::PadMap;

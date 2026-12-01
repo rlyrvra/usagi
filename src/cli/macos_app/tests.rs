@@ -59,8 +59,7 @@ fn stage_app_layout_uses_display_for_app_dir_and_slug_for_binary() {
 fn stage_app_layout_writes_caller_supplied_bundle_id_into_plist() {
     let dir = tempdir().unwrap();
     stage_app_layout(dir.path(), "snake", "snake", "com.test.snake", None).unwrap();
-    let plist =
-        std::fs::read_to_string(dir.path().join("snake.app/Contents/Info.plist")).unwrap();
+    let plist = std::fs::read_to_string(dir.path().join("snake.app/Contents/Info.plist")).unwrap();
     assert!(
         plist.contains("<string>com.test.snake</string>"),
         "got: {plist}"
@@ -90,8 +89,7 @@ fn stage_app_layout_writes_icns_and_references_it_when_supplied() {
     let icns_path = dir.path().join("snake.app/Contents/Resources/AppIcon.icns");
     assert!(icns_path.is_file(), "AppIcon.icns should be written");
     assert_eq!(std::fs::read(&icns_path).unwrap(), fake_icns);
-    let plist =
-        std::fs::read_to_string(dir.path().join("snake.app/Contents/Info.plist")).unwrap();
+    let plist = std::fs::read_to_string(dir.path().join("snake.app/Contents/Info.plist")).unwrap();
     assert!(
         plist.contains("CFBundleIconFile"),
         "plist should reference the icon file: {plist}"

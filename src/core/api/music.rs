@@ -38,18 +38,30 @@ pub fn register_music_api(lua: &Lua, music: &Rc<RefCell<MusicLibrary<'static>>>)
     let m = Rc::clone(music);
     let play_ex = lua.create_function(
         move |_, (name, volume, pitch, pan, looping): (LuaString, f32, f32, f32, bool)| {
-            m.borrow_mut().play_with(&name.to_string_lossy(), volume, pitch, pan, looping);
+            m.borrow_mut()
+                .play_with(&name.to_string_lossy(), volume, pitch, pan, looping);
             Ok(())
         },
     )?;
-    music_tbl.set("play_ex", wrap(lua, play_ex, "music.play_ex", &["string", "number", "number", "number", "boolean"])?)?;
+    music_tbl.set(
+        "play_ex",
+        wrap(
+            lua,
+            play_ex,
+            "music.play_ex",
+            &["string", "number", "number", "number", "boolean"],
+        )?,
+    )?;
 
     let m = Rc::clone(music);
     let mutate = lua.create_function(move |_, (v, p, pan): (f32, f32, f32)| {
         m.borrow_mut().mutate(v, p, pan);
         Ok(())
     })?;
-    music_tbl.set("mutate", wrap(lua, mutate, "music.mutate", &["number", "number", "number"])?)?;
+    music_tbl.set(
+        "mutate",
+        wrap(lua, mutate, "music.mutate", &["number", "number", "number"])?,
+    )?;
 
     Ok(())
 }

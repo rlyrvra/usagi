@@ -54,16 +54,26 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
     let s = Rc::clone(&bridge.state);
     let released =
         lua.create_function(move |_, action: u32| Ok(s.get().action_released(action)))?;
-    input.set("released", wrap(lua, released, "input.released", &["number"])?)?;
+    input.set(
+        "released",
+        wrap(lua, released, "input.released", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
-    let mapping_for =
-        lua.create_function(move |_, action: u32| Ok(s.get().mapping_for(action).map(str::to_string)))?;
-    input.set("mapping_for", wrap(lua, mapping_for, "input.mapping_for", &["number"])?)?;
+    let mapping_for = lua.create_function(move |_, action: u32| {
+        Ok(s.get().mapping_for(action).map(str::to_string))
+    })?;
+    input.set(
+        "mapping_for",
+        wrap(lua, mapping_for, "input.mapping_for", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let last_source = lua.create_function(move |_, ()| Ok(s.get().last_source().as_str()))?;
-    input.set("last_source", wrap(lua, last_source, "input.last_source", &[])?)?;
+    input.set(
+        "last_source",
+        wrap(lua, last_source, "input.last_source", &[])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let mouse = lua.create_function(move |_, ()| Ok(s.get().mouse_position()))?;
@@ -71,38 +81,62 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
 
     let s = Rc::clone(&bridge.state);
     let mouse_over = lua.create_function(move |_, ()| Ok(s.get().mouse_over()))?;
-    input.set("mouse_over", wrap(lua, mouse_over, "input.mouse_over", &[])?)?;
+    input.set(
+        "mouse_over",
+        wrap(lua, mouse_over, "input.mouse_over", &[])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let mouse_held =
         lua.create_function(move |_, button: u32| Ok(s.get().mouse_button_down(button)))?;
-    input.set("mouse_held", wrap(lua, mouse_held, "input.mouse_held", &["number"])?)?;
+    input.set(
+        "mouse_held",
+        wrap(lua, mouse_held, "input.mouse_held", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let mouse_pressed =
         lua.create_function(move |_, button: u32| Ok(s.get().mouse_button_pressed(button)))?;
-    input.set("mouse_pressed", wrap(lua, mouse_pressed, "input.mouse_pressed", &["number"])?)?;
+    input.set(
+        "mouse_pressed",
+        wrap(lua, mouse_pressed, "input.mouse_pressed", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let mouse_released =
         lua.create_function(move |_, button: u32| Ok(s.get().mouse_button_released(button)))?;
-    input.set("mouse_released", wrap(lua, mouse_released, "input.mouse_released", &["number"])?)?;
+    input.set(
+        "mouse_released",
+        wrap(lua, mouse_released, "input.mouse_released", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let mouse_scroll = lua.create_function(move |_, ()| Ok(s.get().mouse_scroll()))?;
-    input.set("mouse_scroll", wrap(lua, mouse_scroll, "input.mouse_scroll", &[])?)?;
+    input.set(
+        "mouse_scroll",
+        wrap(lua, mouse_scroll, "input.mouse_scroll", &[])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let key_held = lua.create_function(move |_, key: u32| Ok(s.get().key_held(key)))?;
-    input.set("key_held", wrap(lua, key_held, "input.key_held", &["number"])?)?;
+    input.set(
+        "key_held",
+        wrap(lua, key_held, "input.key_held", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let key_pressed = lua.create_function(move |_, key: u32| Ok(s.get().key_pressed(key)))?;
-    input.set("key_pressed", wrap(lua, key_pressed, "input.key_pressed", &["number"])?)?;
+    input.set(
+        "key_pressed",
+        wrap(lua, key_pressed, "input.key_pressed", &["number"])?,
+    )?;
 
     let s = Rc::clone(&bridge.state);
     let key_released = lua.create_function(move |_, key: u32| Ok(s.get().key_released(key)))?;
-    input.set("key_released", wrap(lua, key_released, "input.key_released", &["number"])?)?;
+    input.set(
+        "key_released",
+        wrap(lua, key_released, "input.key_released", &["number"])?,
+    )?;
 
     let cv = Rc::clone(&bridge.cursor_visible);
     let pc = Rc::clone(&bridge.pending_cursor);
@@ -111,11 +145,17 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
         pc.set(Some(visible));
         Ok(())
     })?;
-    input.set("set_mouse_visible", wrap(lua, set_visible, "input.set_mouse_visible", &["boolean"])?)?;
+    input.set(
+        "set_mouse_visible",
+        wrap(lua, set_visible, "input.set_mouse_visible", &["boolean"])?,
+    )?;
 
     let cv = Rc::clone(&bridge.cursor_visible);
     let is_visible = lua.create_function(move |_, ()| Ok(cv.get()))?;
-    input.set("mouse_visible", wrap(lua, is_visible, "input.mouse_visible", &[])?)?;
+    input.set(
+        "mouse_visible",
+        wrap(lua, is_visible, "input.mouse_visible", &[])?,
+    )?;
 
     Ok(())
 }

@@ -97,14 +97,14 @@ fn frame<'a>(
     }
 }
 
-fn step(
-    m: &mut PauseMenu,
-    s: &Settings,
-    k: &Keymap,
-    inputs: MenuInputs,
-) -> Option<PauseAction> {
+fn step(m: &mut PauseMenu, s: &Settings, k: &Keymap, inputs: MenuInputs) -> Option<PauseAction> {
     let p = PadMap::default();
-    m.update_with(inputs, frame(s, k, &p, &[]), CaptureInputs::default(), 0.016)
+    m.update_with(
+        inputs,
+        frame(s, k, &p, &[]),
+        CaptureInputs::default(),
+        0.016,
+    )
 }
 
 fn step_with_pad(

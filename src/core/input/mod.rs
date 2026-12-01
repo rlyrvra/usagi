@@ -44,10 +44,14 @@ pub use action::{
 };
 pub use axis::AxisEdgeTracker;
 pub use binding::binding_columns;
-pub use gamepad::{GamepadFamily, GamepadProbe, MAX_GAMEPADS, button_label, current_gamepad_family};
+pub use gamepad::{
+    GamepadFamily, GamepadProbe, MAX_GAMEPADS, button_label, current_gamepad_family,
+};
 pub use keys::KEY_TABLE;
 pub use mapping::{detect_source, mapping_for};
-pub use mouse::{MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, point_in_game_area, screen_to_game, set_mouse_visible};
+pub use mouse::{
+    MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, point_in_game_area, screen_to_game, set_mouse_visible,
+};
 pub use source::InputSource;
 pub use state::{SampleConfig, SampleContext};
 
@@ -144,12 +148,8 @@ fn binding(action: u32) -> Option<&'static Binding> {
 
 // Nintendo makes A (east) primary and B (south) cancel, the mirror of
 // Xbox/PS. Swapping south/east for BTN1/BTN2 keeps primary/cancel native.
-const SWITCH_BTN1_BUTTONS: [GamepadButton; 1] = [
-    GamepadButton::GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
-];
-const SWITCH_BTN2_BUTTONS: [GamepadButton; 1] = [
-    GamepadButton::GAMEPAD_BUTTON_RIGHT_FACE_DOWN,
-];
+const SWITCH_BTN1_BUTTONS: [GamepadButton; 1] = [GamepadButton::GAMEPAD_BUTTON_RIGHT_FACE_RIGHT];
+const SWITCH_BTN2_BUTTONS: [GamepadButton; 1] = [GamepadButton::GAMEPAD_BUTTON_RIGHT_FACE_DOWN];
 
 /// Face buttons that fire `action` for this family. Identical to
 /// `BINDINGS[i].buttons` except Switch on BTN1/BTN2.

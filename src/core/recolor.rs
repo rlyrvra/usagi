@@ -133,7 +133,16 @@ impl RecolorCache {
             source_id: idx as u64,
             swaps_hash: hash_swaps(swaps),
         };
-        self.get_or_build(thread, key, pixels, col * cell, row * cell, cell, cell, swaps)
+        self.get_or_build(
+            thread,
+            key,
+            pixels,
+            col * cell,
+            row * cell,
+            cell,
+            cell,
+            swaps,
+        )
     }
 
     pub fn sheet_rect(
@@ -215,7 +224,7 @@ impl RecolorCache {
         }
     }
 
-        fn get_or_build(
+    fn get_or_build(
         &mut self,
         thread: &RaylibThread,
         key: CacheKey,

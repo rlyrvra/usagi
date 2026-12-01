@@ -7,8 +7,8 @@
 use crate::core::lua::wrap;
 use crate::core::persistence::game_id::GameId;
 use crate::core::persistence::save;
-use mlua::prelude::*;
 use mlua::Value;
+use mlua::prelude::*;
 use sola_raylib::prelude::{Font, RaylibFont};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,7 +23,10 @@ pub fn register_usagi_measure_text(lua: &Lua, font: &'static Font) -> LuaResult<
         let m = font.measure_text(&s, font.base_size() as f32, 0.0);
         Ok((m.x as i32, m.y as i32))
     })?;
-    usagi.set("measure_text", wrap(lua, measure, "usagi.measure_text", &["string"])?)?;
+    usagi.set(
+        "measure_text",
+        wrap(lua, measure, "usagi.measure_text", &["string"])?,
+    )?;
     Ok(())
 }
 
@@ -63,11 +66,17 @@ pub fn register_fullscreen_api(lua: &Lua, state: &Rc<Cell<bool>>) -> LuaResult<(
         s.set(next);
         Ok(next)
     })?;
-    usagi.set("toggle_fullscreen", wrap(lua, toggle, "usagi.toggle_fullscreen", &[])?)?;
+    usagi.set(
+        "toggle_fullscreen",
+        wrap(lua, toggle, "usagi.toggle_fullscreen", &[])?,
+    )?;
 
     let s = Rc::clone(state);
     let is_fullscreen = lua.create_function(move |_, ()| Ok(s.get()))?;
-    usagi.set("is_fullscreen", wrap(lua, is_fullscreen, "usagi.is_fullscreen", &[])?)?;
+    usagi.set(
+        "is_fullscreen",
+        wrap(lua, is_fullscreen, "usagi.is_fullscreen", &[])?,
+    )?;
     Ok(())
 }
 

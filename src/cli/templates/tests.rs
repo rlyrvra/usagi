@@ -349,7 +349,15 @@ fn ensure_cached_skips_network_on_warm_cache() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("usagi"), b"prefilled").unwrap();
     let dead_base = "http://127.0.0.1:1";
-    let got = ensure_cached(cache.path(), dead_base, "0.1.0", Target::Linux, false, false).unwrap();
+    let got = ensure_cached(
+        cache.path(),
+        dead_base,
+        "0.1.0",
+        Target::Linux,
+        false,
+        false,
+    )
+    .unwrap();
     assert_eq!(got, dir);
     assert_eq!(std::fs::read(dir.join("usagi")).unwrap(), b"prefilled");
 }
