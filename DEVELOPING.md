@@ -282,9 +282,9 @@ them for spot-checking a PR. For distribution, cut a release.
 Push a tag matching `v*` to trigger a release build:
 
 ```sh
-git tag -a v1.5.4
+git tag -a v1.5.0
 # paste in the changelog into the tag
-git push origin v1.5.4
+git push origin v1.5.0
 ```
 
 ### Publishing the Release
@@ -294,11 +294,11 @@ and creates a GitHub Release **as a draft** with the archives attached. Once the
 workflow finishes, there will be a draft release.
 
 Copy the Changelog notes and assets on the Releases page, then click Publish to
-make it public. Tags containing a hyphen (`v1.5.4-rc.1`) are flagged as
+make it public. Tags containing a hyphen (`v1.5.0-rc.1`) are flagged as
 prereleases following semver convention.
 
 Then copy and paste the release notes and the artifacts (e.g.,
-`gh release download v1.5.4 --dir tmp/gh/v1.5.4`) into the Codeberg release.
+`gh release download v1.5.0 --dir tmp/gh/v1.5.0`) into the Codeberg release.
 
 ### Release Artifacts
 
@@ -344,7 +344,7 @@ Share the release:
 Push a new version of notetris to itch.io: `./examples/notetris/push.rb`
 
 After the release is made, bump the version in `Cargo.toml` to the next version
-that will be worked on and add the `-dev` suffix. So if `v1.5.4` was just
+that will be worked on and add the `-dev` suffix. So if `v1.5.0` was just
 released, update it to `1.6.0-dev` and run `cargo update -p usagi`. Commit and
 push this to GitHub. This helps make it clear that what's on `main` is not the
 published version nor the upcoming version (yet).

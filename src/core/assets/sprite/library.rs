@@ -75,7 +75,8 @@ impl SpriteLibrary {
         self.sprites
             .retain(|stem, _| new_manifest.contains_key(stem));
         for (stem, new_mtime) in &new_manifest {
-            let should_load = !matches!(self.manifest.get(stem), Some(old_mtime) if old_mtime == new_mtime);
+            let should_load =
+                !matches!(self.manifest.get(stem), Some(old_mtime) if old_mtime == new_mtime);
             if !should_load {
                 continue;
             }

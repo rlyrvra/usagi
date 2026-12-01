@@ -25,7 +25,7 @@ impl<'a> MusicLibrary<'a> {
             game_pan: 0.0,
         }
     }
-    
+
     pub fn is_empty(&self) -> bool {
         self.tracks.is_empty()
     }
