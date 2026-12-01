@@ -117,6 +117,7 @@ local function calibrate(fn)
   return iters
 end
 
+-- luajit
 -- local bit = require("bit")
 -- local rshift = bit.rshift
 
@@ -128,12 +129,13 @@ end
 --   return 0.5 * (xs[i] + xs[i + 1])
 -- end
 
-local function median_inplace(xs)
-  table.sort(xs)
-  local n = #xs
-  if n % 2 == 1 then return xs[(n + 1) // 2] end
-  return 0.5 * (xs[n // 2] + xs[n // 2 + 1])
-end
+-- lua55
+-- local function median_inplace(xs)
+--   table.sort(xs)
+--   local n = #xs
+--   if n % 2 == 1 then return xs[(n + 1) // 2] end
+--   return 0.5 * (xs[n // 2] + xs[n // 2 + 1])
+-- end
 
 local function run_one(name)
   local fn = WORK[name]

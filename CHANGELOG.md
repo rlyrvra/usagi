@@ -3,7 +3,7 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v1.5.1-zeafy - v1.5.2 - December 01, 2026
+## v1.5.1-zeafy - v1.5.3 - December 01, 2026
 
 Rookie mistake fixes:
 
