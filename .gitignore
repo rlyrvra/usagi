@@ -1,10 +1,20 @@
+# .gitignore (v1.1)
+
+# Build output
 /target
 /tmp
-captures/
-**/*/captures/
-export/
-**/*/export/*
+
+# Runtime artifacts. Anchored to the repo root on purpose: an unanchored
+# `export/` also ignores `src/cli/export/`, which silently untracks the
+# module and breaks a fresh checkout with E0583.
+/export/
+/captures/
+examples/*/export/
+examples/*/captures/
+
+# macOS .app bundles staged by `usagi export --target macos`
 *.app
+
 # Stray font files at the project root (test/spike artifacts). The
 # bundled source `assets/monogram-extended.ttf` is intentionally
 # tracked; user-project TTFs live next to their project's main.lua.
