@@ -1,4 +1,4 @@
-//! core/assets/sprite/library.rs (v1.1)
+//! core/assets/sprite/library.rs (v1.3)
 //!
 //! Named `sprites/<name>.png` images, each at its own native dimensions rather
 //! than the sheet's fixed grid. Reload is incremental: only changed mtimes
@@ -41,6 +41,10 @@ impl SpriteLibrary {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.sprites.is_empty()
+    }
+
     pub fn load(rl: &mut RaylibHandle, thread: &RaylibThread, vfs: &dyn VirtualFs) -> Self {
         let mut sprites = HashMap::new();
         for stem in vfs.sprite_stems() {
@@ -71,10 +75,7 @@ impl SpriteLibrary {
         self.sprites
             .retain(|stem, _| new_manifest.contains_key(stem));
         for (stem, new_mtime) in &new_manifest {
-            let should_load = match self.manifest.get(stem) {
-                Some(old_mtime) if old_mtime == new_mtime => false,
-                _ => true,
-            };
+            let should_load = !matches!(self.manifest.get(stem), Some(old_mtime) if old_mtime == new_mtime);
             if !should_load {
                 continue;
             }

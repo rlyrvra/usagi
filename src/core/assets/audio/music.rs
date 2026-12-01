@@ -1,4 +1,4 @@
-//! core/assets/audio/music.rs (v1.1)
+//! core/assets/audio/music.rs (v1.2)
 //!
 //! Streamed music. Bytes are intentionally leaked: raylib's decoders hold a raw
 //! pointer into the buffer and re-read it on every `update_stream`. `update`
@@ -24,6 +24,10 @@ impl<'a> MusicLibrary<'a> {
             game_pitch: 1.0,
             game_pan: 0.0,
         }
+    }
+    
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
     }
 
     pub fn load(audio: &'a RaylibAudio, vfs: &dyn VirtualFs) -> Self {

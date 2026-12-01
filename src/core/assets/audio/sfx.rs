@@ -1,4 +1,4 @@
-//! core/assets/audio/sfx.rs (v1.1)
+//! core/assets/audio/sfx.rs (v1.2)
 //!
 //! 8-voice pools per sound: idle voice first, round-robin steal when all busy.
 //!
@@ -152,6 +152,10 @@ impl<'a> SfxLibrary<'a> {
             manifest: HashMap::new(),
             volume: 1.0,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pools.is_empty()
     }
 
     pub fn load(audio: &'a RaylibAudio, vfs: &dyn VirtualFs) -> Self {

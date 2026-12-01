@@ -1,4 +1,4 @@
-//! core/palette/mod.rs (v4.0)
+//! core/palette/mod.rs (v4.1)
 //!
 //! Active color palette. Games override the Pico-8 default with `palette.png`
 //! (row-major, any rectangular size).
@@ -75,6 +75,10 @@ impl Palette {
                 .map(|&(r, g, b)| Color::new(r, g, b, 255))
                 .collect(),
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.colors.is_empty()
     }
 
     /// Reads pixels row-major. Any rectangular shape works (16x1 strip,

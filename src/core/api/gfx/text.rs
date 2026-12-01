@@ -1,9 +1,10 @@
-//! core/api/gfx/text.rs (v1.1)
+//! core/api/gfx/text.rs (v1.2)
 //!
 //! `gfx.text` and `gfx.text_ex` against the user font (bundled monogram when the
 //! project ships no `font.png`). Both accept a string or number for the text.
 //! `text_ex` rotates about the measured text center, so (x, y) stays the visual
 //! top-left at rotation 0.
+#![allow(clippy::unused_unit)]
 
 use super::{GfxCtx, shape_color, tinted};
 use crate::core::draw_context::with_draw;

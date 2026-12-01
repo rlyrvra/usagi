@@ -1,4 +1,4 @@
-//! core/diag.rs (v2.1)
+//! core/diag.rs (v2.2)
 //!
 //! Verbose-mode diagnostics, active when `USAGI_VERBOSE=1`. Two surfaces: a
 //! one-shot startup snapshot logged after session init, and a per-second frame
@@ -87,6 +87,12 @@ impl Sampler {
         );
         self.frames_ms.clear();
         self.last_flush = Instant::now();
+    }
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

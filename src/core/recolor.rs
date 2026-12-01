@@ -1,4 +1,4 @@
-//! core/recolor.rs (v4.0)
+//! core/recolor.rs (v4.1)
 //!
 //! Palette-swap sprite/image copies behind a bounded texture cache, backing
 //! `gfx.spr_swapped` / `gfx.img_sspr_swapped` and friends.
@@ -145,6 +145,7 @@ impl RecolorCache {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn sheet_rect(
         &mut self,
         thread: &RaylibThread,
@@ -195,6 +196,7 @@ impl RecolorCache {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn image_rect(
         &mut self,
         thread: &RaylibThread,
@@ -224,6 +226,7 @@ impl RecolorCache {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn get_or_build(
         &mut self,
         thread: &RaylibThread,
@@ -300,6 +303,7 @@ fn hash_str_rect(name: &str, sx: i32, sy: i32, sw: i32, sh: i32) -> u64 {
     h.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_recolored(
     thread: &RaylibThread,
     src: &Pixels,

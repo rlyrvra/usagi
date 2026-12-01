@@ -1,4 +1,4 @@
-//! core/api/gfx/swap.rs (v1.1)
+//! core/api/gfx/swap.rs (v1.2)
 //!
 //! Palette-swapped copies of the sprite/image draws. Each closure parses the
 //! `{[from]=to}` table, asks `RecolorCache` for a recolored texture, then draws
@@ -11,6 +11,7 @@
 //!   happens at frame start, never mid-draw.
 //! - Swaps are single-hop and alpha-preserving; the transform lives in
 //!   `core::recolor`.
+#![allow(clippy::unused_unit, clippy::type_complexity)]
 
 use super::{GfxCtx, cell_for, parse_swaps, shape_color, tinted};
 use crate::core::draw_context::with_draw;

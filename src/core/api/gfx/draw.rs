@@ -1,4 +1,4 @@
-//! core/api/gfx/draw.rs (v1.1)
+//! core/api/gfx/draw.rs (v1.2)
 //!
 //! Sprite-sheet and named-image draws. Missing sheet, missing image, or an
 //! out-of-range index is a silent no-op. Palette slot 0 is the identity tint,
@@ -8,6 +8,7 @@
 //! texture in `draw_texture_pro`, and the `*_ex` variants shift dest by half its
 //! size and pass that half as origin, so (x, y) stays the visual top-left at
 //! rotation 0.
+#![allow(clippy::unused_unit, clippy::type_complexity)]
 
 use super::{GfxCtx, SprExArgs, SsprExArgs, cell_for, shape_color, tinted};
 use crate::core::draw_context::with_draw;

@@ -1,4 +1,4 @@
-//! core/api/gfx/shape.rs (v1.1)
+//! core/api/gfx/shape.rs (v1.2)
 //!
 //! `gfx.clear` plus the geometric draws. All reach the render target through
 //! `with_draw`, so calling them outside `_draw` is a catchable Lua error.
@@ -7,6 +7,7 @@
 //! `draw_rectangle_lines_ex` at thickness 1 (GL_LINES drops the top-right pixel
 //! under fractional scaling), and `tri_fill` re-orders vertices so a
 //! clockwise-on-screen triangle isn't backface-culled.
+#![allow(clippy::unused_unit)]
 
 use super::{GfxCtx, shape_color};
 use crate::core::draw_context::with_draw;
