@@ -1,4 +1,4 @@
-//! cli/init.rs (v2.2)
+//! cli/init.rs (v2.4)
 //!
 //! `usagi init` project bootstrap. Templates are `include_str!`-baked, so a
 //! fresh project's docs and LSP stubs always match the binary that created it.
@@ -22,7 +22,16 @@ const USAGI_CONF: &str = include_str!("../../templates/init/usagi.conf");
 // new projects automatically.
 const LUARC_JSON: &str = include_str!("../../.luarc.json");
 const GITIGNORE: &str = include_str!("../../templates/init/gitignore");
-const META_USAGI_LUA: &str = include_str!("../../meta/usagi.lua");
+/// The `meta/` LSP stub library, split by domain.
+const META_LUA: &[(&str, &str)] = &[
+    ("meta/gfx.lua", include_str!("../../meta/gfx.lua")),
+    ("meta/input.lua", include_str!("../../meta/input.lua")),
+    ("meta/sfx.lua", include_str!("../../meta/sfx.lua")),
+    ("meta/music.lua", include_str!("../../meta/music.lua")),
+    ("meta/effect.lua", include_str!("../../meta/effect.lua")),
+    ("meta/util.lua", include_str!("../../meta/util.lua")),
+    ("meta/usagi.lua", include_str!("../../meta/usagi.lua")),
+];
 const README_MD: &str = include_str!("../../README.md");
 
 pub(crate) struct TemplateFile {
@@ -32,7 +41,7 @@ pub(crate) struct TemplateFile {
 }
 
 pub(crate) fn template_files() -> Vec<TemplateFile> {
-    vec![
+    let mut files = vec![
         TemplateFile {
             rel: "main.lua",
             contents: MAIN_LUA.to_string(),
@@ -58,12 +67,15 @@ pub(crate) fn template_files() -> Vec<TemplateFile> {
             contents: stamp_readme(README_MD),
             engine_managed: true,
         },
-        TemplateFile {
-            rel: "meta/usagi.lua",
-            contents: stamp_meta_lua(META_USAGI_LUA),
+    ];
+    for &(rel, src) in META_LUA {
+        files.push(TemplateFile {
+            rel,
+            contents: stamp_meta_lua(src),
             engine_managed: true,
-        },
-    ]
+        });
+    }
+    files
 }
 
 /// Created empty so new users know where assets go. Harmless if unused.

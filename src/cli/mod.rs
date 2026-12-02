@@ -7,6 +7,7 @@
 //! Resolution order is load-bearing: directory first, then exact file, then
 //! extensionless-with-sibling-`.lua`. A directory containing `main.lua` wins
 //! over a same-named sibling `.lua`.
+
 #[cfg(not(target_os = "emscripten"))]
 pub mod export;
 #[cfg(not(target_os = "emscripten"))]

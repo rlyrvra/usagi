@@ -1,38 +1,52 @@
 # Usagi Lua API Meta Stubs
 
-`usagi.lua` in this directory is a **type-declaration file** for
-[lua-language-server][lls]. It describes every global, table, constant, and
-callback that the Usagi runtime exposes to game scripts so the LSP can give
-editors completion, hover docs, and type-checking — **the file is never
-executed**, the `---@meta` pragma at the top marks it as declarations-only.
+The `.lua` files in this directory are **type-declaration stubs** for
+[lua-language-server][lls]. Together they describe every global, table,
+constant, and callback that the Usagi runtime exposes to game scripts so the
+LSP can give editors completion, hover docs, and type-checking — **none of the
+files are ever executed**, the `---@meta` pragma at the top of each marks it as
+declarations-only.
 
-The repo's `.luarc.json` points the LSP at this folder via `workspace.library`,
-so any `.lua` file in the workspace gets the Usagi API in scope automatically.
+The API is split one file per domain:
 
-## When to edit this file
+| File          | Version | Declares                                             |
+| ------------- | ------- | ---------------------------------------------------- |
+| `usagi.lua`   | v1.5    | `usagi` info table, save/load, JSON, menu, fullscreen, and the `_config` / `_init` / `_update` / `_draw` callbacks |
+| `gfx.lua`     | v1.0    | `gfx` drawing (shapes, text, sprites, images, pixels) |
+| `input.lua`   | v1.0    | `input` actions, keyboard, mouse, gamepad source      |
+| `sfx.lua`     | v1.0    | `sfx` sound-effect playback                           |
+| `music.lua`   | v1.0    | `music` track playback and modulation                 |
+| `effect.lua`  | v1.0    | `effect` juice (hitstop, shake, flash, slow-mo)        |
+| `util.lua`    | v1.0    | `util` math/geometry helpers and `util.ease` easings   |
 
-Any time you change the Lua-facing API in `src/main.rs`, mirror the change here.
-Common cases:
+The repo's `.luarc.json` points the LSP at this folder via
+`workspace.library: ["./meta"]`, so **every** `.lua` file here is loaded and any
+`.lua` file in the workspace gets the whole Usagi API in scope automatically.
 
-| Rust change                                        | Meta change                                        |
-| -------------------------------------------------- | -------------------------------------------------- |
-| New global table (e.g. `lua.globals().set("x",…)`) | Add a `---@class`, annotate, then declare `x = {}` |
-| New field on an existing table                     | Add a `---@field name type  description` line      |
-| New function on a table                            | Add doc block + `function tbl.name(args) end`      |
-| Changed function signature                         | Update the `---@param` / `---@return` lines        |
-| New constant                                       | Add as `---@field NAME type` on the owning class   |
+## When to edit these files
 
-If you forget to update this file, everything still _runs_ — the LSP just warns
-on the new symbol ("undefined global", "unknown field") or shows stale types on
+Any time you change the Lua-facing API in `src/main.rs`, mirror the change into
+the file that owns that domain. Common cases:
+
+| Rust change                                        | Meta change                                                       |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| New global table (e.g. `lua.globals().set("x",…)`) | Add a `---@class`, annotate, then declare `x = {}` in the matching file (new file if it's a new domain) |
+| New field on an existing table                     | Add a `---@field name type  description` line                     |
+| New function on a table                            | Add doc block + `function tbl.name(args) end`                     |
+| Changed function signature                         | Update the `---@param` / `---@return` lines                       |
+| New constant                                       | Add as `---@field NAME type` on the owning class                  |
+
+If you forget to update a stub, everything still _runs_ — the LSP just warns on
+the new symbol ("undefined global", "unknown field") or shows stale types on
 hover.
 
 ## EmmyLua cheatsheet
 
-Only the annotations actually used in `usagi.lua`. Full reference:
+Only the annotations actually used across the stubs. Full reference:
 [LuaLS annotations docs][ann].
 
 ```lua
----@meta                       -- required; marks this as declarations-only
+---@meta                       -- required; marks a file as declarations-only
 
 ---@class Name                 -- declare a type (for tables/userdata)
 ---@field key type  description
@@ -61,7 +75,7 @@ Say you add `gfx.circle(x, y, r, color)` in `src/main.rs`. The meta entry:
 function gfx.circle(x, y, r, color) end
 ```
 
-Drop it inside the `gfx` section of `usagi.lua`.
+Drop it inside `gfx.lua`.
 
 [lls]: https://luals.github.io/
 [ann]: https://luals.github.io/wiki/annotations/

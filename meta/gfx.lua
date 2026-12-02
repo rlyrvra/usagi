@@ -1,0 +1,610 @@
+---@meta
+-- meta/gfx.lua (v1.0)
+-- usagi.gfx API stubs for lua-language-server.
+-- Declarations only; never executed.
+
+---Palette slot indices `1..16`, matching `gfx.spr` and Lua array
+---convention. The RGB at each slot is the default Pico-8 palette
+---unless a `palette.png` overrides it. Slot `0` is `COLOR_TRUE_WHITE`
+---(pure white regardless of palette); any index above the active
+---palette's length renders as a magenta sentinel.
+---@class Usagi.Gfx
+---@field COLOR_TRUE_WHITE   integer  0
+---@field COLOR_BLACK        integer  1
+---@field COLOR_DARK_BLUE    integer  2
+---@field COLOR_DARK_PURPLE  integer  3
+---@field COLOR_DARK_GREEN   integer  4
+---@field COLOR_BROWN        integer  5
+---@field COLOR_DARK_GRAY    integer  6
+---@field COLOR_LIGHT_GRAY   integer  7
+---@field COLOR_WHITE        integer  8
+---@field COLOR_RED          integer  9
+---@field COLOR_ORANGE       integer  10
+---@field COLOR_YELLOW       integer  11
+---@field COLOR_GREEN        integer  12
+---@field COLOR_BLUE         integer  13
+---@field COLOR_INDIGO       integer  14
+---@field COLOR_PINK         integer  15
+---@field COLOR_PEACH        integer  16
+gfx = {}
+
+---Clears the screen to the given color.
+---@param color integer  a gfx.COLOR_* constant
+function gfx.clear(color) end
+
+---Draws text at (x, y) in the given color. Uses the project's `font.png`
+---when present, else the bundled monogram atlas (12px line height).
+---Non-string values are coerced with `tostring`.
+---@param text  any      value to render; string or number typical
+---@param x     number   left edge in game-space pixels
+---@param y     number   top edge in game-space pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.text(text, x, y, color, alpha) end
+
+---Extended `text`: scale, rotation, and alpha. Rotation pivots around
+---the center of the text's unrotated bounding box; (x, y) stays the
+---top-left at `rotation = 0`. Integer scale values render crisp
+---(monogram is a bitmap font with POINT filter); fractional values
+---blur, so use integers unless you specifically want a smooth tween.
+---@param text     any      value to render
+---@param x        number   left edge in game-space pixels (unrotated bounding box)
+---@param y        number   top edge in game-space pixels (unrotated bounding box)
+---@param scale    number   font-size multiplier; integer recommended for crisp text
+---@param rotation number   rotation in radians; use `math.rad(deg)` for literal-degree values, `0` for none
+---@param color    integer  a gfx.COLOR_* constant
+---@param alpha    number   opacity in `0..1`; `1.0` is opaque
+---@param spacing? number  extra pixels between glyphs (default 0)
+function gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing) end
+
+---Batch text: one draw call per entry, but every string in a single FFI
+---crossing. Same rendering path as `gfx.text` (user font, base size).
+---Each entry is `{text, x, y, color, alpha?}`. Text is coerced via
+---`tostring`, so numbers and booleans work. Use for damage numbers,
+---floating labels, and any UI that emits many short strings per frame.
+---@param entries table<{any, number, number, integer, number?}>
+function gfx.texts(entries) end
+
+---Draws a rectangle outline.
+---@param x     number  left edge in game-space pixels
+---@param y     number  top edge in game-space pixels
+---@param w     number  width in pixels
+---@param h     number  height in pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.rect(x, y, w, h, color, alpha) end
+
+---Batch rectangle outlines. Same visual result as N `gfx.rect` calls,
+---one FFI crossing. Each entry is `{x, y, w, h, color, alpha?}`.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.rects(entries) end
+
+---Draws a filled rectangle.
+---@param x     number  left edge in game-space pixels
+---@param y     number  top edge in game-space pixels
+---@param w     number  width in pixels
+---@param h     number  height in pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.rect_fill(x, y, w, h, color, alpha) end
+
+---Batch filled rectangles. Same visual result as N `gfx.rect_fill`
+---calls, but one FFI crossing for the whole list. Each entry is
+---`{x, y, w, h, color, alpha?}`; every entry carries its own color and
+---optional alpha. Use for tilemaps, particle fills, heatmaps, and any
+---scene with many small filled rects.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.rects_fill(entries) end
+
+---Draws a circle outline centered at (x, y).
+---@param x     number  center x in game-space pixels
+---@param y     number  center y in game-space pixels
+---@param r     number  radius in pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.circ(x, y, r, color, alpha) end
+
+---Batch circle outlines. Each entry is `{x, y, r, color, alpha?}`.
+---@param entries table<{number, number, number, integer, number?}>
+function gfx.circs(entries) end
+
+---Draws a filled circle centered at (x, y).
+---@param x     number  center x in game-space pixels
+---@param y     number  center y in game-space pixels
+---@param r     number  radius in pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.circ_fill(x, y, r, color, alpha) end
+
+---Batch filled circles. Same visual result as N `gfx.circ_fill`
+---calls, one FFI crossing. Each entry is `{x, y, r, color, alpha?}`.
+---Use for particle systems, radar pips, and any scene that draws many
+---filled dots per frame.
+---@param entries table<{number, number, number, integer, number?}>
+function gfx.circs_fill(entries) end
+
+---Draws a line from (x1, y1) to (x2, y2).
+---@param x1    number  start x in game-space pixels
+---@param y1    number  start y in game-space pixels
+---@param x2    number  end x in game-space pixels
+---@param y2    number  end y in game-space pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.line(x1, y1, x2, y2, color, alpha) end
+
+---Extended `rect`: rectangle outline with a thickness param.
+---@param x         number   left edge in game-space pixels
+---@param y         number   top edge in game-space pixels
+---@param w         number   width in pixels
+---@param h         number   height in pixels
+---@param thickness number   stroke thickness in pixels
+---@param color     integer  a gfx.COLOR_* constant
+---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.rect_ex(x, y, w, h, thickness, color, alpha) end
+
+---Batch extended rects: outline with per-entry thickness. Each entry is
+---`{x, y, w, h, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, number, integer, number?}>
+function gfx.rects_ex(entries) end
+
+---Extended `circ`: circle outline with a thickness param. Stroke is
+---centered on the nominal radius so concentric `circ_ex` calls at
+---radii `r`, `r-1`, `r-2`, ... draw flush rings with no gaps.
+---@param x         number   center x in game-space pixels
+---@param y         number   center y in game-space pixels
+---@param r         number   radius in pixels
+---@param thickness number   stroke thickness in pixels
+---@param color     integer  a gfx.COLOR_* constant
+---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.circ_ex(x, y, r, thickness, color, alpha) end
+
+---Batch extended circles: centered stroke with per-entry thickness.
+---Each entry is `{x, y, r, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.circs_ex(entries) end
+
+---Extended `line`: line with a thickness param.
+---@param x1        number   start x in game-space pixels
+---@param y1        number   start y in game-space pixels
+---@param x2        number   end x in game-space pixels
+---@param y2        number   end y in game-space pixels
+---@param thickness number   stroke thickness in pixels
+---@param color     integer  a gfx.COLOR_* constant
+---@param alpha?    number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha) end
+
+---Batch lines. Same visual result as N `gfx.line` calls, one FFI
+---crossing. Each entry is `{x1, y1, x2, y2, color, alpha?}`. Every
+---entry carries its own color and optional alpha. Use for debug
+---overlays, wireframe grids, and any scene that draws many short
+---segments per frame.
+---@param entries table<{number, number, number, number, integer, number?}>
+function gfx.lines(entries) end
+
+---Batch extended lines: thick lines via per-entry thickness. Each
+---entry is `{x1, y1, x2, y2, thickness, color, alpha?}`.
+---@param entries table<{number, number, number, number, number, integer, number?}>
+function gfx.lines_ex(entries) end
+
+---Draws a triangle outline from three points.
+---@param x1    number   first vertex x in game-space pixels
+---@param y1    number   first vertex y in game-space pixels
+---@param x2    number   second vertex x in game-space pixels
+---@param y2    number   second vertex y in game-space pixels
+---@param x3    number   third vertex x in game-space pixels
+---@param y3    number   third vertex y in game-space pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.tri(x1, y1, x2, y2, x3, y3, color, alpha) end
+
+---Batch triangle outlines. Each entry is
+---`{x1, y1, x2, y2, x3, y3, color, alpha?}`. Vertex order doesn't
+---matter for outlines (they connect in order).
+---@param entries table<{number, number, number, number, number, number, integer, number?}>
+function gfx.tris(entries) end
+
+---Draws a filled triangle from three points. Vertex order doesn't
+---matter; winding is corrected internally.
+---@param x1    number   first vertex x in game-space pixels
+---@param y1    number   first vertex y in game-space pixels
+---@param x2    number   second vertex x in game-space pixels
+---@param y2    number   second vertex y in game-space pixels
+---@param x3    number   third vertex x in game-space pixels
+---@param y3    number   third vertex y in game-space pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.tri_fill(x1, y1, x2, y2, x3, y3, color, alpha) end
+
+---Batch filled triangles. Same visual result as N `gfx.tri_fill`
+---calls, one FFI crossing. Each entry is
+---`{x1, y1, x2, y2, x3, y3, color, alpha?}`. Vertex winding is
+---corrected per triangle as in `gfx.tri_fill`, so entry vertex order
+---doesn't matter.
+---@param entries table<{number, number, number, number, number, number, integer, number?}>
+function gfx.tris_fill(entries) end
+
+--- Draw an individual sprite from `sprites/<name>.png` at its native
+--- size. Missing names silently no-op (matches `gfx.spr`).
+--- @param name string
+--- @param x number
+--- @param y number
+--- @param alpha? number 0..1, defaults to 1
+function gfx.img(name, x, y, alpha) end
+
+--- Draw an individual sprite with flip / rotate / tint. Rotation
+--- pivots around the image's center. `tint` is a palette index;
+--- pass `gfx.COLOR_TRUE_WHITE` for the identity tint.
+--- @param name string
+--- @param x number
+--- @param y number
+--- @param flip_x boolean
+--- @param flip_y boolean
+--- @param rotation number radians
+--- @param tint number palette index
+--- @param alpha number 0..1
+function gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha) end
+
+--- Draw a source rect of an individual sprite at 1:1 dest scale.
+function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha) end
+
+--- Draw a source rect of an individual sprite with full control.
+function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+--- Query an individual sprite's native dimensions. Returns (nil, nil)
+--- if the name is not present.
+--- @param name string
+--- @return number|nil w
+--- @return number|nil h
+function gfx.img_size(name) end
+
+--- True if `sprites/<name>.png` exists.
+--- @param name string
+--- @return boolean
+function gfx.has_img(name) end
+
+---Sets a single pixel.
+---@param x     number  x in game-space pixels
+---@param y     number  y in game-space pixels
+---@param color integer  a gfx.COLOR_* constant
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.px(x, y, color, alpha) end
+
+---Batch single pixels. Each entry is `{x, y, color, alpha?}`. Use for
+---brush-stroke effects, per-pixel particles, and low-res rasterizers.
+---@param entries table<{number, number, integer, number?}>
+function gfx.pxs(entries) end
+
+---Reads a pixel from the most recently rendered frame. Returns the
+---RGB channels of the color at `(x, y)` plus the 1-based palette
+---slot when the color is an exact match for an active palette entry
+---(e.g. anything drawn with a `gfx.COLOR_*` constant). Returns four
+---`nil`s for off-screen coordinates, or on the very first frame
+---before any drawing has happened.
+---
+---Reads reflect the previous frame's finished image, so in-progress
+---draws inside the current `_draw` aren't visible. Common uses:
+---collision-by-color, fog-of-war reveals, water reflections, palette
+---swap effects.
+---
+---PERFORMANCE: expensive on web and can drop performance.
+---If you only need to sample your own sprite art, use `gfx.get_spr_px`,
+---which is not expensive.
+---@param x number  x in game-space pixels (0 = left edge)
+---@param y number  y in game-space pixels (0 = top edge)
+---@return integer? r              red channel, 0..255
+---@return integer? g              green channel, 0..255
+---@return integer? b              blue channel, 0..255
+---@return integer? palette_index  1-based palette slot, or nil if off-palette
+function gfx.get_px(x, y) end
+
+---Draws one usagi.SPRITE_SIZE cell (default 16×16) from the loaded sheet. The sheet is
+---`sprites.png` next to the game's main .lua; indices run left-to-right,
+---top-to-bottom. Alpha-channel pixels render as transparent.
+---@param index integer  one-based sprite index (1 = top-left cell)
+---@param x     number   destination left edge in game-space pixels
+---@param y     number   destination top edge in game-space pixels
+---@param alpha? number   opacity in `0..1`; omit or `1.0` for opaque
+function gfx.spr(index, x, y, alpha) end
+
+---Extended `spr`: draws a sprite with required flip flags, rotation,
+---tint, and alpha. Rotation pivots around the center of the sprite;
+---(x, y) stays the top-left of the unrotated bounding box.
+---@param index    integer  one-based sprite index (1 = top-left cell)
+---@param x        number   destination left edge in game-space pixels
+---@param y        number   destination top edge in game-space pixels
+---@param flip_x   boolean  flip horizontally (mirror left/right) when true
+---@param flip_y   boolean  flip vertically (mirror top/bottom) when true
+---@param rotation number   rotation in radians; use `math.rad(deg)` for literal-degree values, `0` for none
+---@param tint     integer  palette color to multiply over the sprite; `gfx.COLOR_TRUE_WHITE` for none
+---@param alpha    number   opacity in `0..1`; `1.0` is opaque
+function gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha) end
+
+---Reads a pixel from `sprites.png`. `index` selects a sprite cell
+---(1-based, same shape as `gfx.spr`); `(x, y)` is the offset inside
+---the cell, with `(0, 0)` as that cell's top-left. Returns RGB plus
+---the 1-based palette slot for exact RGB matches; returns four
+---`nil`s for an out-of-range index, out-of-cell coordinates, a
+---project with no `sprites.png`, or a fully transparent pixel
+---(`gfx.spr` draws alpha-keyed, so a transparent pixel reads as
+---"nothing here" rather than as its backing RGB).
+---
+---Unlike `gfx.get_px`, sprite reads are deterministic and unaffected
+---by draw order: handy for pixel-perfect sprite collision and for
+---data-baked levels where you paint the layout into the sheet and
+---read it back at startup to spawn entities.
+---@param index integer  one-based sprite index (1 = top-left cell)
+---@param x     number   0-based x inside the cell, in pixels
+---@param y     number   0-based y inside the cell, in pixels
+---@return integer? r              red channel, 0..255
+---@return integer? g              green channel, 0..255
+---@return integer? b              blue channel, 0..255
+---@return integer? palette_index  1-based palette slot, or nil if off-palette
+function gfx.get_spr_px(index, x, y) end
+
+---Draws an arbitrary (sx, sy, sw, sh) rectangle from `sprites.png` at
+---(dx, dy) at its original size. `s*` args index into the source sheet
+---in pixels; `d*` args are the destination on screen.
+---@param sx number  source rect left edge on `sprites.png` (pixels)
+---@param sy number  source rect top edge on `sprites.png` (pixels)
+---@param sw number  source rect width in pixels
+---@param sh number  source rect height in pixels
+---@param dx number  destination left edge in game-space pixels
+---@param dy number  destination top edge in game-space pixels
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.sspr(sx, sy, sw, sh, dx, dy, alpha) end
+
+---Extended `sspr`: source rect stretched to (dw, dh) at the destination
+---with required flip flags, rotation, tint, and alpha. Rotation pivots
+---around the center of the destination rect; (dx, dy) stays the
+---top-left of the unrotated bounding box. All thirteen args required;
+---write a thin wrapper if a particular flag combination shows up often
+---in your code.
+---@param sx       number   source rect left edge on `sprites.png` (pixels)
+---@param sy       number   source rect top edge on `sprites.png` (pixels)
+---@param sw       number   source rect width in pixels
+---@param sh       number   source rect height in pixels
+---@param dx       number   destination left edge in game-space pixels
+---@param dy       number   destination top edge in game-space pixels
+---@param dw       number   destination width in pixels (stretches the source)
+---@param dh       number   destination height in pixels (stretches the source)
+---@param flip_x   boolean  flip horizontally (mirror left/right) when true
+---@param flip_y   boolean  flip vertically (mirror top/bottom) when true
+---@param rotation number   rotation in radians; use `math.rad(deg)` for literal-degree values, `0` for none
+---@param tint     integer  palette color to multiply over the sprite; `gfx.COLOR_TRUE_WHITE` for none
+---@param alpha    number   opacity in `0..1`; `1.0` is opaque
+function gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+---Batch `sspr_ex`: same source rect and transform reused across many
+---destinations. `positions` is a flat `{x1, y1, x2, y2, ...}` array of
+---top-left destinations; `sw, sh` select the source rect once, and
+---`dw, dh, flip_x, flip_y, rotation, tint, alpha` apply to every
+---sprite. Source is sampled at the destination's center so (x, y)
+---stays the visual top-left at rotation 0, same as `gfx.sspr_ex`.
+---Odd-length `positions` reads as many pairs as fit; the trailing
+---unpaired value is ignored.
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param positions number[]                flat {x1, y1, x2, y2, ...}
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number                  radians
+---@param tint     integer
+---@param alpha    number
+function gfx.sspr_batch(sx, sy, sw, sh, positions, dw, dh,
+                        flip_x, flip_y, rotation, tint, alpha) end
+
+---Draws a standalone image from `sprites/<name>.png` at (x, y) at its
+---native size. `.png` is appended when omitted. Missing images no-op.
+---@param name  string   image name under `sprites/`, with or without `.png`
+---@param x     number   destination left edge in game-space pixels
+---@param y     number   destination top edge in game-space pixels
+---@param alpha? number  opacity in `0..1`; omit or `1.0` for opaque
+function gfx.img(name, x, y, alpha) end
+
+---Extended `img`: flip flags, rotation about the image center, tint, alpha.
+---@param name     string
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer  palette color multiplied over the image; `gfx.COLOR_TRUE_WHITE` for none
+---@param alpha    number   opacity in `0..1`
+function gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha) end
+
+---Draws an arbitrary source rect from a named image at its original size.
+---@param name string
+---@param sx number  source rect left edge on the image (pixels)
+---@param sy number  source rect top edge on the image (pixels)
+---@param sw number  source rect width in pixels
+---@param sh number  source rect height in pixels
+---@param dx number  destination left edge in game-space pixels
+---@param dy number  destination top edge in game-space pixels
+---@param alpha? number
+function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha) end
+
+---Extended `img_sspr`: source rect stretched to (dw, dh), flipped, rotated
+---about the destination center, tinted.
+---@param name     string
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer
+---@param alpha    number
+function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
+
+---Batch `img_sspr_ex`: one source rect reused across many named-image
+---destinations. Same signature as `gfx.sspr_batch`, plus `name`.
+---Missing images are a silent no-op, matching the singular variant.
+---@param name       string
+---@param sx         number
+---@param sy         number
+---@param sw         number
+---@param sh         number
+---@param positions  number[]              flat {x1, y1, x2, y2, ...}
+---@param dw         number
+---@param dh         number
+---@param flip_x     boolean
+---@param flip_y     boolean
+---@param rotation   number
+---@param tint       integer
+---@param alpha      number
+function gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh,
+                            flip_x, flip_y, rotation, tint, alpha) end
+
+---True when `sprites/<name>.png` exists and decoded.
+---@param name string
+---@return boolean
+function gfx.has_img(name) end
+
+---Native pixel dimensions of a named image. Returns two `nil`s when the
+---image is missing — not `0, 0`.
+---@param name string
+---@return integer? width
+---@return integer? height
+function gfx.img_size(name) end
+
+---Reads a pixel from a named `sprites/<name>.png`. Same alpha-key and
+---bounds contract as `gfx.get_spr_px`: four `nil`s for a missing image,
+---out-of-bounds coordinates, or a fully transparent pixel.
+---@param name string
+---@param x    number  0-based x inside the image, in pixels
+---@param y    number  0-based y inside the image, in pixels
+---@return integer? r
+---@return integer? g
+---@return integer? b
+---@return integer? palette_index
+function gfx.get_img_px(name, x, y) end
+
+---Palette-swapped sprite draw. `swaps` maps source palette slot to target
+---slot (`{[9] = 12}`); integer keys and values only. Each source pixel's
+---RGB is resolved to its palette slot, remapped once (single-hop), and
+---re-emitted with alpha preserved. Off-palette pixels and fully
+---transparent pixels pass through untouched. An empty table draws
+---exactly like `gfx.spr`. Results are cached; the cache is cleared when
+---`palette.png` reloads.
+---@param index integer  one-based sprite index
+---@param x     number
+---@param y     number
+---@param swaps table<integer, integer>  slot remap, e.g. `{[9] = 12}`
+---@param alpha? number
+function gfx.spr_swapped(index, x, y, swaps, alpha) end
+
+---Extended swapped sprite. `swaps` is the trailing arg, after alpha.
+---@param index    integer
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number   radians
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.spr_swapped_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped source-rect draw. See `gfx.spr_swapped` for the remap rules.
+---@param sx number
+---@param sy number
+---@param sw number
+---@param sh number
+---@param dx number
+---@param dy number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.sspr_swapped(sx, sy, sw, sh, dx, dy, swaps, alpha) end
+
+---Extended swapped source-rect draw. `swaps` is the trailing arg.
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped named-image draw.
+---@param name  string
+---@param x     number
+---@param y     number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.img_swapped(name, x, y, swaps, alpha) end
+
+---Extended swapped named-image draw. `swaps` is the trailing arg.
+---@param name     string
+---@param x        number
+---@param y        number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Palette-swapped named-image source-rect draw.
+---@param name string
+---@param sx   number
+---@param sy   number
+---@param sw   number
+---@param sh   number
+---@param dx   number
+---@param dy   number
+---@param swaps table<integer, integer>
+---@param alpha? number
+function gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha) end
+
+---Extended swapped named-image source-rect draw. `swaps` is the trailing arg.
+---@param name     string
+---@param sx       number
+---@param sy       number
+---@param sw       number
+---@param sh       number
+---@param dx       number
+---@param dy       number
+---@param dw       number
+---@param dh       number
+---@param flip_x   boolean
+---@param flip_y   boolean
+---@param rotation number
+---@param tint     integer
+---@param alpha    number
+---@param swaps    table<integer, integer>
+function gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps) end
+
+---Activates a post-process fragment shader. Loads `shaders/<name>.fs`
+---(and optional `<name>.vs`) and runs it as the final pass when the
+---game render target is blitted to the window. Pass nil to clear.
+---On web the loader prefers `<name>_es.fs` (GLSL ES 100); on desktop
+---it prefers `<name>.fs` (GLSL 330). Shader source live-reloads on
+---save in `usagi dev`.
+---@param name string|nil  shader name (file stem under `shaders/`), or nil to clear
+function gfx.shader_set(name) end
+
+---Sets a uniform on the active shader. The value type drives the
+---uniform type: a number maps to float, a 2/3/4-length numeric table
+---maps to vec2 / vec3 / vec4. Queues the write; the engine flushes
+---queued uniforms once per frame before the post-process pass.
+---@param name  string                                    uniform name as declared in the shader source
+---@param value number|number[]                           float, or {x, y} / {x, y, z} / {x, y, z, w}
+function gfx.shader_uniform(name, value) end

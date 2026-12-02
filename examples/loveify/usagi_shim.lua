@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.3)
+-- usagi_shim.lua (v2.4)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -27,6 +27,37 @@ end
 -- sprites.png from the project root. `usagi loveify` is the canonical
 -- way to set up the destination project; see
 -- examples/loveify/README.md in the Usagi repo for details.
+
+-- === TABLE OF CONTENTS ===
+-- Palette ................ (see "palette + recolor" section)
+-- Canvas / scale state ... (see "canvas + scale" section)
+-- Font loader ............ (see "custom font" section)
+-- gfx .................... (see "gfx" section)
+--   gfx constants + draw primitives
+--   gfx text
+--   gfx sprites
+--   gfx named images
+--   gfx pixel readback
+--   gfx shaders
+-- input .................. (see "input" section)
+--   input actions
+--   input direct keys
+--   input mouse
+--   input source / mapping
+-- usagi .................. (see "usagi" section)
+--   usagi info + quit + fullscreen
+--   usagi JSON codec
+--   usagi save / load / read
+--   usagi dump
+-- util ................... (see "util" section)
+-- sfx .................... (see "sfx" section)
+-- music .................. (see "music" section)
+-- effect ................. (see "effect" section)
+-- globals install ........ (see "globals" section)
+-- love.* callback wiring . (see "callback wiring" section)
+-- === END OF TABLE OF CONTENTS ===
+
+-- === palette + recolor ===
 
 local PALETTE = {
   [0]  = { 1.000, 1.000, 1.000 }, -- COLOR_TRUE_WHITE
@@ -95,6 +126,8 @@ local function load_palette()
   rebuild_palette_reverse()
 end
 
+-- === canvas + scale ===
+
 -- Canvas + upscale state. Declared up front so the input module (which
 -- needs scale + letterbox to translate window mouse to canvas space)
 -- can reference them; the actual values get set in love.load and
@@ -104,6 +137,8 @@ local scale = 1
 local letterbox_x = 0
 local letterbox_y = 0
 local pixel_perfect = false
+
+-- === custom font ===
 
 -- Custom font state. Loaded from `font.png` (Usagi's baked atlas with
 -- glyph metadata embedded as a zTXt chunk) in love.load. When set,
@@ -234,10 +269,13 @@ local function rasterize_line_into(pts, x1, y1, x2, y2)
   end
 end
 
+-- === gfx ===
+
 -- gfx module ----------------------------------------------------------------
 
 local gfx = {}
 
+-- --- gfx constants + draw primitives ---
 gfx.COLOR_TRUE_WHITE  = 0
 gfx.COLOR_BLACK       = 1
 gfx.COLOR_DARK_BLUE   = 2
@@ -487,6 +525,8 @@ function gfx.pxs(entries)
   end
 end
 
+-- --- gfx text ---
+
 function gfx.text(text, x, y, c, alpha)
   local s = tostring(text)
   if custom_font_meta then
@@ -516,6 +556,8 @@ function gfx.texts(entries)
     gfx.text(e[1], e[2], e[3], e[4], e[5])
   end
 end
+
+-- --- gfx shaders ---
 
 -- Shader registry and active shader state. gfx.shader_set(name) lazily
 -- compiles `shaders/<name>.fs` (Love's GLSL-flavored fragment shader
@@ -565,6 +607,8 @@ function gfx.shader_uniform(name, value)
     pcall(active_shader.send, active_shader, name, value)
   end
 end
+
+-- --- gfx sprites ---
 
 -- Sprites -------------------------------------------------------------------
 -- sprites.png lives next to main.lua in a Usagi project. The shim loads it
@@ -720,6 +764,8 @@ function gfx.sspr_swapped_ex(sx, sy, sw, sh, dx, dy, dw, dh,
     rotation or 0, (dw / sw) * (flip_x and -1 or 1), (dh / sh) * (flip_y and -1 or 1),
     sw / 2, sh / 2)
 end
+
+-- --- gfx named images ---
 
 -- Custom named images -------------------------------------------------------
 -- gfx.img family loads `sprites/<name>.png` lazily on first use. Names
@@ -890,6 +936,8 @@ function gfx.get_img_px(name, x, y)
   return r8, g8, b8, palette_slot_for(r8, g8, b8)
 end
 
+-- --- gfx pixel readback ---
+
 -- Pixel readback -----------------------------------------------------------
 -- gfx.get_px returns r, g, b, palette_index for the screen pixel at
 -- (x, y). The screen is snapshotted from the canvas at the end of each
@@ -951,10 +999,13 @@ function gfx.get_spr_px(index, x, y)
   return r8, g8, b8, palette_slot_for(r8, g8, b8)
 end
 
+-- === input ===
+
 -- input module --------------------------------------------------------------
 -- Phase 2A: action-mapped keyboard + gamepad. Mouse and direct-keyboard
 -- come in Phase 2B.
 
+-- --- input actions ---
 local input = {}
 
 input.LEFT  = 1
@@ -1123,6 +1174,8 @@ function input.released(action)
   return (not action_held(action)) and last_action_state[action] == true
 end
 
+-- --- input direct keys ---
+
 -- Direct keyboard -----------------------------------------------------------
 -- Usagi uses numeric constants for KEY_*. We assign unique integers here so
 -- the game's type checks (e.g. `type(key) == "number"`) pass, and map them
@@ -1221,6 +1274,8 @@ function input.key_released(key)
   return (not love.keyboard.isDown(love_key)) and last_key_state[key] == true
 end
 
+-- --- input mouse ---
+
 -- Mouse ---------------------------------------------------------------------
 -- Usagi numbers MOUSE_LEFT=0, RIGHT=1, MIDDLE=2; Love uses 1, 2, 3. Use
 -- Love's numbering directly so the user passes constants and we don't
@@ -1306,6 +1361,8 @@ end
 function input.mouse_visible()
   return love.mouse.isVisible()
 end
+
+-- --- input source / mapping ---
 
 -- last_source / mapping_for -------------------------------------------------
 
@@ -1418,8 +1475,11 @@ function input.mapping_for(action)
   return nil
 end
 
+-- === usagi ===
+
 -- usagi module --------------------------------------------------------------
 
+-- --- usagi info + quit + fullscreen ---
 local usagi = {}
 
 usagi.GAME_W = 320
@@ -1485,6 +1545,8 @@ function usagi.measure_text(text)
   local font = love.graphics.getFont()
   return font:getWidth(text), font:getHeight()
 end
+
+-- --- usagi JSON codec ---
 
 -- JSON encoder + decoder ---------------------------------------------------
 -- Encoder matches Usagi's strict shape rules so round-trips via save /
@@ -1906,6 +1968,8 @@ function usagi.read_text(path)
   return data
 end
 
+-- --- usagi save / load / read ---
+
 -- save.json lives in the per-game identity dir. love.filesystem.write
 -- handles the directory creation. setIdentity (called from love.load
 -- when the game_id config is set) is what makes the path game-specific.
@@ -1923,6 +1987,8 @@ function usagi.load()
   if not data then return nil end
   return json_decode(data)
 end
+
+-- --- usagi dump ---
 
 -- usagi.dump — pretty-print any Lua value to a string. Ported from
 -- runtime/usagi.lua; pure Lua, identical output to Usagi.
@@ -1981,6 +2047,8 @@ end
 function usagi.dump(v)
   return dump_value(v, "", {})
 end
+
+-- === util ===
 
 -- util module (ported from runtime/util.lua) -------------------------------
 
@@ -2113,6 +2181,8 @@ function util.circ_rect_overlap(c, r)
   return dx * dx + dy * dy < c.r * c.r
 end
 
+-- === sfx ===
+
 -- sfx module ---------------------------------------------------------------
 -- Loads sfx/<name>.wav lazily on first play. Each effect gets a pool of
 -- 8 sources cloned from one decoded buffer; the pool advances
@@ -2213,6 +2283,8 @@ function sfx.is_playing(name)
   return false
 end
 
+-- === music ===
+
 -- music module -------------------------------------------------------------
 -- One streaming source at a time. Subsequent music.play* calls stop the
 -- previous track.
@@ -2284,6 +2356,8 @@ function music.mutate(volume, pitch, pan)
   current_music:setPitch(math.max(0.01, pitch or 1))
   apply_pan(current_music, pan)
 end
+
+-- === effect ===
 
 -- effect module -----------------------------------------------------------
 -- Engine-level juice primitives. Stacking rule across all four:
@@ -2362,6 +2436,8 @@ local function effect_shake_offset()
   return math.cos(angle) * mag, math.sin(angle) * mag
 end
 
+-- === globals ===
+
 -- Install globals -----------------------------------------------------------
 
 _G.gfx = gfx
@@ -2371,6 +2447,8 @@ _G.input = input
 _G.sfx = sfx
 _G.music = music
 _G.effect = effect
+
+-- === callback wiring ===
 
 -- Callback wrapping ---------------------------------------------------------
 
