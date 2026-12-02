@@ -3,6 +3,41 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v1.6.0-zeafy - December 03, 2026
+
+Architecture:
+
+- **Performance improvements**: file hot-reload now uses OS file watchers instead of mtime polling; gamepad family probes run every 30 frames; palette-swap recoloring resolves slot lookups faster; `gfx.get_px`'s GPU readback stops after 10s of inactivity; the paused frame no longer clones the menu-item label snapshot twice.
+- **Dependency-direction guardrails**: `just ok` now fails on a layer violation (`core/` importing from `features/`, `session/`, or `cli/`; or `features/` importing from `session/`). The rule from the three-layer refactor is now enforced, not just documented.
+- **Split LSP stubs**: `meta/usagi.lua` split into per-domain files (`meta/gfx.lua`, `meta/input.lua`, `meta/sfx.lua`, `meta/music.lua`, `meta/effect.lua`, `meta/util.lua`, `meta/usagi.lua`). LuaLS resolves the whole `meta/` directory as one library root, so autocomplete is unchanged. Adding a new API to a single domain is now a single-file edit.
+- **Section markers in the Love shim**: `examples/loveify/usagi_shim.lua` gained a table of contents and section markers for navigation.
+
+Features:
+
+Sprite and primitive batching — every geometric and text draw gained a batch variant, so N draws is one engine call instead of N:
+
+- `gfx.sspr_batch` / `gfx.img_sspr_batch` — many positions with a shared source rect and transform.
+- `gfx.rects_fill` / `gfx.rects` / `gfx.rects_ex`
+- `gfx.circs_fill` / `gfx.circs` / `gfx.circs_ex`
+- `gfx.tris_fill` / `gfx.tris`
+- `gfx.lines` / `gfx.lines_ex`
+- `gfx.pxs`
+- `gfx.texts`
+
+Each entry is a flat tuple (`{x, y, w, h, color, alpha?}` for rects, `{x1, y1, x2, y2, x3, y3, color, alpha?}` for tris). Missing sheet or image is a silent no-op, matching the singular variants. 
+Examples: `examples/batching`
+
+Touch input:
+
+- **Raw touch API** — `input.touch(i)` returns game-space coords, `input.touch_count()` returns the active count, `input.touch_held/pressed/released(i)` give per-frame edges. `input.MAX_TOUCHES = 10`. Always live, independent of the overlay.
+- **Virtual touch overlay** — draws on-screen buttons over the frame and hit-tests them into the abstract action pipeline. Config:
+  - `show_touch_controls = false` (default; set to `true` to enable).
+  - `touch_buttons = BTN1, BTN2, LEFT, RIGHT, UP, DOWN, START` (comma-separated action names; each button draws from `sprites/touch_<ACTION>.png`). Missing sprites warn and skip.
+  Works on web and native touchscreens; the overlay sits above the pause chrome, so tap-to-navigate works inside the pause menu too. Games wanting a custom touch UI set `show_touch_controls = false` and use the raw API only.
+- **`input.START` as a first-class action** — action 11, binds Escape on keyboard and the gamepad Start button by default. Pause toggle now runs through this action, so Configure Keys can rebind it. P is no longer a pause default (was previously hardcoded). Backspace keeps its hardcoded back-out gesture. 
+Examples: `examples/touch`
+
+
 ## v1.5.1-zeafy - v1.5.6 - December 01, 2026
 
 Rookie mistake fixes:
