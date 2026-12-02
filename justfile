@@ -5,10 +5,24 @@ setup:
     @echo "[usagi] git hooks installed (pre-push runs 'just ok')"
 
 # Run all checks and tests
-ok:
+ok: layers
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
+
+layers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if rg -q "crate::session::|crate::features::|crate::cli::" src/core/; then
+        echo "ERROR: src/core/ imports a higher layer. See DEVELOPING.md" >&2
+        rg -n "crate::session::|crate::features::|crate::cli::" src/core/ >&2
+        exit 1
+    fi
+    if rg -q "crate::session::" src/features/; then
+        echo "ERROR: src/features/ imports session/. Invert the dependency." >&2
+        rg -n "crate::session::" src/features/ >&2
+        exit 1
+    fi
 
 run:
     cargo run -- dev examples/hello_usagi.lua
@@ -217,4 +231,8 @@ examples:
     just example to_json
     just example bunnymark
     just example pixel_perfect
+    just example multiple_sprites
+    just example usagi_stress_test
+    just example swapped_and_buttons
+    just example batching
     USAGI_VERBOSE=1 just example diagnostics
