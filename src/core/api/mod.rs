@@ -1,4 +1,4 @@
-//! core/api/mod.rs (v3.3)
+//! core/api/mod.rs (v3.5)
 //!
 //! Static Lua API: installs the `gfx`, `input`, `sfx`, `music`, `usagi`, and
 //! `util` tables with their constants. Persistent registrations live in the
@@ -17,7 +17,8 @@
 use crate::core::config::{DEFAULT_SPRITE_SIZE, Resolution};
 use crate::core::input::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
-    ACTION_LEFT, ACTION_RIGHT, ACTION_UP, KEY_TABLE, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT,
+    ACTION_LEFT, ACTION_RIGHT, ACTION_START, ACTION_UP, KEY_TABLE, MAX_TOUCHES, MOUSE_LEFT,
+    MOUSE_MIDDLE, MOUSE_RIGHT,
 };
 pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use mlua::prelude::*;
@@ -90,9 +91,11 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     input.set("BTN4", ACTION_BTN4)?;
     input.set("BTN5", ACTION_BTN5)?;
     input.set("BTN6", ACTION_BTN6)?;
+    input.set("START", ACTION_START)?;
     input.set("MOUSE_LEFT", MOUSE_LEFT)?;
     input.set("MOUSE_RIGHT", MOUSE_RIGHT)?;
     input.set("MOUSE_MIDDLE", MOUSE_MIDDLE)?;
+    input.set("MAX_TOUCHES", MAX_TOUCHES as i32)?;
     // Direct keyboard constants: the escape hatch that bypasses keymap and
     // gamepad. See `KEY_TABLE` in `crate::input`.
     for (name, key) in KEY_TABLE {

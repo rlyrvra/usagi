@@ -1,4 +1,4 @@
-//! core/input/binding.rs (v1.0)
+//! core/input/binding.rs (v1.1)
 //!
 //! Per-action keyboard/gamepad label columns for the Input Test table.
 //! Mirrors `action_pressed`'s override-replaces-defaults rule on both sides.
@@ -16,8 +16,8 @@ pub fn binding_columns(
     keymap: &Keymap,
     pad_map: &PadMap,
     family: GamepadFamily,
-) -> [(&'static str, String, String); 10] {
-    let mut out: [(&'static str, String, String); 10] =
+) -> [(&'static str, String, String); 11] {
+    let mut out: [(&'static str, String, String); 11] =
         std::array::from_fn(|i| (ACTION_NAMES[i], String::new(), String::new()));
     for (i, b) in BINDINGS.iter().enumerate() {
         let action = (i + 1) as u32;

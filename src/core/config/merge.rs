@@ -1,9 +1,9 @@
-//! core/config/merge.rs (v1.0)
+//! core/config/merge.rs (v1.1)
 //!
 //! Per-field precedence: frontmatter > usagi.conf > `_config()`. Warns when
 //! more than one source set a field so the winner isn't a silent surprise.
 
-use super::{Config, Partial};
+use super::{Config, Partial, parse_touch_buttons};
 
 /// Highest-precedence value for one field, warning when more than one source
 /// set it.
@@ -64,5 +64,9 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
     merge!(game_height => c.resolution.h);
     merge!(sprite_size => c.sprite_size);
     merge!(gif_length => c.gif_length);
+    merge!(show_touch_controls => c.show_touch_controls);
+    if let Some(raw) = pick!(touch_buttons) {
+        c.touch_buttons = parse_touch_buttons(&raw);
+    }
     c
 }

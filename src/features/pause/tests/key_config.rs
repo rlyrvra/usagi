@@ -1,4 +1,4 @@
-//! features/pause/tests/key_config.rs (v2.0)
+//! features/pause/tests/key_config.rs (v2.1)
 //!
 //! Sequential capture: staging seed, completion emit, exclusivity, undo,
 //! reset, and cancel. 7 tests.
@@ -83,7 +83,9 @@ fn capturing_every_action_emits_set_keymap_and_returns_to_tester() {
         KeyboardKey::KEY_V,
         KeyboardKey::KEY_Q,
         KeyboardKey::KEY_E,
+        KeyboardKey::KEY_H,
     ];
+    assert_eq!(captures.len(), ACTION_COUNT);
     assert_eq!(captures.len(), ACTION_COUNT);
     for key in &captures[..ACTION_COUNT - 1] {
         assert_eq!(capture(&mut m, &s, &k, *key), None);

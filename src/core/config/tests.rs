@@ -1,4 +1,4 @@
-//! core/config/tests.rs (v2.1)
+//! core/config/tests.rs (v2.3)
 //!
 //! Frontmatter/conf parsing, per-field precedence, validation rejection, BOM
 //! tolerance, and the export-path merge. 17 tests.
@@ -188,4 +188,21 @@ fn export_merges_config_under_text_sources() {
     assert_eq!(c.name.as_deref(), Some("FromFrontmatter"));
     assert_eq!(c.game_id.as_deref(), Some("com.x.y"));
     assert_eq!(c.icon, Some(5));
+}
+
+#[test]
+fn parse_touch_buttons_accepts_comma_separated_names() {
+    use crate::input::{ACTION_BTN1, ACTION_BTN2, ACTION_LEFT, ACTION_START};
+    let ids = super::parse_touch_buttons("BTN1, BTN2, LEFT, START");
+    assert_eq!(
+        ids,
+        vec![ACTION_BTN1, ACTION_BTN2, ACTION_LEFT, ACTION_START]
+    );
+}
+
+#[test]
+fn parse_touch_buttons_is_case_insensitive_and_skips_unknowns() {
+    use crate::input::ACTION_BTN1;
+    let ids = super::parse_touch_buttons("btn1,  , NOT_REAL, BTN1");
+    assert_eq!(ids, vec![ACTION_BTN1], "unknowns skipped, dupes collapsed");
 }

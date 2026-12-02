@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.4)
+-- usagi_shim.lua (v2.5)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -1018,6 +1018,7 @@ input.BTN3  = 7
 input.BTN4  = 8
 input.BTN5  = 9
 input.BTN6  = 10
+input.START = 11
 
 -- Default action -> keyboard bindings, matching Usagi's defaults: each
 -- action accepts arrow / WASD equivalents, with ZXC and JKL bound to
@@ -1033,6 +1034,7 @@ local ACTION_KEYS = {
   [input.BTN4]  = { "v", "u" },
   [input.BTN5]  = { "q", "i" },
   [input.BTN6]  = { "e", "o" },
+  [input.START] = { "escape" },
 }
 
 -- SDL gamepad-mapped button bindings, mirroring Usagi's BINDINGS gamepad
@@ -1050,6 +1052,7 @@ local ACTION_PAD_BUTTONS = {
   [input.BTN4]  = { "x" },
   [input.BTN5]  = { "leftshoulder" },
   [input.BTN6]  = { "rightshoulder" },
+  [input.START] = { "start" },
 }
 
 -- Analog stick → digital action thresholds. Only the four directionals
@@ -1372,7 +1375,7 @@ input.SOURCE_GAMEPAD = "gamepad"
 local current_source = "keyboard"
 
 local function any_action_keyboard_active()
-  for action = input.LEFT, input.BTN6 do
+  for action = input.LEFT, input.START do
     for _, k in ipairs(ACTION_KEYS[action]) do
       if love.keyboard.isDown(k) then return true end
     end
@@ -1382,7 +1385,7 @@ end
 
 local function any_action_gamepad_active()
   for _, pad in ipairs(connected_gamepads) do
-    for action = input.LEFT, input.BTN6 do
+    for action = input.LEFT, input.START do
       local buttons = pad_buttons_for(action)
       if buttons then
         for _, b in ipairs(buttons) do
@@ -1435,12 +1438,13 @@ local PAD_BUTTON_LABELS = {
     dpleft = "DPad Left", dpright = "DPad Right",
     dpup = "DPad Up", dpdown = "DPad Down",
     leftshoulder = "LB", rightshoulder = "RB",
+    start = "Start",
   },
   playstation = {
     a = "Cross", b = "Circle", x = "Square", y = "Triangle",
     dpleft = "DPad Left", dpright = "DPad Right",
     dpup = "DPad Up", dpdown = "DPad Down",
-    leftshoulder = "L1", rightshoulder = "R1",
+    leftshoulder = "L1", rightshoulder = "R1", start = "Start"
   },
   nintendo = {
     -- Physical-layout labels matching what's printed on the controller.
@@ -1449,7 +1453,7 @@ local PAD_BUTTON_LABELS = {
     a = "B", b = "A", x = "Y", y = "X",
     dpleft = "DPad Left", dpright = "DPad Right",
     dpup = "DPad Up", dpdown = "DPad Down",
-    leftshoulder = "L", rightshoulder = "R",
+    leftshoulder = "L", rightshoulder = "R", start = "Start"
   },
 }
 
@@ -2513,7 +2517,7 @@ end
 -- Map a raw Love key/button name to the corresponding input action (or
 -- nil if not bound). Used by the event handlers below.
 local function match_key_to_action(key)
-  for action = input.LEFT, input.BTN6 do
+  for action = input.LEFT, input.START do
     local keys = ACTION_KEYS[action]
     if keys then
       for _, k in ipairs(keys) do
@@ -2525,7 +2529,7 @@ local function match_key_to_action(key)
 end
 
 local function match_button_to_action(button)
-  for action = input.LEFT, input.BTN6 do
+  for action = input.LEFT, input.START do
     local buttons = pad_buttons_for(action)
     if buttons then
       for _, b in ipairs(buttons) do
@@ -2667,7 +2671,7 @@ function love.update(dt)
   -- press the event handler missed (e.g. game clobbered love.keypressed).
   -- Also catches _update's own reads: the fallback in input.pressed
   -- fires during _update, this loop fires for _draw.
-  for action = input.LEFT, input.BTN6 do
+  for action = input.LEFT, input.START do
     local now = action_held(action)
     local was = last_action_state[action]
     if now and not was then

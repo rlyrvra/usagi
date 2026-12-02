@@ -16,6 +16,7 @@
     body {
       display: grid;
       place-items: center;
+      touch-action: none;
     }
     /* Scale the canvas to fill the viewport while preserving its
     configured aspect ratio. `--game-aspect` is set from JS at load
@@ -35,6 +36,7 @@
     canvas {
       display: block;
       image-rendering: pixelated;
+      touch-action: none;
       /* `--game-aspect` is a single number (W / H precomputed in
       JS), not a `W / H` ratio expression. That keeps the CSS
       unambiguous: `100vw / var(--game-aspect)` evaluates as

@@ -1,4 +1,4 @@
-//! core/api/input.rs (v1.0)
+//! core/api/input.rs (v1.1)
 //!
 //! Persistent `input.*` registration and the shared cells behind it. The
 //! session samples raylib once per frame into `InputBridge.state`; the Lua
@@ -155,6 +155,46 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
     input.set(
         "mouse_visible",
         wrap(lua, is_visible, "input.mouse_visible", &[])?,
+    )?;
+
+    let s = Rc::clone(&bridge.state);
+    let touch_count = lua.create_function(move |_, ()| Ok(s.get().touch_count()))?;
+    input.set(
+        "touch_count",
+        wrap(lua, touch_count, "input.touch_count", &[])?,
+    )?;
+
+    let s = Rc::clone(&bridge.state);
+    let touch = lua.create_function(move |_, idx: u32| {
+        let state = s.get();
+        if idx < state.touch_count() {
+            let (x, y) = state.touch_position(idx);
+            Ok((Some(x), Some(y)))
+        } else {
+            Ok((None::<i32>, None::<i32>))
+        }
+    })?;
+    input.set("touch", wrap(lua, touch, "input.touch", &["number"])?)?;
+
+    let s = Rc::clone(&bridge.state);
+    let touch_held = lua.create_function(move |_, idx: u32| Ok(s.get().touch_held(idx)))?;
+    input.set(
+        "touch_held",
+        wrap(lua, touch_held, "input.touch_held", &["number"])?,
+    )?;
+
+    let s = Rc::clone(&bridge.state);
+    let touch_pressed = lua.create_function(move |_, idx: u32| Ok(s.get().touch_pressed(idx)))?;
+    input.set(
+        "touch_pressed",
+        wrap(lua, touch_pressed, "input.touch_pressed", &["number"])?,
+    )?;
+
+    let s = Rc::clone(&bridge.state);
+    let touch_released = lua.create_function(move |_, idx: u32| Ok(s.get().touch_released(idx)))?;
+    input.set(
+        "touch_released",
+        wrap(lua, touch_released, "input.touch_released", &["number"])?,
     )?;
 
     Ok(())

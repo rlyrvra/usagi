@@ -1,4 +1,4 @@
-//! session/frame.rs (v1.2)
+//! session/frame.rs (v1.4)
 //!
 //! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
 //! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
@@ -147,6 +147,13 @@ impl Session {
             );
         }
         let prior_state = self.input_bridge.state.get();
+        let virtual_actions = match self.touch_overlay.as_mut() {
+            Some(overlay) => {
+                let images = self.images.borrow();
+                overlay.update(&self.rl, &images)
+            }
+            None => input::VirtualActions::default(),
+        };
         let mut sampled = input::InputState::sample(
             &self.rl,
             input::SampleConfig {
@@ -158,6 +165,8 @@ impl Session {
                 keymap: &self.keymap,
                 pad_map: &self.pad_map,
                 axes: &self.axis_edges,
+                prev_touch: &self.touch_edges,
+                virtual_actions,
                 prior_source: prior_state.last_source(),
                 prior_pad: prior_state.last_pad(),
             },
@@ -168,6 +177,7 @@ impl Session {
         self.input_bridge.state.set(sampled);
         // After this frame's pressed/released reads.
         self.axis_edges.snapshot(&self.rl);
+        self.touch_edges.snapshot(sampled.touch_held_mask());
         // Deferred from Lua; applied while `&mut rl` is free of the RT borrow.
         if let Some(visible) = self.input_bridge.pending_cursor.take() {
             input::set_mouse_visible(&mut self.rl, visible);
@@ -361,6 +371,10 @@ impl Session {
         }
         if let Some(ref err) = self.last_error {
             draw_error_overlay(&mut d, self.font, err, screen_w, screen_h);
+        }
+        if let Some(overlay) = &self.touch_overlay {
+            let images = self.images.borrow();
+            overlay.draw(&mut d, &images);
         }
     }
 }

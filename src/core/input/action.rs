@@ -1,4 +1,4 @@
-//! core/input/action.rs (v1.0)
+//! core/input/action.rs (v1.1)
 //!
 //! Action IDs, display names, and the live-raylib action queries. The binding
 //! table and the override/face-swap rules live in the parent (`mod.rs`); these
@@ -23,11 +23,12 @@ pub const ACTION_BTN3: u32 = 7;
 pub const ACTION_BTN4: u32 = 8;
 pub const ACTION_BTN5: u32 = 9;
 pub const ACTION_BTN6: u32 = 10;
+pub const ACTION_START: u32 = 11;
 
 /// Display names for `ACTION_*`, indexed by `action - 1`. Must stay in lockstep
 /// with `BINDINGS`, `pause::ACTION_COUNT`, and `keymap::ACTION_COUNT`.
-pub const ACTION_NAMES: [&str; 10] = [
-    "LEFT", "RIGHT", "UP", "DOWN", "BTN1", "BTN2", "BTN3", "BTN4", "BTN5", "BTN6",
+pub const ACTION_NAMES: [&str; 11] = [
+    "LEFT", "RIGHT", "UP", "DOWN", "BTN1", "BTN2", "BTN3", "BTN4", "BTN5", "BTN6", "START",
 ];
 
 /// True for the exposed `ACTION_*` constants. Only tests consume it today;

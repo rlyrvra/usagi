@@ -1,4 +1,4 @@
-//! core/persistence/keymap.rs (v3.0)
+//! core/persistence/keymap.rs (v3.1)
 //!
 //! Per-game keyboard overrides, persisted beside save data (native file,
 //! web localStorage). One override per action; an override replaces the
@@ -21,7 +21,7 @@ use sola_raylib::prelude::*;
 const KEYMAP_FILE: &str = "keymap.json";
 
 /// Must match `pause::ACTION_COUNT` and `input::ACTION_NAMES.len()`.
-const ACTION_COUNT: usize = 10;
+const ACTION_COUNT: usize = 11;
 
 /// `overrides[i]` corresponds to action id `i + 1`.
 #[derive(Debug, Clone, PartialEq, Eq)]

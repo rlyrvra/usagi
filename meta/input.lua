@@ -1,5 +1,5 @@
 ---@meta
--- meta/input.lua (v1.0)
+-- meta/input.lua (v1.4)
 -- usagi.input API stubs for lua-language-server.
 -- Declarations only; never executed.
 
@@ -16,6 +16,7 @@
 ---- BTN4:  V, U; gamepad west face  (Xbox X, PS Square, Switch Y)
 ---- BTN5:  Q, I; left shoulder  (Xbox LB, PS L1, Switch L)
 ---- BTN6:  E, O; right shoulder (Xbox RB, PS R1, Switch R)
+---- START: Esc, gamepad Start button (Xbox Menu, PS Options, Switch +)
 ---
 ---Mouse buttons (separate from the action constants above):
 ---
@@ -39,6 +40,7 @@
 ---@field BTN4             integer
 ---@field BTN5             integer
 ---@field BTN6             integer
+---@field START            integer
 ---@field MOUSE_LEFT       integer
 ---@field MOUSE_RIGHT      integer
 ---@field MOUSE_MIDDLE     integer
@@ -119,6 +121,7 @@
 ---@field KEY_COMMA        integer
 ---@field KEY_PERIOD       integer
 ---@field KEY_SLASH        integer
+---@field MAX_TOUCHES      integer
 input = {}
 
 ---Returns true the frame any source bound to `action` first went down.
@@ -229,3 +232,46 @@ function input.set_mouse_visible(visible) end
 ---`input.set_mouse_visible(not input.mouse_visible())`.
 ---@return boolean
 function input.mouse_visible() end
+
+---Maximum simultaneous touch points the engine will report. Matches
+---raylib's `MAX_TOUCH_POINTS`; 10 on shipped platforms.
+---@return integer
+input.MAX_TOUCHES = 10
+
+---Number of active touch points this frame. Returns `0` on non-touch
+---devices and on any frame with no active touches — games must handle
+---`0` gracefully. Positions are in game-space pixels (same inversion
+---as `input.mouse`); touches landing on the letterbox bars yield
+---out-of-bounds coords rather than being clamped.
+---@return integer
+function input.touch_count() end
+
+---Position of touch `idx` this frame, in game-space pixels. `idx` is
+---0-based (matches raylib's `GetTouchPosition`). Returns `(nil, nil)`
+---when `idx >= input.touch_count()`, so a loop without a count guard
+---fails gracefully.
+---
+---On web, raylib synthesizes mouse events from touch. A tap fires
+---`input.mouse_pressed(input.MOUSE_LEFT)` **and** `input.touch_pressed(0)`.
+---Games that branch on touch should treat `input.mouse_*` as touch-mediated
+---on web, not as a separate pointer.
+---@param idx integer  0-based touch index
+---@return integer|nil x
+---@return integer|nil y
+function input.touch(idx) end
+
+---True while touch `idx` is held. `false` for out-of-range indices and
+---on non-touch devices.
+---@param idx integer  0-based touch index
+---@return boolean
+function input.touch_held(idx) end
+
+---True the frame touch `idx` first went down. `false` for out-of-range.
+---@param idx integer  0-based touch index
+---@return boolean
+function input.touch_pressed(idx) end
+
+---True the frame touch `idx` first went up. `false` for out-of-range.
+---@param idx integer  0-based touch index
+---@return boolean
+function input.touch_released(idx) end

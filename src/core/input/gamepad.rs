@@ -1,4 +1,4 @@
-//! core/input/gamepad.rs (v1.1)
+//! core/input/gamepad.rs (v1.2)
 //!
 //! Pad-slot polling, family detection from the reported name, connect/disconnect
 //! logging, and family-aware button glyphs. Unknown/generic pads fall back to
@@ -151,6 +151,11 @@ pub fn button_label(b: GamepadButton, family: GamepadFamily) -> &'static str {
         (GAMEPAD_BUTTON_RIGHT_TRIGGER_2, Xbox) => "RT",
         (GAMEPAD_BUTTON_RIGHT_TRIGGER_2, PlayStation) => "R2",
         (GAMEPAD_BUTTON_RIGHT_TRIGGER_2, Nintendo) => "ZR",
+        // Select/Start use the universal labels. Xbox View/Menu, PS
+        // Share/Options, Switch -/+ all fold to these two canonical names so
+        // the Input Tester reads uniformly across families.
+        (GAMEPAD_BUTTON_MIDDLE_LEFT, _) => "Select",
+        (GAMEPAD_BUTTON_MIDDLE_RIGHT, _) => "Start",
         _ => "?",
     }
 }

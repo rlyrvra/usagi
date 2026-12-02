@@ -1,4 +1,4 @@
-//! features/pause/mod.rs (v3.0)
+//! features/pause/mod.rs (v3.1)
 //!
 //! Engine pause overlay: a pure state machine over bundled inputs. Scenes live
 //! in sibling modules; this file owns the public surface, `View` dispatch, and
@@ -42,9 +42,10 @@ pub use inputs::{Maps, PauseFrame};
 use key_config::{KeyConfigState, is_reserved_key};
 use sola_raylib::prelude::*;
 
-/// Number of abstract input actions. Sizes the Tester snapshot and the Key
-/// Config capture loop. Must match `keymap::ACTION_COUNT`.
-pub(crate) const ACTION_COUNT: usize = 10;
+/// Number of abstract input actions (LEFT..BTN6 plus START). Sizes the Tester
+/// snapshot and the Key Config capture loop. Must match `keymap::ACTION_COUNT`
+/// and `input::ACTION_NAMES`.
+pub(crate) const ACTION_COUNT: usize = 11;
 
 /// Transitions emitted by the menu and applied by the session. Anything
 /// touching the session, audio, or disk goes through here.

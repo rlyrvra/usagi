@@ -1,4 +1,4 @@
-//! core/input/tests/mod.rs (v2.0)
+//! core/input/tests/mod.rs (v2.2)
 //!
 //! 32 tests, grouped by the module Phase 5 will split each concern into, so
 //! relocation is a file move rather than a re-sort. No shared harness: the
@@ -15,3 +15,5 @@ mod gamepad;
 mod mapping;
 mod mouse;
 mod swallow;
+mod touch;
+mod touch_overlay;

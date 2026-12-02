@@ -313,6 +313,11 @@ input.held(action)
 input.released(action)
 input.mapping_for(action)
 input.last_source()
+input.touch_count()
+input.touch(idx)
+input.touch_held(idx)
+input.touch_pressed(idx)
+input.touch_released(idx)
 
 input.LEFT, input.RIGHT, input.UP, input.DOWN
 input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6
@@ -448,6 +453,8 @@ pixel_perfect = true
 # initial_fullscreen = true  # optional; default false
 # icon                 # optional; default 1
 # gif_length = 10      # optional; default 5
+# show_touch_controls = false # optional; default false
+# touch_buttons = LEFT, RIGHT, UP, DOWN, BTN1, START   # optional, only applies when show_touch_controls = true; default nil
 ```
 
 Frontmatter comments must start on the very first line of `main.lua` (no blank

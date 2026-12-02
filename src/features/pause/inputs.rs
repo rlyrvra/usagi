@@ -1,4 +1,4 @@
-//! features/pause/inputs.rs (v2.0)
+//! features/pause/inputs.rs (v2.2)
 //!
 //! Input bundles for the pause menu. `MenuInputs` is the per-frame navigation
 //! snapshot; `KeyConfigInputs` / `PadConfigInputs` carry the raw capture gestures.
@@ -13,8 +13,8 @@
 
 use super::ACTION_COUNT;
 use crate::input::{
-    self, ACTION_BTN1, ACTION_BTN2, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP,
-    AxisEdgeTracker, MAX_GAMEPADS,
+    self, ACTION_BTN1, ACTION_BTN2, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_START,
+    ACTION_UP, AxisEdgeTracker, MAX_GAMEPADS,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::{self, PadMap};
@@ -35,10 +35,10 @@ pub(super) struct MenuInputs {
     pub btn1: bool,
     pub btn2: bool,
     pub toggle: bool,
-    /// True iff the gamepad Start button fired this frame. Also feeds
-    /// into `toggle`; tracked separately so views that want a
-    /// gamepad-specific Start behavior (Pad Config's reset gesture)
-    /// can claim the press before the central toggle dispatcher does.
+    /// True iff the physical gamepad Start button fired this frame. The
+    /// `toggle` path routes START through the action pipeline (keymap-aware)
+    /// instead; this field is gamepad-only so Pad Config's destructive reset
+    /// gesture keeps requiring the real button.
     pub start_press: bool,
 }
 
@@ -116,12 +116,17 @@ pub(super) fn read_inputs(
     let alt_held =
         rl.is_key_down(KeyboardKey::KEY_LEFT_ALT) || rl.is_key_down(KeyboardKey::KEY_RIGHT_ALT);
     let enter = rl.is_key_pressed(KeyboardKey::KEY_ENTER) && !alt_held;
+    // START drives toggle via the action pipeline. Its keyboard defaults are
+    // Esc / P and its gamepad default is Start; a Key Config override replaces
+    // those defaults like any other action. `start_press` stays gamepad-only
+    // so PadConfig's destructive reset gesture can't be triggered by a
+    // keyboard-bound action.
+    let start_action = input::action_pressed(rl, keymap, pad_map, axes, ACTION_START);
     let start_press = gamepad_start_pressed(rl);
     // Backspace backs out like Esc (Esc is disabled in web fullscreen), except
-    // in capture views where it undoes the last binding.
-    let toggle = rl.is_key_pressed(KeyboardKey::KEY_ESCAPE)
-        || rl.is_key_pressed(KeyboardKey::KEY_P)
-        || start_press
+    // in capture views where it undoes the last binding. Not part of START's
+    // defaults — it's a separate "go back" gesture on every view.
+    let toggle = start_action
         || (enter && !pause_open)
         || (!capturing && rl.is_key_pressed(KeyboardKey::KEY_BACKSPACE));
     MenuInputs {

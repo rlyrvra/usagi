@@ -1,4 +1,4 @@
-//! core/input/mod.rs (v4.0)
+//! core/input/mod.rs (v4.7)
 //!
 //! Abstract input actions. Lua references actions by integer ID (`input.LEFT`);
 //! each action is a union over keyboard keys, gamepad buttons, and analog-stick
@@ -36,10 +36,14 @@ mod mouse;
 mod source;
 mod state;
 mod swallow;
+mod touch;
+mod touch_overlay;
+#[cfg(test)]
+pub(crate) use touch_overlay::{default_position, in_rect as touch_overlay_in_rect};
 
 pub use action::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
-    ACTION_LEFT, ACTION_NAMES, ACTION_RIGHT, ACTION_UP, action_down, action_pressed,
+    ACTION_LEFT, ACTION_NAMES, ACTION_RIGHT, ACTION_START, ACTION_UP, action_down, action_pressed,
     action_released, is_valid_action,
 };
 pub use axis::AxisEdgeTracker;
@@ -53,7 +57,14 @@ pub use mouse::{
     MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, point_in_game_area, screen_to_game, set_mouse_visible,
 };
 pub use source::InputSource;
-pub use state::{SampleConfig, SampleContext};
+pub use state::{SampleConfig, SampleContext, VirtualActions};
+pub use touch::TouchEdgeTracker;
+pub use touch_overlay::TouchOverlay;
+
+/// Maximum simultaneous touch points polled per frame. Matches raylib's
+/// `MAX_TOUCH_POINTS` on shipped platforms. Fits in a u32 bitmask with
+/// headroom; widen to 16 if a future raylib build supports it.
+pub const MAX_TOUCHES: usize = 10;
 
 /// Analog-stick deadzone. Values within +/- this count as centered.
 const STICK_DEADZONE: f32 = 0.3;
@@ -79,7 +90,7 @@ struct Binding {
 ///
 /// The Nintendo swap touches BTN1/BTN2 only. West/north and the shoulders sit
 /// at the same physical positions across families, so they never swap.
-const BINDINGS: [Binding; 10] = [
+const BINDINGS: [Binding; 11] = [
     // LEFT
     Binding {
         keys: &[KeyboardKey::KEY_LEFT, KeyboardKey::KEY_A],
@@ -140,6 +151,14 @@ const BINDINGS: [Binding; 10] = [
         buttons: &[GamepadButton::GAMEPAD_BUTTON_RIGHT_TRIGGER_1],
         axes: &[],
     },
+    // START (Esc; gamepad Start). Esc is reserved (not bindable), so it
+    // always fires; the gamepad Start button is a dedicated physical button
+    // that can't be claimed elsewhere.
+    Binding {
+        keys: &[KeyboardKey::KEY_ESCAPE],
+        buttons: &[GamepadButton::GAMEPAD_BUTTON_MIDDLE_RIGHT],
+        axes: &[],
+    },
 ];
 
 fn binding(action: u32) -> Option<&'static Binding> {
@@ -165,8 +184,33 @@ fn effective_face_buttons(action: u32, family: GamepadFamily) -> &'static [Gamep
     }
 }
 
+/// Display label for a keyboard binding. `keymap::key_label` excludes
+/// reserved keys (Esc / Enter / Backspace / …) so they can't be captured as
+/// overrides; the Input Tester still needs to render them, so fall through to
+/// a fixed display set. Any key outside both sets renders as `"?"`.
 fn key_label(k: KeyboardKey) -> &'static str {
-    crate::keymap::key_label(k).unwrap_or("?")
+    if let Some(label) = crate::keymap::key_label(k) {
+        return label;
+    }
+    match k {
+        KeyboardKey::KEY_ESCAPE => "Esc",
+        KeyboardKey::KEY_ENTER => "Enter",
+        KeyboardKey::KEY_TAB => "Tab",
+        KeyboardKey::KEY_BACKSPACE => "Backspace",
+        KeyboardKey::KEY_DELETE => "Delete",
+        KeyboardKey::KEY_INSERT => "Insert",
+        KeyboardKey::KEY_HOME => "Home",
+        KeyboardKey::KEY_END => "End",
+        KeyboardKey::KEY_PAGE_UP => "PageUp",
+        KeyboardKey::KEY_PAGE_DOWN => "PageDown",
+        KeyboardKey::KEY_LEFT_SHIFT => "LShift",
+        KeyboardKey::KEY_RIGHT_SHIFT => "RShift",
+        KeyboardKey::KEY_LEFT_CONTROL => "LCtrl",
+        KeyboardKey::KEY_RIGHT_CONTROL => "RCtrl",
+        KeyboardKey::KEY_LEFT_ALT => "LAlt",
+        KeyboardKey::KEY_RIGHT_ALT => "RAlt",
+        _ => "?",
+    }
 }
 
 fn axis_label(axis: GamepadAxis, sign: i8) -> &'static str {
@@ -234,12 +278,24 @@ pub struct InputState {
     mouse_scroll: f32,
     /// Primary-binding label per action for the active source, indexed by
     /// `action - 1`. Width must track `BINDINGS` / `ACTION_NAMES`.
-    mapping: [Option<&'static str>; 10],
+    mapping: [Option<&'static str>; 11],
     last_source: InputSource,
     /// Most recently active pad slot, carried across idle frames so glyphs
     /// stay stable. `None` until any pad has fired this session.
     last_pad: Option<i32>,
     gamepad_family: GamepadFamily,
+    /// Number of touch points active this frame, in `0..=MAX_TOUCHES`.
+    touch_count: u32,
+    /// Game-space coords per touch point, indexed by raylib's `GetTouchPosition`
+    /// index. Slots at and above `touch_count` stay `(0, 0)` and are not
+    /// meaningful; Lua accessors guard on `touch_count` before reading.
+    touch_positions: [(i32, i32); MAX_TOUCHES],
+    /// Bitmask: bit i = touch i held this frame.
+    touch_held: u32,
+    /// Bitmask: bit i = touch i went down this frame (edge against previous).
+    touch_pressed: u32,
+    /// Bitmask: bit i = touch i went up this frame (edge against previous).
+    touch_released: u32,
 }
 
 /// Suppresses inputs held while the pause menu was open or as it closed, so
@@ -253,6 +309,7 @@ pub struct InputSwallow {
     mouse_left: bool,
     mouse_right: bool,
     mouse_middle: bool,
+    touch_held: u32,
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! core/config/parse.rs (v1.0)
+//! core/config/parse.rs (v1.2)
 //!
 //! Per-source parsing into `Partial`. Invalid values drop to `None`; only
 //! `usagi.conf` warns, because frontmatter shares the file with prose comments
@@ -83,6 +83,8 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "sprite_size" => p.sprite_size = parse_positive_int(value, key, warn),
         "icon" => p.icon = parse_index(value, key, warn),
         "gif_length" => p.gif_length = parse_non_infinite_float(value, key, warn),
+        "show_touch_controls" => p.show_touch_controls = parse_bool(value, key, warn),
+        "touch_buttons" => p.touch_buttons = Some(value.to_string()),
         _ => {
             if warn {
                 crate::msg::warn!("usagi.conf: unknown key '{key}'");
@@ -196,6 +198,12 @@ impl Partial {
             && g.is_finite()
         {
             p.gif_length = Some(g);
+        }
+        if let Ok(Some(b)) = tbl.get::<Option<bool>>("show_touch_controls") {
+            p.show_touch_controls = Some(b);
+        }
+        if let Ok(Some(s)) = tbl.get::<Option<String>>("touch_buttons") {
+            p.touch_buttons = Some(s);
         }
         p
     }

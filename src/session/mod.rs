@@ -1,4 +1,4 @@
-//! session/mod.rs (v2.7)
+//! session/mod.rs (v2.9)
 //!
 //! The `Session` struct and the loop entry points. Concerns live in sibling
 //! modules: lifecycle (boot + API install), frame (one frame), reload, reset,
@@ -173,6 +173,13 @@ struct Session {
     /// `action_pressed` / `action_released` so menus can be navigated
     /// with the stick (edge-detected, just like the d-pad).
     axis_edges: input::AxisEdgeTracker,
+    /// Previous-frame touch mask for edge detection. `snapshot` runs after
+    /// `InputState::sample`, mirroring `AxisEdgeTracker`.
+    touch_edges: input::TouchEdgeTracker,
+    /// Virtual touch-control buttons drawn over the frame. `None` when
+    /// `show_touch_controls` is false or no `touch_*.png` sprites are present.
+    /// Reused across frames; `hit_test` runs once per frame before `sample`.
+    touch_overlay: Option<input::TouchOverlay>,
     /// Mask of inputs the player was holding while the pause menu was
     /// open or as it closed. Suppressed from the Lua-facing
     /// `InputState` until each release, so a BTN1/BTN2 press that

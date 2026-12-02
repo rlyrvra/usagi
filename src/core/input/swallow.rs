@@ -1,4 +1,4 @@
-//! core/input/swallow.rs (v1.0)
+//! core/input/swallow.rs (v1.1)
 //!
 //! Behavior for the pause-exit input mask. The `InputSwallow` struct lives in
 //! the parent (tests read its private mask fields); capture replaces the mask
@@ -20,18 +20,21 @@ impl InputSwallow {
         let ml = sampled.mouse_left_down;
         let mr = sampled.mouse_right_down;
         let mm = sampled.mouse_middle_down;
+        let touch = sampled.touch_held_mask();
         if capture {
             self.actions = actions;
             self.keys = keys;
             self.mouse_left = ml;
             self.mouse_right = mr;
             self.mouse_middle = mm;
+            self.touch_held = touch;
         } else {
             self.actions &= actions;
             self.keys &= keys;
             self.mouse_left &= ml;
             self.mouse_right &= mr;
             self.mouse_middle &= mm;
+            self.touch_held &= touch;
         }
     }
 
@@ -63,5 +66,10 @@ impl InputSwallow {
             state.mouse_middle_pressed = false;
             state.mouse_middle_released = false;
         }
+
+        let inv_touch = !self.touch_held;
+        state.touch_held &= inv_touch;
+        state.touch_pressed &= inv_touch;
+        state.touch_released &= inv_touch;
     }
 }

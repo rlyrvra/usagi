@@ -1,4 +1,4 @@
-//! core/input/state.rs (v1.0)
+//! core/input/state.rs (v1.3)
 //!
 //! Per-frame sampling and the snapshot accessors. The `InputState` struct
 //! itself lives in the parent so its private fields stay reachable to the
@@ -6,9 +6,10 @@
 //! behavior. `sample` polls raylib once; closures read the stored snapshot.
 
 use super::{
-    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE, action_down,
-    action_pressed, action_released, current_gamepad_family, detect_source, key_bit_index,
-    mapping_for, mouse_button_from_u32, pad_family, point_in_game_area, screen_to_game,
+    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE, MAX_TOUCHES,
+    TouchEdgeTracker, action_down, action_pressed, action_released, current_gamepad_family,
+    detect_source, key_bit_index, mapping_for, mouse_button_from_u32, pad_family,
+    point_in_game_area, screen_to_game,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::PadMap;
@@ -31,8 +32,21 @@ pub struct SampleContext<'a> {
     pub keymap: &'a Keymap,
     pub pad_map: &'a PadMap,
     pub axes: &'a AxisEdgeTracker,
+    pub prev_touch: &'a TouchEdgeTracker,
+    pub virtual_actions: VirtualActions,
     pub prior_source: InputSource,
     pub prior_pad: Option<i32>,
+}
+
+/// Virtual action bitmasks injected by the touch-control overlay. OR'd into
+/// the physical bitmasks inside `sample`, so Lua reads touch presses through
+/// `input.held` / `_pressed` / `_released` as if they were gamepad buttons.
+/// `Default::default()` = no overlay; every mask is zero.
+#[derive(Copy, Clone, Default)]
+pub struct VirtualActions {
+    pub down: u32,
+    pub pressed: u32,
+    pub released: u32,
 }
 
 impl InputState {
@@ -49,6 +63,8 @@ impl InputState {
             keymap,
             pad_map,
             axes,
+            prev_touch,
+            virtual_actions,
             prior_source,
             prior_pad,
         } = ctx;
@@ -69,11 +85,28 @@ impl InputState {
             }
         }
 
+        down |= virtual_actions.down;
+        pressed |= virtual_actions.pressed;
+        released |= virtual_actions.released;
+
         let m = rl.get_mouse_position();
         let sw = rl.get_screen_width();
         let sh = rl.get_screen_height();
         let (mx, my) = screen_to_game(m.x, m.y, sw, sh, res, pixel_perfect, rotation);
         let mouse_over = rl.is_cursor_on_screen() && point_in_game_area(mx, my, res);
+
+        let touch_count_raw = rl.get_touch_point_count().clamp(0, MAX_TOUCHES as u32);
+        let mut touch_positions = [(0i32, 0i32); MAX_TOUCHES];
+        let mut touch_held = 0u32;
+        for i in 0..touch_count_raw {
+            let p = rl.get_touch_position(i);
+            let (gx, gy) = screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, rotation);
+            touch_positions[i as usize] = (gx, gy);
+            touch_held |= 1u32 << i;
+        }
+        let prev_touch_mask = prev_touch.prev_held();
+        let touch_pressed = touch_held & !prev_touch_mask;
+        let touch_released = !touch_held & prev_touch_mask;
 
         let (last_source, fired_pad) = detect_source(rl, keymap, pad_map, prior_source);
         let last_pad = fired_pad.or(prior_pad);
@@ -125,6 +158,11 @@ impl InputState {
             last_source,
             last_pad,
             gamepad_family,
+            touch_count: touch_count_raw,
+            touch_positions,
+            touch_held,
+            touch_pressed,
+            touch_released,
         }
     }
 
@@ -226,5 +264,34 @@ impl InputState {
     /// equality with `1` / `-1`: trackpads emit fractional values.
     pub fn mouse_scroll(&self) -> f32 {
         self.mouse_scroll
+    }
+
+    pub fn touch_count(&self) -> u32 {
+        self.touch_count
+    }
+
+    pub fn touch_position(&self, idx: u32) -> (i32, i32) {
+        if (idx as usize) >= MAX_TOUCHES {
+            return (0, 0);
+        }
+        self.touch_positions[idx as usize]
+    }
+
+    pub fn touch_held(&self, idx: u32) -> bool {
+        (idx as usize) < MAX_TOUCHES && self.touch_held & (1u32 << idx) != 0
+    }
+
+    pub fn touch_pressed(&self, idx: u32) -> bool {
+        (idx as usize) < MAX_TOUCHES && self.touch_pressed & (1u32 << idx) != 0
+    }
+
+    pub fn touch_released(&self, idx: u32) -> bool {
+        (idx as usize) < MAX_TOUCHES && self.touch_released & (1u32 << idx) != 0
+    }
+
+    /// Raw held mask for the session's `TouchEdgeTracker::snapshot`. Not
+    /// exposed to Lua; the tracker needs the whole mask at once.
+    pub fn touch_held_mask(&self) -> u32 {
+        self.touch_held
     }
 }

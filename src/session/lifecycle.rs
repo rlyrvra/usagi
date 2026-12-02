@@ -1,4 +1,4 @@
-//! session/lifecycle.rs (v1.5)
+//! session/lifecycle.rs (v1.8)
 //!
 //! Session construction and API installation: `Session::new`, `install_apis`
 //! (the F5 rebuild entry), and the two shared registration helpers.
@@ -274,6 +274,7 @@ impl Session {
 
         let input_bridge = InputBridge::new();
         let mut axis_edges = input::AxisEdgeTracker::new();
+        let mut touch_edges = input::TouchEdgeTracker::new();
         // Seed so `_init` reads real values, not zeroed defaults.
         input_bridge.state.set(input::InputState::sample(
             &rl,
@@ -286,12 +287,15 @@ impl Session {
                 keymap: &keymap,
                 pad_map: &pad_map,
                 axes: &axis_edges,
+                prev_touch: &touch_edges,
+                virtual_actions: input::VirtualActions::default(),
                 prior_source: input::InputSource::default(),
                 prior_pad: None,
             },
         ));
         // So frame 1 edge-detects against frame 0, not zeros.
         axis_edges.snapshot(&rl);
+        touch_edges.snapshot(0);
 
         let game_id = resolved_game_id;
         let audio: Option<&'static RaylibAudio> = RaylibAudio::init_audio_device()
@@ -313,6 +317,26 @@ impl Session {
         let shader = Rc::new(std::cell::RefCell::new(ShaderManager::new()));
         let effects = Rc::new(std::cell::RefCell::new(Effects::new()));
         let menu_items = crate::features::menu_items::new_store();
+        let touch_overlay = if config.show_touch_controls && !config.touch_buttons.is_empty() {
+            let images_borrow = images.borrow();
+            let overlay = input::TouchOverlay::new(&config.touch_buttons, &images_borrow);
+            drop(images_borrow);
+            if overlay.is_empty() {
+                crate::msg::warn!(
+                    "show_touch_controls = true but no sprites/touch_*.png found; no overlay drawn"
+                );
+                None
+            } else {
+                Some(overlay)
+            }
+        } else {
+            if config.show_touch_controls {
+                crate::msg::warn!(
+                    "show_touch_controls = true but touch_buttons is empty; no overlay drawn"
+                );
+            }
+            None
+        };
         let fullscreen_state = Rc::new(std::cell::Cell::new(settings.fullscreen));
         let lua_quit_requested = Rc::new(std::cell::Cell::new(false));
 
@@ -390,6 +414,8 @@ impl Session {
             input_bridge,
             gamepad_probe: input::GamepadProbe::new(),
             axis_edges,
+            touch_edges,
+            touch_overlay,
             input_swallow: input::InputSwallow::new(),
             focus_paused: false,
             #[cfg(not(target_os = "emscripten"))]
