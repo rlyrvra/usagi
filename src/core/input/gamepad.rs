@@ -1,4 +1,4 @@
-//! core/input/gamepad.rs (v1.0)
+//! core/input/gamepad.rs (v1.1)
 //!
 //! Pad-slot polling, family detection from the reported name, connect/disconnect
 //! logging, and family-aware button glyphs. Unknown/generic pads fall back to
@@ -58,22 +58,30 @@ pub fn current_gamepad_family(rl: &RaylibHandle) -> GamepadFamily {
     GamepadFamily::default()
 }
 
-/// Tracks per-slot pad names across frames so connect / disconnect / hot-swap
-/// each log exactly once. The logged name is the only input
-/// `GamepadFamily::detect` reads, which is what makes a wrong face layout
-/// debuggable from CLI output alone.
+/// Poll every Nth frame. 30 frames at 60Hz is 500ms; connect/disconnect
+/// events are rare, so the throttle is invisible in practice while
+/// eliminating a per-frame four-slot probe. First poll always runs.
+const PROBE_INTERVAL: u8 = 30;
+
 pub struct GamepadProbe {
     last_seen: [Option<String>; MAX_GAMEPADS as usize],
+    skip_counter: u8,
 }
 
 impl GamepadProbe {
     pub fn new() -> Self {
         Self {
             last_seen: std::array::from_fn(|_| None),
+            skip_counter: 0,
         }
     }
 
     pub fn poll(&mut self, rl: &RaylibHandle) {
+        if self.skip_counter > 0 {
+            self.skip_counter -= 1;
+            return;
+        }
+        self.skip_counter = PROBE_INTERVAL;
         for pad in 0..MAX_GAMEPADS {
             let idx = pad as usize;
             let current: Option<String> = if rl.is_gamepad_available(pad) {

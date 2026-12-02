@@ -1,4 +1,4 @@
-//! core/vfs/mod.rs (v3.0)
+//! core/vfs/mod.rs (v3.1)
 //!
 //! Asset boundary: every read goes through `VirtualFs`, so disk projects and
 //! fused bundles are indistinguishable downstream. Paths are slash-relative;
@@ -19,7 +19,7 @@ pub use bundle::Bundle;
 pub use bundle_backed::BundleBacked;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Recognized `music/` extensions. OGG is the safest shipping format: the
@@ -57,13 +57,11 @@ pub trait VirtualFs {
     fn file_mtime(&self, _rel: &str) -> Option<SystemTime> {
         None
     }
-    /// Newest mtime across all project `.lua` files. Tree walk, not
-    /// `package.loaded`: orphaned modules must still trigger reload.
-    fn freshest_lua_mtime(&self) -> Option<SystemTime> {
-        None
-    }
-    /// Newest mtime across `data/`; drives read_json/read_text hot reload.
-    fn freshest_data_mtime(&self) -> Option<SystemTime> {
+    /// Directory to recursively watch for hot-reload events, or None for
+    /// backends without a filesystem. Default None — `maybe_reload_assets`
+    /// early-returns when this is None, so non-Fs backends silently skip
+    /// reload even when `supports_reload` were true.
+    fn watch_root(&self) -> Option<&Path> {
         None
     }
     fn supports_reload(&self) -> bool;

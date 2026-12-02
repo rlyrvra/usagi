@@ -1,4 +1,4 @@
-//! session/frame.rs (v1.0)
+//! session/frame.rs (v1.2)
 //!
 //! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
 //! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
@@ -38,6 +38,14 @@ use sola_raylib::prelude::*;
 /// Cap per-frame dt so a stalled loop (backgrounded tab, laptop sleep, debugger
 /// pause) resumes with one normal step instead of a huge jump.
 const MAX_FRAME_DT: f32 = 0.1;
+
+/// Frames of GPU→CPU readback to keep running after the last `gfx.get_px` call.
+/// 600 frames is 10s at 60Hz — long enough that menus, scene transitions, and
+/// pause-resume never gap, short enough that a game abandoning `get_px` stops
+/// paying readback within 10s. On expiry the snapshot is dropped so a resumed
+/// `get_px` returns nils (the "no snapshot yet" contract) instead of stale
+/// data from before the gap.
+const SCREEN_PX_TTL_FRAMES: u64 = 600;
 
 impl Session {
     /// Runs a single frame. Returns false when the session should stop; on web
@@ -79,14 +87,15 @@ impl Session {
                 self.music.borrow_mut().resume();
             }
         }
+        // Snapshot the pause-menu labels once per frame. Used by both
+        // `pause.update` here and `pause.draw` via `draw_paused` below; the
+        // old code cloned twice per paused frame.
+        let menu_labels = if self.pause.open {
+            crate::features::menu_items::snapshot_labels(&self.menu_items)
+        } else {
+            Vec::new()
+        };
         if self.config.pause_menu {
-            // Labels are only read while the overlay is open, so skip the
-            // per-frame clones during ordinary gameplay.
-            let menu_labels = if self.pause.open {
-                crate::features::menu_items::snapshot_labels(&self.menu_items)
-            } else {
-                Vec::new()
-            };
             let pause_action = self.pause.update(
                 &mut self.rl,
                 crate::features::pause::PauseFrame {
@@ -176,7 +185,7 @@ impl Session {
         self.music.borrow_mut().update();
         if self.pause.open {
             self.run_draw(dt, fps);
-            self.draw_paused();
+            self.draw_paused(&menu_labels);
         } else if self.focus_paused {
             self.run_draw(dt, fps);
         } else {
@@ -196,20 +205,32 @@ impl Session {
             self.recorder
                 .capture(&self.rt, dt, self.config.resolution, self.config.gif_length);
         }
-        // Latched by the first `gfx.get_px`; reads reflect the previous
-        // completed frame, and games that never read pixels pay nothing.
+        // TTL-gated readback. `get_px` sets the latch; consuming it here
+        // starts (or refreshes) the TTL. While the TTL is hot, readback runs
+        // every frame so a `get_px` at frame N still sees frame N-1's content.
+        // When the TTL expires, the snapshot is dropped so a resumed `get_px`
+        // returns nils instead of stale pixels from before the gap.
         if self.screen_px_used.get() {
+            self.screen_px_used.set(false);
+            self.screen_px_ttl = SCREEN_PX_TTL_FRAMES;
+        }
+        if self.screen_px_ttl > 0 {
             *self.screen_pixels.borrow_mut() =
                 crate::core::pixels::Pixels::from_render_texture(&self.rt);
+            self.screen_px_ttl -= 1;
+        } else if self.screen_pixels.borrow().is_some() {
+            *self.screen_pixels.borrow_mut() = None;
         }
         self.blit_and_overlay(screen_w, screen_h);
         self.diag.record(dt, &self.lua);
         true
     }
 
-    /// Pause overlay onto the RT, after `_draw`. The destructure keeps the
-    /// borrow split local.
-    fn draw_paused(&mut self) {
+    /// Pause overlay onto the RT, after `_draw`. `menu_labels` is the snapshot
+    /// `frame()` already took for `pause.update`; passing it through avoids a
+    /// second allocation per paused frame. The destructure keeps the borrow
+    /// split local.
+    fn draw_paused(&mut self, menu_labels: &[String]) {
         let family = self.input_bridge.state.get().gamepad_family();
         let last_source = self.input_bridge.state.get().last_source();
         let res = self.config.resolution;
@@ -222,15 +243,13 @@ impl Session {
             settings,
             keymap,
             pad_map,
-            menu_items,
             ..
         } = self;
-        let menu_labels = crate::features::menu_items::snapshot_labels(menu_items);
         let mut d_rt = rl.begin_texture_mode(thread, rt);
         let frame = crate::features::pause::PauseFrame {
             settings,
             maps: crate::features::pause::Maps { keymap, pad_map },
-            menu_items: &menu_labels,
+            menu_items: menu_labels,
         };
         pause.draw(&mut d_rt, font, frame, family, last_source, res);
     }

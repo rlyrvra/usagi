@@ -1,14 +1,14 @@
-//! core/vfs/bundle/tests.rs (v2.1)
+//! core/vfs/tests.rs (v2.3)
 //!
 //! Both backends: script/asset reads, module resolution and its rejection
-//! paths, meta-chunk exclusion, case-mismatch detection, the mtime watchers,
-//! and the name-hint / bundle-exposure defaults. 29 tests, moved verbatim from
-//! the inline module.
+//! paths, meta-chunk exclusion, case-mismatch detection, the watch-root
+//! exposure, and the name-hint / bundle-exposure defaults. 25 tests, moved
+//! verbatim from the inline module except where noted.
 //!
 //! `from_script_path_bare_filename_uses_dot_as_root` reads the private
-//! `FsBacked::root` field, and several tests call private free functions; both
-//! reach them through the glob import below, so no visibility changes are
-//! needed.
+//! `FsBacked::root` field, and several tests call private free functions;
+//! both reach them through the glob import below, so no visibility changes
+//! are needed.
 use super::safe_path::module_candidates;
 use super::walk::on_disk_case;
 use super::*;
@@ -212,80 +212,6 @@ fn bundle_backed_reads_mapped_paths() {
 }
 
 #[test]
-fn freshest_lua_mtime_tracks_files_outside_package_loaded() {
-    // Regression for the live-reload "stuck after a partial-reload
-    // failure" bug: the watcher must see a save to any .lua file in
-    // the project, even one that's not currently in `package.loaded`.
-    // Walking `package.loaded` alone (the old approach) hid orphans
-    // and made saves silently no-op until restart.
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    fs::write(root.join("main.lua"), b"").unwrap();
-    fs::create_dir_all(root.join("nested")).unwrap();
-    fs::write(root.join("nested/orphan.lua"), b"return {}").unwrap();
-    let vfs = FsBacked::from_script_path(&root.join("main.lua"));
-    let baseline = vfs
-        .freshest_lua_mtime()
-        .expect("baseline mtime present with files on disk");
-    // Bump the orphan's mtime. `set_modified` needs a write-capable
-    // handle on Windows; OpenOptions::write gets the right access bits
-    // portably.
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(root.join("nested/orphan.lua"))
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
-    let after = vfs
-        .freshest_lua_mtime()
-        .expect("still have an mtime after bump");
-    assert!(
-        after > baseline,
-        "saving any project .lua file must move freshest forward (baseline={baseline:?}, after={after:?})"
-    );
-}
-
-#[test]
-fn freshest_lua_mtime_is_none_when_no_lua_files() {
-    let dir = TempDir::new().unwrap();
-    let vfs = FsBacked::from_project_dir(dir.path().to_path_buf());
-    assert!(vfs.freshest_lua_mtime().is_none());
-}
-
-#[test]
-fn freshest_lua_mtime_ignores_meta_usagi_stub() {
-    // `usagi init` ships `meta/usagi.lua` as an LSP type stub. It's
-    // never executed at runtime, so saving it shouldn't trigger a
-    // (wasted) live reload. Other files in `meta/` still drive
-    // reload — the skip is name-specific, not directory-wide.
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    fs::create_dir_all(root.join("meta")).unwrap();
-    fs::write(root.join("meta/usagi.lua"), b"---@meta\n").unwrap();
-    let vfs = FsBacked::from_project_dir(root.to_path_buf());
-    assert!(
-        vfs.freshest_lua_mtime().is_none(),
-        "meta/usagi.lua alone must not register on the watcher"
-    );
-    fs::write(root.join("meta/custom.lua"), b"---@meta\n").unwrap();
-    assert!(
-        vfs.freshest_lua_mtime().is_some(),
-        "user-authored files in meta/ are still tracked"
-    );
-}
-
-#[test]
-fn freshest_lua_mtime_skips_dot_directories() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    fs::create_dir_all(root.join(".git")).unwrap();
-    fs::write(root.join(".git/hook.lua"), b"-- ignored").unwrap();
-    let vfs = FsBacked::from_project_dir(root.to_path_buf());
-    assert!(vfs.freshest_lua_mtime().is_none());
-}
-
-#[test]
 fn fs_backed_reads_data_files_via_read_file() {
     // `usagi.read_json("levels/01.json")` resolves through
     // `read_file("data/levels/01.json")`. Confirm both flat and
@@ -311,46 +237,6 @@ fn fs_backed_reads_data_files_via_read_file() {
 }
 
 #[test]
-fn freshest_data_mtime_tracks_nested_files() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    fs::write(root.join("main.lua"), b"").unwrap();
-    fs::create_dir_all(root.join("data/levels")).unwrap();
-    fs::write(root.join("data/config.json"), b"{}").unwrap();
-    fs::write(root.join("data/levels/01.json"), b"[]").unwrap();
-    let vfs = FsBacked::from_script_path(&root.join("main.lua"));
-    let baseline = vfs
-        .freshest_data_mtime()
-        .expect("data/ files present, baseline mtime should exist");
-    // Bump the nested level's mtime; the freshest mtime must move
-    // forward, otherwise hot reload of a nested data file silently
-    // no-ops.
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(root.join("data/levels/01.json"))
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
-    let after = vfs
-        .freshest_data_mtime()
-        .expect("still have an mtime after bump");
-    assert!(
-        after > baseline,
-        "nested data file save must move freshest forward (baseline={baseline:?}, after={after:?})"
-    );
-}
-
-#[test]
-fn freshest_data_mtime_is_none_without_data_dir() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    fs::write(root.join("main.lua"), b"").unwrap();
-    let vfs = FsBacked::from_script_path(&root.join("main.lua"));
-    assert!(vfs.freshest_data_mtime().is_none());
-}
-
-#[test]
 fn bundle_backed_reads_data_files_at_data_prefix() {
     let mut b = Bundle::new();
     b.insert("main.lua", b"".to_vec());
@@ -365,16 +251,6 @@ fn bundle_backed_reads_data_files_at_data_prefix() {
         vfs.read_file("data/levels/01.json").as_deref(),
         Some(b"[1,2,3]".as_slice())
     );
-    // BundleBacked has no mtimes, so hot reload no-ops in shipped builds.
-    assert!(vfs.freshest_data_mtime().is_none());
-}
-
-#[test]
-fn bundle_backed_freshest_lua_mtime_is_none() {
-    let mut b = Bundle::new();
-    b.insert("main.lua", b"-- bundled".to_vec());
-    let vfs = BundleBacked::new(b);
-    assert!(vfs.freshest_lua_mtime().is_none());
 }
 
 #[test]
@@ -433,4 +309,56 @@ fn bundle_backed_has_no_name_hint() {
     // resolver falls through to the bundle-hash layer instead.
     let vfs = BundleBacked::new(Bundle::new());
     assert!(vfs.project_name_hint().is_none());
+}
+
+#[test]
+fn fs_backed_watch_root_matches_script_dir() {
+    let dir = TempDir::new().unwrap();
+    let script = dir.path().join("game.lua");
+    fs::write(&script, b"").unwrap();
+    let vfs = FsBacked::from_script_path(&script);
+    let root = vfs.watch_root().expect("FsBacked must expose a watch root");
+    // `watch_root` may be canonicalized by the caller; both the raw parent and
+    // the canonical form must agree with the constructed script's parent.
+    let raw_parent = script.parent().unwrap();
+    let canonical_parent =
+        fs::canonicalize(raw_parent).unwrap_or_else(|_| raw_parent.to_path_buf());
+    assert!(
+        root == raw_parent || root == canonical_parent.as_path(),
+        "watch_root ({:?}) must match the script's parent ({:?} or canonical {:?})",
+        root,
+        raw_parent,
+        canonical_parent,
+    );
+}
+
+#[test]
+fn fs_backed_watch_root_returns_project_dir() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("proj");
+    fs::create_dir(&project).unwrap();
+    let vfs = FsBacked::from_project_dir(project.clone());
+    let root = vfs.watch_root().expect("from_project_dir exposes its root");
+    // `watch_root` returns the raw stored root; canonicalization is the
+    // watcher's job. Accept either form so the test survives Windows'
+    // symlink-resolving temp directories.
+    let canonical_project = fs::canonicalize(&project).unwrap_or_else(|_| project.clone());
+    assert!(
+        root == project.as_path() || root == canonical_project.as_path(),
+        "watch_root ({:?}) must match the stored project ({:?}) or its canonical form ({:?})",
+        root,
+        project,
+        canonical_project,
+    );
+}
+
+#[test]
+fn bundle_backed_has_no_watch_root() {
+    let mut b = Bundle::new();
+    b.insert("main.lua", b"-- bundled".to_vec());
+    let vfs = BundleBacked::new(b);
+    assert!(
+        vfs.watch_root().is_none(),
+        "BundleBacked is immutable; watch_root must be None"
+    );
 }

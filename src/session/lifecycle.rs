@@ -1,4 +1,4 @@
-//! session/lifecycle.rs (v1.1)
+//! session/lifecycle.rs (v1.5)
 //!
 //! Session construction and API installation: `Session::new`, `install_apis`
 //! (the F5 rebuild entry), and the two shared registration helpers.
@@ -36,6 +36,8 @@
 
 use super::Session;
 use super::helpers;
+#[cfg(not(target_os = "emscripten"))]
+use super::reload_watcher;
 use crate::core::api::input::InputBridge;
 use crate::core::api::{register_data_api, register_shader_api, setup_api};
 use crate::core::assets::{
@@ -260,7 +262,6 @@ impl Session {
         let recolor = Rc::new(std::cell::RefCell::new(RecolorCache::new()));
 
         helpers::load_palette_from_vfs(vfs.as_ref());
-        let palette_mtime = vfs.palette_mtime();
 
         let font: &'static Font = &*Box::leak(Box::new(crate::core::assets::font::load_bundled(
             &mut rl, &thread,
@@ -346,11 +347,20 @@ impl Session {
         let update: Option<LuaFunction> = lua.globals().get("_update").ok();
         let draw: Option<LuaFunction> = lua.globals().get("_draw").ok();
 
-        // Baseline against every project .lua file, so a sibling module's newer
-        // mtime doesn't trigger a reload on frame 1.
-        let last_modified = vfs.freshest_lua_mtime();
-        let last_data_mtime = vfs.freshest_data_mtime();
         let gif_length = config.gif_length;
+        #[cfg(not(target_os = "emscripten"))]
+        let reload_watcher = if reload {
+            vfs.watch_root()
+                .and_then(|root| match reload_watcher::ReloadWatcher::new(root) {
+                    Ok(w) => Some(w),
+                    Err(e) => {
+                        crate::msg::warn!("file watcher init failed: {e}; hot reload disabled");
+                        None
+                    }
+                })
+        } else {
+            None
+        };
 
         Ok(Self {
             rt,
@@ -365,13 +375,11 @@ impl Session {
             draw,
             screen_pixels,
             screen_px_used,
+            screen_px_ttl: 0,
             audio,
             sfx,
             music,
             last_error,
-            last_modified,
-            last_data_mtime,
-            palette_mtime,
             show_fps: false,
             display_logged: false,
             config,
@@ -402,6 +410,8 @@ impl Session {
             shader,
             vfs,
             reload,
+            #[cfg(not(target_os = "emscripten"))]
+            reload_watcher,
             diag: crate::core::diag::Sampler::new(),
             thread,
             rl,

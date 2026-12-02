@@ -1,4 +1,4 @@
-//! core/palette/swap.rs (v1.0)
+//! core/palette/swap.rs (v1.1)
 //!
 //! Slot lookup and reverse lookup used by draws and palette-swap recoloring.
 //! `Palette` lives in the parent; these impls read its private slots.
@@ -11,11 +11,10 @@ const MAGENTA_SENTINEL: Color = Color::new(255, 0, 255, 255);
 impl Palette {
     /// Reverse lookup against this palette's natural RGBs (not any swap
     /// remap). 1-based slot of an exact match, or `None`. Alpha ignored.
+    /// O(1) via the reverse index in the parent; first match wins on
+    /// duplicate RGBs, matching the previous linear scan.
     pub fn index_of(&self, r: u8, g: u8, b: u8) -> Option<i32> {
-        self.colors
-            .iter()
-            .position(|c| c.r == r && c.g == g && c.b == b)
-            .map(|i| (i + 1) as i32)
+        self.reverse.get(&super::pack_rgb(r, g, b)).copied()
     }
 
     pub fn lookup(&self, idx: i32) -> Color {

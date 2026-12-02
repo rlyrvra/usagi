@@ -1,11 +1,10 @@
-//! core/vfs/walk.rs (v1.0)
+//! core/vfs/walk.rs (v1.1)
 //!
 //! Best-effort tree walkers shared by the disk backend and the bundler.
 //! Dotfiles/dot-dirs are skipped; read errors are swallowed so a transient
 //! permission blip can't abort a reload check or an export.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// Visits every `*.lua` file under `root`, skipping dot entries.
 pub(crate) fn for_each_lua_file<F: FnMut(&std::fs::DirEntry)>(root: &Path, mut visit: F) {
@@ -96,28 +95,4 @@ pub(super) fn on_disk_case(root: &Path, rel: &str) -> Option<String> {
         actual.push(real_name);
     }
     mismatched.then(|| actual.join("/"))
-}
-
-/// Newest mtime across reload-relevant `.lua` files. The `meta/usagi.lua`
-/// LSP stub is skipped by name (never executable); other `meta/` files count.
-pub(super) fn freshest_lua_mtime_under(root: &Path) -> Option<SystemTime> {
-    let usagi_meta_stub = Path::new("meta").join("usagi.lua");
-    let mut newest: Option<SystemTime> = None;
-    for_each_lua_file(root, |entry| {
-        let p = entry.path();
-        if p.strip_prefix(root)
-            .map(|rel| rel == usagi_meta_stub)
-            .unwrap_or(false)
-        {
-            return;
-        }
-        let Ok(t) = entry.metadata().and_then(|m| m.modified()) else {
-            return;
-        };
-        newest = Some(match newest {
-            Some(prev) => prev.max(t),
-            None => t,
-        });
-    });
-    newest
 }

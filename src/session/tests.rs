@@ -1,13 +1,9 @@
-//! session/tests.rs (v1.5)
+//! session/tests.rs (v1.6)
 //!
-//! Headless only: initial window scale, the GC-constant guards, and `_config()`
-//! resolution including the frontmatter dimension seed. 16 tests (15 under
-//! luajit); the quit-flag test lives in `core/api/usagi/tests.rs`.
-//!
-//! `read_config` and `Config` still arrive through the parent glob;
-//! `initial_window_scale` / `seed_dimensions` import from `helpers` (14b) and
-//! `setup_api` from `core::api` directly (14e), since the registration helpers
-//! left `mod.rs`.
+//! Headless only: initial window scale, the GC-constant guards, `_config()`
+//! resolution including the frontmatter dimension seed, and the reload
+//! watcher's path classifier. 22 tests (21 under luajit); the quit-flag test
+//! lives in `core/api/usagi/tests.rs`.
 use super::helpers::{initial_window_scale, seed_dimensions};
 use super::*;
 use crate::config::Resolution;
@@ -269,4 +265,64 @@ fn frontmatter_seeds_game_w_before_script_runs() {
         .exec()
         .unwrap();
     assert_eq!(lua.globals().get::<f32>("W").unwrap(), 400.0);
+}
+
+#[cfg(not(target_os = "emscripten"))]
+mod reload_classifier {
+    use super::reload_watcher::{ReloadFlags, classify, should_skip};
+    use std::path::Path;
+
+    fn flags_for(path: &str) -> ReloadFlags {
+        let mut f = ReloadFlags::default();
+        classify(Path::new(path), &mut f);
+        f
+    }
+
+    #[test]
+    fn classify_lua_file_sets_lua_only() {
+        let f = flags_for("main.lua");
+        assert!(f.lua, "a .lua path must set lua");
+        assert!(!f.data && !f.palette && !f.sprites_png);
+    }
+
+    #[test]
+    fn classify_data_file_sets_data_only() {
+        let f = flags_for("data/levels/01.json");
+        assert!(f.data, "a data/ path must set data");
+        assert!(!f.lua && !f.sprites_png && !f.sfx);
+    }
+
+    #[test]
+    fn classify_root_assets_route_to_their_library() {
+        assert!(flags_for("sprites.png").sprites_png);
+        assert!(flags_for("palette.png").palette);
+    }
+
+    #[test]
+    fn classify_subdir_assets_route_to_their_library() {
+        assert!(flags_for("sprites/hero.png").sprites_dir);
+        assert!(flags_for("sfx/jump.wav").sfx);
+        assert!(flags_for("music/track.ogg").music);
+        assert!(flags_for("shaders/blur.fs").shaders);
+    }
+
+    #[test]
+    fn should_skip_rejects_dot_and_build_dirs() {
+        assert!(should_skip(Path::new(".git/hook.lua")));
+        assert!(should_skip(Path::new("target/debug/foo.lua")));
+        assert!(should_skip(Path::new("node_modules/pkg/index.lua")));
+        assert!(should_skip(Path::new(".hidden.lua")));
+        assert!(!should_skip(Path::new("main.lua")));
+        assert!(!should_skip(Path::new("data/foo.json")));
+    }
+
+    #[test]
+    fn classify_accumulates_multiple_flags() {
+        // classify never resets; three calls in a row build up the union.
+        let mut f = ReloadFlags::default();
+        classify(Path::new("main.lua"), &mut f);
+        classify(Path::new("data/x.json"), &mut f);
+        classify(Path::new("sfx/jump.wav"), &mut f);
+        assert!(f.lua && f.data && f.sfx);
+    }
 }

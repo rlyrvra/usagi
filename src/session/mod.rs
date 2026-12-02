@@ -1,4 +1,4 @@
-//! session/mod.rs (v2.5)
+//! session/mod.rs (v2.7)
 //!
 //! The `Session` struct and the loop entry points. Concerns live in sibling
 //! modules: lifecycle (boot + API install), frame (one frame), reload, reset,
@@ -29,13 +29,14 @@ use crate::vfs::VirtualFs;
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 mod actions;
 mod frame;
 mod helpers;
 mod lifecycle;
 mod reload;
+#[cfg(not(target_os = "emscripten"))]
+mod reload_watcher;
 mod reset;
 mod shortcuts;
 
@@ -99,11 +100,16 @@ struct Session {
     /// `gfx.get_px` returns `nil` until the first snapshot exists.
     screen_pixels: Rc<std::cell::RefCell<Option<crate::pixels::Pixels>>>,
 
-    /// Latched true the first time a game calls `gfx.get_px`. The
-    /// per-frame screen snapshot reads the render target back from the
-    /// GPU, which is slow on web. This makes it so that only games that
-    /// use `gfx.get_px` read the render target from GPU to CPU.
+    /// Set by `gfx.get_px` when a game reads pixels. Drained by `frame()` to
+    /// (re)start the readback TTL. Games that never call `get_px` pay zero
+    /// GPU→CPU cost.
     screen_px_used: Rc<std::cell::Cell<bool>>,
+    /// Remaining readback frames after the most recent `gfx.get_px`. Decrements
+    /// each frame; when it reaches zero the stale snapshot is dropped so a
+    /// later `get_px` returns nils (matching the "no snapshot yet" contract)
+    /// rather than data from before the gap. `SCREEN_PX_TTL_FRAMES` bounds
+    /// how long an abandoned readback keeps paying GPU→CPU cost.
+    screen_px_ttl: u64,
 
     /// `audio` is leaked to give it a `'static` lifetime so `Sound<'static>`
     /// can be stored alongside it in the same struct without self-reference
@@ -122,17 +128,6 @@ struct Session {
     music: Rc<std::cell::RefCell<MusicLibrary<'static>>>,
 
     last_error: Option<String>,
-    last_modified: Option<SystemTime>,
-    /// Newest mtime across `data/` at the last reload check. A change
-    /// pokes the same script-reload path as a `.lua` save, so top-level
-    /// `usagi.read_json` / `usagi.read_text` calls re-execute with
-    /// fresh bytes. None on bundle-backed vfs or when the project has
-    /// no `data/` dir.
-    last_data_mtime: Option<SystemTime>,
-    /// mtime of `palette.png` at the last load, for hot-reload
-    /// detection. None when the project has no palette.png (or the
-    /// backend has no mtimes, e.g. bundled games).
-    palette_mtime: Option<SystemTime>,
     show_fps: bool,
     /// One-shot guard for the display/scaling diagnostic, logged on the first
     /// frame (after the window size settles) rather than during setup.
@@ -248,6 +243,11 @@ struct Session {
 
     vfs: Rc<dyn VirtualFs>,
     reload: bool,
+    /// Dev-mode filesystem watcher. `maybe_reload_assets` drains it once per
+    /// frame. `None` on web, on non-dev, on bundle backends, or when watcher
+    /// init failed at boot (logs a warning in that case).
+    #[cfg(not(target_os = "emscripten"))]
+    reload_watcher: Option<reload_watcher::ReloadWatcher>,
 
     /// Verbose-mode per-frame sampler. Pushes one entry per `frame()`
     /// call and flushes a summary line once a second when
@@ -284,7 +284,7 @@ impl Session {
             // `palette_mtime` is only populated when a `palette.png`
             // exists in the project; the default Pico-8 palette has no
             // mtime.
-            palette_custom: self.palette_mtime.is_some(),
+            palette_custom: self.vfs.palette_mtime().is_some(),
             // `user_font` aliases `font` when no `font.png` is present.
             // Compare addresses to distinguish "bundled" from "custom".
             font_custom: !std::ptr::eq(self.user_font as *const _, self.font as *const _),

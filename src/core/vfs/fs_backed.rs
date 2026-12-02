@@ -1,11 +1,11 @@
-//! core/vfs/fs_backed.rs (v1.0)
+//! core/vfs/fs_backed.rs (v1.2)
 //!
 //! Disk backend: constructors, path helpers, and the `VirtualFs` impl.
 //! Case-insensitive filesystem hits warn, because the exported bundle is a
 //! case-sensitive map and the require would fail there.
 
 use super::safe_path::{module_candidates, safe_rel_path};
-use super::walk::{freshest_lua_mtime_under, on_disk_case};
+use super::walk::on_disk_case;
 use super::{FsBacked, MUSIC_EXTS, VirtualFs, is_meta_chunk};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -59,10 +59,6 @@ impl FsBacked {
 
     fn music_dir(&self) -> PathBuf {
         self.root.join("music")
-    }
-
-    fn data_dir(&self) -> PathBuf {
-        self.root.join("data")
     }
 }
 
@@ -287,22 +283,8 @@ impl VirtualFs for FsBacked {
         true
     }
 
-    fn freshest_lua_mtime(&self) -> Option<SystemTime> {
-        freshest_lua_mtime_under(&self.root)
-    }
-
-    fn freshest_data_mtime(&self) -> Option<SystemTime> {
-        let mut newest: Option<SystemTime> = None;
-        super::walk::for_each_data_file(&self.data_dir(), |entry, _rel| {
-            let Ok(t) = entry.metadata().and_then(|m| m.modified()) else {
-                return;
-            };
-            newest = Some(match newest {
-                Some(prev) => prev.max(t),
-                None => t,
-            });
-        });
-        newest
+    fn watch_root(&self) -> Option<&Path> {
+        Some(&self.root)
     }
 
     /// Mirrors `export::path_name_hint`: `main.lua` → parent dir name, else

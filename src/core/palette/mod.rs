@@ -1,4 +1,4 @@
-//! core/palette/mod.rs (v4.1)
+//! core/palette/mod.rs (v4.4)
 //!
 //! Active color palette. Games override the Pico-8 default with `palette.png`
 //! (row-major, any rectangular size).
@@ -11,6 +11,7 @@ mod swap;
 
 use sola_raylib::prelude::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// Typed slot index for engine-side callers. Names key to the Pico-8 default
 /// ordering; a custom palette resolves the same index to the user's RGB.
@@ -65,16 +66,47 @@ const PICO8_COLORS: [(u8, u8, u8); 16] = [
 #[derive(Clone, Debug)]
 pub struct Palette {
     colors: Vec<Color>,
+    /// Packed `(r<<16)|(g<<8)|b` → first 1-based slot with that RGB. Built on
+    /// construction so `index_of` is O(1) instead of a per-pixel linear scan
+    /// over `colors`; the recolor cache hits this for every pixel in every
+    /// rebuilt sprite, which is where the old scan dominated.
+    reverse: HashMap<u32, i32>,
+}
+
+/// Pack an RGB triple into a single u32 key. Alpha is ignored by contract;
+/// `index_of`'s semantics are unchanged from the previous linear scan.
+pub(super) fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
+    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+/// First-slot-wins: a later duplicate RGB does not overwrite an earlier slot,
+/// matching the old `.position()` first-match behavior that callers rely on.
+fn build_reverse(colors: &[Color]) -> HashMap<u32, i32> {
+    let mut reverse = HashMap::with_capacity(colors.len());
+    for (i, c) in colors.iter().enumerate() {
+        reverse
+            .entry(pack_rgb(c.r, c.g, c.b))
+            .or_insert((i + 1) as i32);
+    }
+    reverse
 }
 
 impl Palette {
     pub fn pico8() -> Self {
-        Self {
-            colors: PICO8_COLORS
+        Self::from_colors(
+            PICO8_COLORS
                 .iter()
                 .map(|&(r, g, b)| Color::new(r, g, b, 255))
                 .collect(),
-        }
+        )
+    }
+
+    /// Canonical constructor: builds the reverse index from a color vec.
+    /// `pico8`, `from_image_bytes`, and the tests all route through here, so
+    /// the reverse-index invariant cannot drift between construction paths.
+    pub(super) fn from_colors(colors: Vec<Color>) -> Self {
+        let reverse = build_reverse(&colors);
+        Self { colors, reverse }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -100,7 +132,7 @@ impl Palette {
         if colors.is_empty() {
             return Err("palette.png decoded to zero pixels".to_owned());
         }
-        Ok(Self { colors })
+        Ok(Self::from_colors(colors))
     }
 
     pub fn len(&self) -> usize {

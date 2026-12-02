@@ -1,4 +1,4 @@
-//! core/palette/tests.rs (v2.0)
+//! core/palette/tests.rs (v2.1)
 //!
 //! Slot lookups, sentinel behavior, true-white slot 0, reverse lookup,
 //! and active-palette replacement. Each test resets the thread-local
@@ -68,9 +68,10 @@ fn slot_zero_is_true_white() {
 
 #[test]
 fn slot_zero_is_true_white_under_custom_palette() {
-    let custom = Palette {
-        colors: vec![Color::new(10, 20, 30, 255), Color::new(40, 50, 60, 255)],
-    };
+    let custom = Palette::from_colors(vec![
+        Color::new(10, 20, 30, 255),
+        Color::new(40, 50, 60, 255),
+    ]);
     set_active(custom);
     assert_rgb(color(0), 255, 255, 255);
     reset();
@@ -110,9 +111,10 @@ fn index_of_ignores_alpha() {
 
 #[test]
 fn index_of_uses_active_palette() {
-    let custom = Palette {
-        colors: vec![Color::new(10, 20, 30, 255), Color::new(40, 50, 60, 255)],
-    };
+    let custom = Palette::from_colors(vec![
+        Color::new(10, 20, 30, 255),
+        Color::new(40, 50, 60, 255),
+    ]);
     set_active(custom);
     assert_eq!(index_of(10, 20, 30), Some(1));
     assert_eq!(index_of(40, 50, 60), Some(2));
@@ -122,9 +124,10 @@ fn index_of_uses_active_palette() {
 
 #[test]
 fn custom_palette_replaces_lookups() {
-    let custom = Palette {
-        colors: vec![Color::new(10, 20, 30, 255), Color::new(40, 50, 60, 255)],
-    };
+    let custom = Palette::from_colors(vec![
+        Color::new(10, 20, 30, 255),
+        Color::new(40, 50, 60, 255),
+    ]);
     set_active(custom);
     assert_rgb(color(1), 10, 20, 30);
     assert_rgb(color(2), 40, 50, 60);
