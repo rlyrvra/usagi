@@ -3,6 +3,12 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v1.6.1-zeafy - December 03, 2026
+
+Fixes:
+
+- Fixed `touch_START` overlay control button not working.
+
 ## v1.6.0-zeafy - December 03, 2026
 
 Architecture:

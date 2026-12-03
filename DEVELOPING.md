@@ -345,7 +345,7 @@ Push a new version of notetris to itch.io: `./examples/notetris/push.rb`
 
 After the release is made, bump the version in `Cargo.toml` to the next version
 that will be worked on and add the `-dev` suffix. So if `v1.5.0` was just
-released, update it to `1.6.0-dev` and run `cargo update -p usagi`. Commit and
+released, update it to `1.6.1-dev` and run `cargo update -p usagi`. Commit and
 push this to GitHub. This helps make it clear that what's on `main` is not the
 published version nor the upcoming version (yet).
 
