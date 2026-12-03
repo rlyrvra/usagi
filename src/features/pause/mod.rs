@@ -1,4 +1,4 @@
-//! features/pause/mod.rs (v3.1)
+//! features/pause/mod.rs (v3.2)
 //!
 //! Engine pause overlay: a pure state machine over bundled inputs. Scenes live
 //! in sibling modules; this file owns the public surface, `View` dispatch, and
@@ -29,7 +29,7 @@ mod settings_menu;
 mod top;
 mod volume;
 
-use crate::input::{AxisEdgeTracker, GamepadFamily};
+use crate::input::{AxisEdgeTracker, GamepadFamily, VirtualActions};
 use crate::keymap::{self, Keymap};
 use crate::pad_map::PadMap;
 use crate::palette;
@@ -126,6 +126,7 @@ impl PauseMenu {
         rl: &mut RaylibHandle,
         frame: PauseFrame<'_>,
         axes: &AxisEdgeTracker,
+        virtual_actions: VirtualActions,
         dt: f32,
     ) -> Option<PauseAction> {
         let capturing = matches!(self.view, View::KeyConfig | View::PadConfig);
@@ -136,8 +137,14 @@ impl PauseMenu {
             axes,
             self.open,
             capturing,
+            virtual_actions,
         );
-        self.tester_input = snapshot_tester(rl, frame.maps.keymap, frame.maps.pad_map);
+        self.tester_input = snapshot_tester(
+            rl,
+            frame.maps.keymap,
+            frame.maps.pad_map,
+            virtual_actions.down,
+        );
 
         // Drain raylib's key queue only while capturing, so presses on other
         // views aren't silently consumed. Take the first supported key.

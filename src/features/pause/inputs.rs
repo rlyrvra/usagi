@@ -1,4 +1,4 @@
-//! features/pause/inputs.rs (v2.2)
+//! features/pause/inputs.rs (v2.3)
 //!
 //! Input bundles for the pause menu. `MenuInputs` is the per-frame navigation
 //! snapshot; `KeyConfigInputs` / `PadConfigInputs` carry the raw capture gestures.
@@ -14,7 +14,7 @@
 use super::ACTION_COUNT;
 use crate::input::{
     self, ACTION_BTN1, ACTION_BTN2, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_START,
-    ACTION_UP, AxisEdgeTracker, MAX_GAMEPADS,
+    ACTION_UP, AxisEdgeTracker, MAX_GAMEPADS, VirtualActions,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::{self, PadMap};
@@ -112,17 +112,28 @@ pub(super) fn read_inputs(
     axes: &AxisEdgeTracker,
     pause_open: bool,
     capturing: bool,
+    virtual_actions: VirtualActions,
 ) -> MenuInputs {
     let alt_held =
         rl.is_key_down(KeyboardKey::KEY_LEFT_ALT) || rl.is_key_down(KeyboardKey::KEY_RIGHT_ALT);
     let enter = rl.is_key_pressed(KeyboardKey::KEY_ENTER) && !alt_held;
-    // START drives toggle via the action pipeline. Its keyboard defaults are
-    // Esc / P and its gamepad default is Start; a Key Config override replaces
-    // those defaults like any other action. `start_press` stays gamepad-only
-    // so PadConfig's destructive reset gesture can't be triggered by a
-    // keyboard-bound action.
-    let start_action = input::action_pressed(rl, keymap, pad_map, axes, ACTION_START);
-    let start_press = gamepad_start_pressed(rl);
+
+    // Virtual buttons from the touch overlay. Their `pressed` mask is edge-
+    // detected by `TouchOverlay::update` against its own `prev_virtual`, so
+    // it fires once per tap just like `is_key_pressed`.
+    let virt = virtual_actions.pressed;
+    let virt_bit = |action: u32| virt & (1u32 << (action - 1)) != 0;
+
+    // START drives toggle via the action pipeline. Its keyboard default is
+    // Esc and its gamepad default is Start; a Key Config override replaces
+    // those defaults like any other action. `start_press` keeps the
+    // gamepad-only path for PadConfig's destructive reset (a keyboard-bound
+    // START should not reset bindings) and adds the virtual-START bit so a
+    // tap on the overlay's START button can reach the reset too — same
+    // deliberate gesture as pressing the physical button.
+    let start_action =
+        input::action_pressed(rl, keymap, pad_map, axes, ACTION_START) || virt_bit(ACTION_START);
+    let start_press = gamepad_start_pressed(rl) || virt_bit(ACTION_START);
     // Backspace backs out like Esc (Esc is disabled in web fullscreen), except
     // in capture views where it undoes the last binding. Not part of START's
     // defaults — it's a separate "go back" gesture on every view.
@@ -130,13 +141,18 @@ pub(super) fn read_inputs(
         || (enter && !pause_open)
         || (!capturing && rl.is_key_pressed(KeyboardKey::KEY_BACKSPACE));
     MenuInputs {
-        up: input::action_pressed(rl, keymap, pad_map, axes, ACTION_UP),
-        down: input::action_pressed(rl, keymap, pad_map, axes, ACTION_DOWN),
-        left: input::action_pressed(rl, keymap, pad_map, axes, ACTION_LEFT),
-        right: input::action_pressed(rl, keymap, pad_map, axes, ACTION_RIGHT),
+        up: input::action_pressed(rl, keymap, pad_map, axes, ACTION_UP) || virt_bit(ACTION_UP),
+        down: input::action_pressed(rl, keymap, pad_map, axes, ACTION_DOWN)
+            || virt_bit(ACTION_DOWN),
+        left: input::action_pressed(rl, keymap, pad_map, axes, ACTION_LEFT)
+            || virt_bit(ACTION_LEFT),
+        right: input::action_pressed(rl, keymap, pad_map, axes, ACTION_RIGHT)
+            || virt_bit(ACTION_RIGHT),
         btn1: input::action_pressed(rl, keymap, pad_map, axes, ACTION_BTN1)
-            || (enter && pause_open),
-        btn2: input::action_pressed(rl, keymap, pad_map, axes, ACTION_BTN2),
+            || (enter && pause_open)
+            || virt_bit(ACTION_BTN1),
+        btn2: input::action_pressed(rl, keymap, pad_map, axes, ACTION_BTN2)
+            || virt_bit(ACTION_BTN2),
         toggle,
         start_press,
     }
@@ -149,10 +165,12 @@ pub(super) fn snapshot_tester(
     rl: &RaylibHandle,
     keymap: &Keymap,
     pad_map: &PadMap,
+    virtual_down: u32,
 ) -> [bool; ACTION_COUNT] {
     let mut out = [false; ACTION_COUNT];
     for (i, slot) in out.iter_mut().enumerate() {
-        *slot = input::action_down(rl, keymap, pad_map, (i + 1) as u32);
+        *slot = input::action_down(rl, keymap, pad_map, (i + 1) as u32)
+            || (virtual_down & (1u32 << i)) != 0;
     }
     out
 }

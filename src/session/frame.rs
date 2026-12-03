@@ -1,4 +1,4 @@
-//! session/frame.rs (v1.4)
+//! session/frame.rs (v1.6)
 //!
 //! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
 //! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
@@ -95,6 +95,13 @@ impl Session {
         } else {
             Vec::new()
         };
+        let virtual_actions = match self.touch_overlay.as_mut() {
+            Some(overlay) => {
+                let images = self.images.borrow();
+                overlay.update(&self.rl, &images)
+            }
+            None => input::VirtualActions::default(),
+        };
         if self.config.pause_menu {
             let pause_action = self.pause.update(
                 &mut self.rl,
@@ -107,6 +114,7 @@ impl Session {
                     menu_items: &menu_labels,
                 },
                 &self.axis_edges,
+                virtual_actions,
                 dt,
             );
             if let Some(action) = pause_action {
@@ -147,13 +155,6 @@ impl Session {
             );
         }
         let prior_state = self.input_bridge.state.get();
-        let virtual_actions = match self.touch_overlay.as_mut() {
-            Some(overlay) => {
-                let images = self.images.borrow();
-                overlay.update(&self.rl, &images)
-            }
-            None => input::VirtualActions::default(),
-        };
         let mut sampled = input::InputState::sample(
             &self.rl,
             input::SampleConfig {

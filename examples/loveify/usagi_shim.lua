@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.5)
+-- usagi_shim.lua (v2.6)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -333,6 +333,13 @@ function gfx.rect(x, y, w, h, c, alpha)
   end
 end
 
+function gfx.rects(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.rect(e[1], e[2], e[3], e[4], e[5], e[6])
+  end
+end
+
 function gfx.rects_ex(entries)
   for i = 1, #entries do
     local e = entries[i]
@@ -374,6 +381,13 @@ function gfx.rect_ex(x, y, w, h, thickness, c, alpha)
   love.graphics.rectangle("fill", x + w - t, y + t,     t, h - 2*t) -- right
 end
 
+function gfx.rects_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.rect_ex(e[1], e[2], e[3], e[4], e[5], e[6], e[7])
+  end
+end
+
 function gfx.line(x1, y1, x2, y2, c, alpha)
   x1, y1, x2, y2 = snap(x1), snap(y1), snap(x2), snap(y2)
   local pts = {}
@@ -410,6 +424,13 @@ function gfx.lines(entries)
   end
 end
 
+function gfx.lines_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.line_ex(e[1], e[2], e[3], e[4], e[5], e[6], e[7])
+  end
+end
+
 function gfx.tri(x1, y1, x2, y2, x3, y3, c, alpha)
   x1, y1, x2, y2, x3, y3 =
     snap(x1), snap(y1), snap(x2), snap(y2), snap(x3), snap(y3)
@@ -418,6 +439,13 @@ function gfx.tri(x1, y1, x2, y2, x3, y3, c, alpha)
   rasterize_line_into(pts, x2, y2, x3, y3)
   rasterize_line_into(pts, x3, y3, x1, y1)
   draw_points(pts, c, alpha)
+end
+
+function gfx.tris(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.tri(e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8])
+  end
 end
 
 function gfx.tris(entries)
@@ -463,6 +491,13 @@ function gfx.circ(x, y, r, c, alpha)
   draw_points(pts, c, alpha)
 end
 
+function gfx.circs(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.circ(e[1], e[2], e[3], e[4], e[5])
+  end
+end
+
 -- Span-filled circle. Filled rectangles are exact, so no AA either way.
 function gfx.circ_fill(x, y, r, c, alpha)
   set_color(c, alpha)
@@ -503,6 +538,13 @@ function gfx.circ_ex(x, y, r, thickness, c, alpha)
     else
       love.graphics.rectangle("fill", x - x_out, y + dy, 2*x_out + 1, 1)
     end
+  end
+end
+
+function gfx.circs_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.circ_ex(e[1], e[2], e[3], e[4], e[5], e[6])
   end
 end
 
@@ -1363,6 +1405,86 @@ end
 
 function input.mouse_visible()
   return love.mouse.isVisible()
+end
+
+-- Touch ---------------------------------------------------------------------
+-- Love delivers touch through events with arbitrary finger IDs; the engine's
+-- API is a compact 0-based index. We keep a map from Love ID to position,
+-- then compact to indices on every change, matching raylib's
+-- GetTouchPosition array semantics. Positions are translated to game-space
+-- via the same letterbox inversion as input.mouse().
+--
+-- Edge detection is the same per-frame diff the engine uses: touch_prev_held
+-- is snapshotted at the end of love.draw, and touch_pressed / touch_released
+-- read that against the current held set. Matches raylib's contract that
+-- "a finger lifting can reorder the remaining fingers".
+
+input.MAX_TOUCHES = 10
+
+local touch_fingers = {}     -- love finger id -> { x, y }
+local touch_index_pos = {}   -- compact 0-based index -> { x, y }
+local touch_index_held = {}  -- compact 0-based index -> true
+local touch_prev_held = {}   -- previous frame's held set
+
+local function rebuild_touch_indices()
+  touch_index_pos = {}
+  touch_index_held = {}
+  local i = 0
+  for _, info in pairs(touch_fingers) do
+    if i >= input.MAX_TOUCHES then break end
+    touch_index_pos[i] = { x = info.x, y = info.y }
+    touch_index_held[i] = true
+    i = i + 1
+  end
+end
+
+local function screen_to_game_touch(sx, sy)
+  return math.floor((sx - letterbox_x) / scale),
+         math.floor((sy - letterbox_y) / scale)
+end
+
+local function on_touch_pressed(id, sx, sy)
+  if touch_fingers[id] then return end
+  local cx, cy = screen_to_game_touch(sx, sy)
+  touch_fingers[id] = { x = cx, y = cy }
+  rebuild_touch_indices()
+end
+
+local function on_touch_moved(id, sx, sy)
+  if not touch_fingers[id] then return end
+  local cx, cy = screen_to_game_touch(sx, sy)
+  touch_fingers[id] = { x = cx, y = cy }
+  rebuild_touch_indices()
+end
+
+local function on_touch_released(id)
+  if not touch_fingers[id] then return end
+  touch_fingers[id] = nil
+  rebuild_touch_indices()
+end
+
+function input.touch_count()
+  local n = 0
+  for _ in pairs(touch_index_held) do n = n + 1 end
+  return n
+end
+
+function input.touch(i)
+  local p = touch_index_pos[i]
+  if p then return p.x, p.y end
+  return nil, nil
+end
+
+function input.touch_held(i)
+  return touch_index_held[i] == true
+end
+
+function input.touch_pressed(i)
+  return touch_index_held[i] == true and touch_prev_held[i] ~= true
+end
+
+function input.touch_released(i)
+  return touch_index_held[i] ~= true and touch_prev_held[i] == true
 end
 
 -- --- input source / mapping ---
@@ -2617,6 +2739,9 @@ function love.load()
   local user_keyreleased     = love.keyreleased
   local user_gamepadpressed  = love.gamepadpressed
   local user_gamepadreleased = love.gamepadreleased
+  local user_touchpressed    = love.touchpressed
+  local user_touchmoved      = love.touchmoved
+  local user_touchreleased   = love.touchreleased
 
   love.keypressed = function(key, scancode, isrepeat)
     if not isrepeat then
@@ -2644,6 +2769,21 @@ function love.load()
     local a = match_button_to_action(button)
     if a then frame_action_released[a] = true end
     if user_gamepadreleased then user_gamepadreleased(joystick, button) end
+  end
+
+  love.touchpressed = function(id, x, y, dx, dy, pressure)
+    on_touch_pressed(id, x, y)
+    if user_touchpressed then user_touchpressed(id, x, y, dx, dy, pressure) end
+  end
+
+  love.touchmoved = function(id, x, y, dx, dy, pressure)
+    on_touch_moved(id, x, y)
+    if user_touchmoved then user_touchmoved(id, x, y, dx, dy, pressure) end
+  end
+
+  love.touchreleased = function(id, x, y, dx, dy, pressure)
+    on_touch_released(id)
+    if user_touchreleased then user_touchreleased(id, x, y, dx, dy, pressure) end
   end
 end
 
@@ -2765,4 +2905,10 @@ function love.draw()
   frame_key_released = {}
   frame_action_pressed = {}
   frame_action_released = {}
+  -- Snapshot the held set for next frame's touch edge detection. Matches
+  -- the engine's per-frame mask diff.
+  touch_prev_held = {}
+  for i, v in pairs(touch_index_held) do
+    if v then touch_prev_held[i] = true end
+  end
 end
