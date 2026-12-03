@@ -12,6 +12,16 @@ keywords = ["gamedev", "lua"]
 categories = ["game-engines"]
 exclude = ["examples", ".zed", "docs", "justfile", "*.sh"]
 
+# Android: NativeActivity loads `libusagi.so` — the `name` plus the cdylib
+# crate-type are what produce it (`usagi export --target android` builds
+# `cargo build --lib --target aarch64-linux-android` and packs the .so).
+# `rlib` keeps the desktop bin, tests, and CLI cross-crate imports linking
+# the crate the ordinary way, so desktop/web behavior is unchanged (the
+# cdylib artifact on those platforms is just an unused extra).
+[lib]
+name = "usagi"
+crate-type = ["rlib", "cdylib"]
+
 [features]
 default = ["lua55"]
 lua55 = ["mlua/lua55"]
@@ -83,6 +93,13 @@ self-replace = "1"
 # which most pixel fonts (ttfautohint output) require for crisp mono
 # rasterization.
 freetype-rs = { version = "0.38", default-features = false, features = ["bundled"] }
+# Android APK assembler for `usagi export --target android`: compiles the
+# binary manifest against the SDK's framework resource table, packs
+# `lib/<abi>/*.so` + assets, and writes the v2 signature block — all
+# in-process (no aapt2 / apksigner / gradle). Same machinery cargo-apk
+# uses. Desktop-only: the wasm runtime never reaches `export` (its module
+# is cfg'd out on emscripten) and Android builds no CLI at all.
+apk = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # Enables ANSI virtual-terminal processing on Windows so the colorized
@@ -108,3 +125,14 @@ panic = "abort"
 # for raylib's C build). The wasm runtime benefits most, since every
 # avoidable wrapper call costs more there than on native.
 lto = "thin"
+
+# The Android export (`usagi export --target android`) cross-compiles THIS
+# checkout's cdylib against the patched sola-raylib fork: its raylib-sys
+# build.rs carries the Android CMake arm + the NativeActivity glue that
+# the Android runtime cannot boot without, and its input.rs keeps the
+# desktop-GLFW joystick extern out of Android builds (an unresolved
+# desktop-only symbol there fails `dlopen` on-device = launch crash).
+#
+[patch.crates-io]
+sola-raylib = { git = "https://github.com/rlyrvra/sola-raylib", branch = "main" }
+sola-raylib-sys = { git = "https://github.com/rlyrvra/sola-raylib", branch = "main" }

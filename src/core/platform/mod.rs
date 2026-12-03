@@ -10,3 +10,9 @@
 
 pub mod icon;
 pub mod render;
+
+// Android runtime bridge (NativeActivity): asset manager + data path +
+// logcat sink + boot diagnostics. Android-only; see android.rs.
+#[cfg(target_os = "android")]
+pub mod android;
+

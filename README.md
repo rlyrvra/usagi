@@ -320,8 +320,16 @@ input.touch_pressed(idx)
 input.touch_released(idx)
 
 input.LEFT, input.RIGHT, input.UP, input.DOWN
-input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6
+input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6, input.START
 input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD
+
+-- Input -- touch
+
+input.touch_count()
+input.touch(idx)
+input.touch_held(idx)
+input.touch_pressed(idx)
+input.touch_released(idx) 
 
 -- Input -- mouse
 

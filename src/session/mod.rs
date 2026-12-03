@@ -1,21 +1,31 @@
-//! session/mod.rs (v2.9)
+//! session/mod.rs (v3.2)
 //!
 //! The `Session` struct and the loop entry points. Concerns live in sibling
 //! modules: lifecycle (boot + API install), frame (one frame), reload, reset,
 //! shortcuts, actions, helpers.
 //!
 //! State lives on `Session` so frames drive identically on native (a
-//! `while session.frame() {}` loop) and on emscripten (handing the struct to
-//! `emscripten_set_main_loop_arg`, which yields to the browser between
-//! frames). Avoiding a blocking native loop on emscripten is what lets us
-//! drop ASYNCIFY entirely.
+//! `while session.frame() {}` loop), on Android (the same blocking loop, run
+//! from the cdylib's exported `main` — see `run_android`), and on emscripten
+//! (handing the struct to `emscripten_set_main_loop_arg`, which yields to the
+//! browser between frames). Avoiding a blocking native loop on emscripten is
+//! what lets us drop ASYNCIFY entirely.
+//!
+//! Android: native_app_glue's `android_main` calls our C `main` (lib.rs
+//! v1.0) synchronously on the EGL thread, so the desktop loop is correct
+//! as-is — it must block for the lifetime of the Activity. `WindowShouldClose`
+//! flips true when the OS destroys the app, so the loop exits cleanly and the
+//! drop order below runs while the GL context is still alive. Dev-only
+//! machinery (recorder, captures dir, reload watcher) is desktop-only by
+//! cfg: an APK bundle is immutable and an Android device has no
+//! developer filesystem.
 //!
 //! Field order is drop order: GPU resources (`rt`, `sprites`, `images`,
 //! `recolor`, `shader`) must precede `thread` / `rl`, or `CloseWindow` kills
 //! the GL context before the textures unload.
 
 use crate::assets::{MusicLibrary, SfxLibrary, SpriteLibrary, SpriteSheet};
-#[cfg(not(target_os = "emscripten"))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::capture::Recorder;
 use crate::core::api::input::InputBridge;
 use crate::core::lua::{GC_PAUSE, GC_STEPMUL, GC_STEPSIZE};
@@ -25,6 +35,8 @@ use crate::pause::PauseMenu;
 use crate::recolor::RecolorCache;
 use crate::shader::ShaderManager;
 use crate::vfs::VirtualFs;
+#[cfg(target_os = "android")]
+use crate::vfs::{Bundle, BundleBacked};
 
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
@@ -35,7 +47,7 @@ mod frame;
 mod helpers;
 mod lifecycle;
 mod reload;
-#[cfg(not(target_os = "emscripten"))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 mod reload_watcher;
 mod reset;
 mod shortcuts;
@@ -191,8 +203,9 @@ struct Session {
     focus_paused: bool,
     /// In-game rolling GIF recorder: always holding the last ~5s of
     /// rendered frames in memory; F9 / Cmd+G writes the current buffer
-    /// out. Native-only since emscripten has no real filesystem.
-    #[cfg(not(target_os = "emscripten"))]
+    /// out. Native-only since emscripten has no real filesystem and the
+    /// Android bundle is immutable.
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     recorder: Recorder,
     /// Where the recorder and screenshot helper write their `*.gif`
     /// and `*.png` files. Defaults to the user's Downloads dir
@@ -200,13 +213,13 @@ struct Session {
     /// land captures somewhere the player can find regardless of the
     /// exe's launch cwd. Captured at session creation so we don't
     /// depend on CWD changes mid-session.
-    #[cfg(not(target_os = "emscripten"))]
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     captures_dir: std::path::PathBuf,
     /// Filename prefix for capture files. Derived from the resolved
     /// `game_id` so artifacts read as `<game>-YYYYMMDD-HHMMSS.gif`
     /// (e.g. `snake-...gif`). Stored on the session so the prefix
     /// can't drift across captures within one run.
-    #[cfg(not(target_os = "emscripten"))]
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     capture_prefix: String,
     /// Per-game settings loaded from disk (or localStorage on web)
     /// at boot. Held on the session so the global mute hotkey can
@@ -251,9 +264,9 @@ struct Session {
     vfs: Rc<dyn VirtualFs>,
     reload: bool,
     /// Dev-mode filesystem watcher. `maybe_reload_assets` drains it once per
-    /// frame. `None` on web, on non-dev, on bundle backends, or when watcher
-    /// init failed at boot (logs a warning in that case).
-    #[cfg(not(target_os = "emscripten"))]
+    /// frame. `None` on web, on Android (the APK bundle is immutable), on
+    /// non-dev, or when watcher init failed at boot (logs a warning there).
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     reload_watcher: Option<reload_watcher::ReloadWatcher>,
 
     /// Verbose-mode per-frame sampler. Pushes one entry per `frame()`
@@ -305,6 +318,7 @@ impl Session {
     /// true if the gif_length config value is greater than 0 and in dev mode.
     /// It's meant to be used by devs, not players, to easily share GIFs of the game.
     /// Since there is overhead to it always running, it's only in dev mode.
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     fn is_recorder_enabled(&self) -> bool {
         self.dev && self.config.gif_length > 0.
     }
@@ -314,6 +328,9 @@ impl Session {
 /// sfx (either from disk or a fused bundle). When `dev` is true AND the
 /// vfs supports reload, files are re-read on mtime change. F5 always
 /// resets state via `_init()`.
+// No CLI on the web/Android runtimes, so no caller exists there; the
+// desktop bin and launcher are the only entry points.
+#[cfg_attr(any(target_os = "emscripten", target_os = "android"), allow(dead_code))]
 pub fn run(vfs: Rc<dyn VirtualFs>, dev: bool, force_fullscreen: bool) -> crate::Result<()> {
     let session = Session::new(vfs, dev, force_fullscreen)?;
     // Pinned env summary under USAGI_VERBOSE=1. After `Session::new`
@@ -335,6 +352,63 @@ pub fn run(vfs: Rc<dyn VirtualFs>, dev: bool, force_fullscreen: bool) -> crate::
         while session.frame() {}
         Ok(())
     }
+}
+
+/// Android session entry (NativeActivity first ship).
+///
+/// Called from the exported `main` in `lib.rs` (v1.3), which raylib's
+/// `android_main` invokes on the glue thread — the thread that owns the EGL
+/// context, so `Session::new`'s `InitWindow` lands correctly and the frame
+/// loop below drives `PollInputEvents` through `EndDrawing` exactly like a
+/// desktop raylib Android game. `main` also owns the panic hook, the
+/// native-fault logger, and the on-screen boot-error this boot path's
+/// failures land in.
+///
+/// Boot order is load-bearing:
+/// 1. Capture the app-private data path FIRST — `Session::new` loads
+///    settings/keymap/pad_map before the window opens, and every one of
+///    those reads goes through `save_dir`, which on Android keys off the
+///    captured path. The native-fault logger installs right after: it
+///    pre-opens `error.txt` under that path (v1.3).
+/// 2. Read `game.usagi` from the APK's `assets/` into memory and
+///    deserialize — no disk extraction, so nothing can go stale when a
+///    new APK replaces an old one.
+/// 3. Boot the session and run the desktop loop unchanged. The loop MUST
+///    block for the Activity's lifetime (that is what native_app_glue's
+///    `android_main` expects of `main`); `WindowShouldClose` turns true on
+///    APP_CMD_DESTROY, the Session drops its GPU resources while the
+///    context is alive, and `CloseWindow` finishes the Activity.
+///
+/// The desktop knobs are pinned: there is no CLI on Android, the bundle is
+/// immutable so `dev` mode is impossible, and fullscreen is meaningless
+/// (the Activity window IS the screen).
+#[cfg(target_os = "android")]
+pub fn run_android() -> crate::Result<()> {
+    crate::core::platform::android::install_data_path().map_err(crate::Error::Cli)?;
+    // The data path is live: drop any error.txt left by a previous failed
+    // boot so a successful launch doesn't keep reporting an old crash.
+    crate::core::platform::android::clear_boot_error();
+    // Native faults (SIGSEGV & co) can't reach the panic hook; from here on
+    // their signal class lands in the same error.txt (v1.3).
+    crate::core::platform::android::install_signal_logger();
+
+    let bytes = crate::core::platform::android::load_apk_asset("game.usagi")
+        .map_err(|e| crate::Error::Cli(format!("reading APK asset game.usagi: {e}")))?;
+    let bundle = Bundle::deserialize(&mut std::io::Cursor::new(&bytes))
+        .map_err(|e| crate::Error::Cli(format!("parsing game.usagi bundle: {e}")))?;
+    crate::msg::info!(
+        "bundle: {} file(s), {} bytes (from APK assets)",
+        bundle.file_count(),
+        bundle.total_bytes()
+    );
+
+    let vfs: Rc<dyn VirtualFs> = Rc::new(BundleBacked::new(bundle));
+    let session = Session::new(vfs, false, false)?;
+    session.emit_startup_snapshot();
+
+    let mut session = session;
+    while session.frame() {}
+    Ok(())
 }
 
 #[cfg(target_os = "emscripten")]

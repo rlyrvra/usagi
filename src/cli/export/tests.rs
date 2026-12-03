@@ -1,9 +1,13 @@
-//! cli/export/tests.rs (v2.0)
+//! cli/export/tests.rs (v2.2)
 //!
 //! The PE subsystem patch (byte-exact, plus both rejection paths), web-shell
 //! override precedence, canvas-dims scaling and substitution, and the naming
-//! helpers. 19 tests, moved verbatim from the inline module; the PE builder
-//! helper moves with them.
+//! helpers. Moved verbatim from the inline module; the PE builder helper
+//! moves with them. v2.1 adds the Android helper tests (package-part
+//! sanitizing, manifest shape, default APK output name). v2.2 adds the
+//! launch-fix tests: a minimal just-enough-ELF64 builder for the NEEDED
+//! scanner, the Android system-lib allowlist, and the sysroot staging of
+//! `libc++_shared.so`.
 use super::*;
 use tempfile::tempdir;
 
@@ -240,4 +244,349 @@ fn archive_name_from_url_falls_back_when_unrecognized() {
         archive_name_from_url("https://x.test/blob"),
         "template.tar.gz"
     );
+}
+
+// ==================== Android helpers (v2.1) ====================
+
+#[test]
+fn java_package_part_sanitizes_invalid_bytes() {
+    assert_eq!(sanitize_java_package_part("spr"), "spr");
+    assert_eq!(sanitize_java_package_part("Snake-Game!"), "snake_game_");
+    assert_eq!(sanitize_java_package_part("Space Quest 2"), "space_quest_2");
+}
+
+#[test]
+fn java_package_part_prefixes_leading_digit() {
+    assert_eq!(sanitize_java_package_part("2048"), "_2048");
+    assert_eq!(sanitize_java_package_part("1v1-arena"), "_1v1_arena");
+}
+
+#[test]
+fn java_package_part_falls_back_on_empty_slug() {
+    assert_eq!(sanitize_java_package_part(""), "game");
+    assert_eq!(sanitize_java_package_part("!!!"), "game");
+}
+
+#[test]
+fn android_manifest_is_nativeactivity_shaped() {
+    let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
+    let manifest = build_android_manifest(&name);
+    let package = manifest.package.expect("package set");
+    assert_eq!(package, "com.usagi.spr");
+    assert_eq!(manifest.sdk.min_sdk_version, Some(ANDROID_API_LEVEL));
+    assert_eq!(manifest.sdk.target_sdk_version, Some(29));
+    assert_eq!(manifest.application.has_code, Some(false));
+    let activity = &manifest.application.activities[0];
+    assert_eq!(activity.name.as_deref(), Some("android.app.NativeActivity"));
+    assert_eq!(activity.exported, Some(true));
+    let lib = &activity.meta_data[0];
+    assert_eq!(lib.name, "android.app.lib_name");
+    assert_eq!(lib.value, "usagi");
+    let filter = &activity.intent_filters[0];
+    assert_eq!(filter.actions, vec!["android.intent.action.MAIN"]);
+    assert_eq!(filter.categories, vec!["android.intent.category.LAUNCHER"]);
+}
+
+#[test]
+fn android_target_defaults_to_apk_output() {
+    let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
+    assert_eq!(
+        default_output_path(&name, ExportTarget::Android),
+        PathBuf::from("spr-android.apk")
+    );
+}
+
+/// Builds a minimal just-enough-ELF64 for `elf_needed_so_names`: header with
+/// `e_phoff` pointing at two program headers (one PT_LOAD covering the whole
+/// file so every vaddr maps 1:1 to its file offset, one PT_DYNAMIC over the
+/// dynamic array), the dynamic array itself, and the string table after it.
+fn build_minimal_elf64_with_needed(names: &[&str]) -> Vec<u8> {
+    let phoff: usize = 64;
+    let dyn_off: usize = phoff + 2 * 56;
+    let dyn_entries = names.len() + 3; // NEEDEDs + STRTAB + STRSZ + NULL
+    let strtab: usize = dyn_off + dyn_entries * 16;
+
+    let mut names_blob: Vec<u8> = Vec::new();
+    let mut offsets: Vec<usize> = Vec::new();
+    for name in names {
+        offsets.push(names_blob.len());
+        names_blob.extend_from_slice(name.as_bytes());
+        names_blob.push(0);
+    }
+    let strsz = names_blob.len();
+    let file_len = strtab + strsz;
+
+    let mut b = vec![0u8; file_len];
+    b[0..4].copy_from_slice(b"\x7fELF");
+    b[4] = 2; // ELFCLASS64
+    b[5] = 1; // little-endian
+    b[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    b[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
+    b[32..40].copy_from_slice(&(phoff as u64).to_le_bytes()); // e_phoff
+    b[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+    b[56..58].copy_from_slice(&2u16.to_le_bytes()); // e_phnum
+
+    // PT_LOAD: vaddr 0, filesz = whole file, offset 0.
+    let load = phoff;
+    b[load..load + 4].copy_from_slice(&1u32.to_le_bytes());
+    b[load + 8..load + 16].copy_from_slice(&0u64.to_le_bytes()); // p_offset
+    b[load + 16..load + 24].copy_from_slice(&0u64.to_le_bytes()); // p_vaddr
+    b[load + 32..load + 40].copy_from_slice(&(file_len as u64).to_le_bytes()); // p_filesz
+    // PT_DYNAMIC over the dynamic array.
+    let dynph = phoff + 56;
+    b[dynph..dynph + 4].copy_from_slice(&2u32.to_le_bytes());
+    b[dynph + 8..dynph + 16].copy_from_slice(&(dyn_off as u64).to_le_bytes());
+    b[dynph + 16..dynph + 24].copy_from_slice(&(dyn_off as u64).to_le_bytes());
+    b[dynph + 32..dynph + 40].copy_from_slice(&((dyn_entries * 16) as u64).to_le_bytes());
+
+    let mut put = |idx: usize, tag: u64, val: u64| {
+        let at = dyn_off + idx * 16;
+        b[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+        b[at + 8..at + 16].copy_from_slice(&val.to_le_bytes());
+    };
+    for (i, off) in offsets.iter().enumerate() {
+        put(i, 1, *off as u64); // DT_NEEDED
+    }
+    put(names.len(), 5, strtab as u64); // DT_STRTAB
+    put(names.len() + 1, 10, strsz as u64); // DT_STRSZ
+    put(names.len() + 2, 0, 0); // DT_NULL
+
+    b[strtab..strtab + strsz].copy_from_slice(&names_blob);
+    b
+}
+
+#[test]
+fn elf_needed_scans_needed_entries_in_order() {
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("lib.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_needed(&["libc.so", "libc++_shared.so", "liblog.so"]),
+    )
+    .unwrap();
+    let needed = elf_needed_so_names(&so).unwrap();
+    assert_eq!(needed, vec!["libc.so", "libc++_shared.so", "liblog.so"]);
+}
+
+#[test]
+fn elf_needed_handles_empty_table() {
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("lib.so");
+    std::fs::write(&so, build_minimal_elf64_with_needed(&[])).unwrap();
+    assert!(elf_needed_so_names(&so).unwrap().is_empty());
+}
+
+#[test]
+fn elf_needed_rejects_non_elf_files() {
+    let dir = tempdir().unwrap();
+    let f = dir.path().join("not_elf");
+    std::fs::write(&f, b"plain text, not a binary").unwrap();
+    let err = elf_needed_so_names(&f).unwrap_err();
+    assert!(format!("{err}").contains("not an ELF"), "got: {err}");
+}
+
+/// The ELF32 twin of `build_minimal_elf64_with_needed`: 52-byte header,
+/// 32-byte program headers, 8-byte dynamic entries — the armeabi-v7a cdylib
+/// shape the v4.2 scanner must accept.
+fn build_minimal_elf32_with_needed(names: &[&str]) -> Vec<u8> {
+    let phoff: usize = 52;
+    let dyn_off: usize = phoff + 2 * 32;
+    let dyn_entries = names.len() + 3;
+    let strtab: usize = dyn_off + dyn_entries * 8;
+
+    let mut names_blob: Vec<u8> = Vec::new();
+    let mut offsets: Vec<usize> = Vec::new();
+    for name in names {
+        offsets.push(names_blob.len());
+        names_blob.extend_from_slice(name.as_bytes());
+        names_blob.push(0);
+    }
+    let strsz = names_blob.len();
+    let file_len = strtab + strsz;
+
+    let mut b = vec![0u8; file_len];
+    b[0..4].copy_from_slice(b"\x7fELF");
+    b[4] = 1; // ELFCLASS32
+    b[5] = 1; // little-endian
+    b[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    b[18..20].copy_from_slice(&40u16.to_le_bytes()); // EM_ARM
+    b[28..32].copy_from_slice(&(phoff as u32).to_le_bytes()); // e_phoff
+    b[42..44].copy_from_slice(&32u16.to_le_bytes()); // e_phentsize
+    b[44..46].copy_from_slice(&2u16.to_le_bytes()); // e_phnum
+
+    let load = phoff;
+    b[load..load + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    b[load + 4..load + 8].copy_from_slice(&0u32.to_le_bytes()); // p_offset
+    b[load + 8..load + 12].copy_from_slice(&0u32.to_le_bytes()); // p_vaddr
+    b[load + 16..load + 20].copy_from_slice(&(file_len as u32).to_le_bytes()); // p_filesz
+    let dynph = phoff + 32;
+    b[dynph..dynph + 4].copy_from_slice(&2u32.to_le_bytes()); // PT_DYNAMIC
+    b[dynph + 4..dynph + 8].copy_from_slice(&(dyn_off as u32).to_le_bytes());
+    b[dynph + 8..dynph + 12].copy_from_slice(&(dyn_off as u32).to_le_bytes());
+    b[dynph + 16..dynph + 20].copy_from_slice(&((dyn_entries * 8) as u32).to_le_bytes());
+
+    let mut put = |idx: usize, tag: u32, val: u32| {
+        let at = dyn_off + idx * 8;
+        b[at..at + 4].copy_from_slice(&tag.to_le_bytes());
+        b[at + 4..at + 8].copy_from_slice(&val.to_le_bytes());
+    };
+    for (i, off) in offsets.iter().enumerate() {
+        put(i, 1, *off as u32); // DT_NEEDED
+    }
+    put(names.len(), 5, strtab as u32); // DT_STRTAB
+    put(names.len() + 1, 10, strsz as u32); // DT_STRSZ
+    put(names.len() + 2, 0, 0); // DT_NULL
+
+    b[strtab..strtab + strsz].copy_from_slice(&names_blob);
+    b
+}
+
+#[test]
+fn elf_needed_accepts_elf32_for_armv7() {
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("lib.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf32_with_needed(&["libc.so", "libc++_shared.so"]),
+    )
+    .unwrap();
+    let needed = elf_needed_so_names(&so).unwrap();
+    assert_eq!(needed, vec!["libc.so", "libc++_shared.so"]);
+}
+
+#[test]
+fn elf_needed_rejects_big_endian() {
+    let dir = tempdir().unwrap();
+    let f = dir.path().join("ebf");
+    let mut b = vec![0u8; 64];
+    b[0..4].copy_from_slice(b"\x7fELF");
+    b[4] = 2;
+    b[5] = 2; // EI_DATA = 2 (big-endian) — no Android target produces this.
+    std::fs::write(&f, &b).unwrap();
+    let err = elf_needed_so_names(&f).unwrap_err();
+    assert!(format!("{err}").contains("unsupported ELF"), "got: {err}");
+}
+
+#[test]
+fn elf_needed_rejects_program_headers_past_eof() {
+    let dir = tempdir().unwrap();
+    let f = dir.path().join("truncated.so");
+    let mut b = vec![0u8; 64];
+    b[0..4].copy_from_slice(b"\x7fELF");
+    b[4] = 2;
+    b[5] = 1;
+    b[32..40].copy_from_slice(&0x1000u64.to_le_bytes()); // e_phoff past EOF
+    b[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum = 1
+    std::fs::write(&f, &b).unwrap();
+    let err = elf_needed_so_names(&f).unwrap_err();
+    assert!(format!("{err}").contains("past EOF"), "got: {err}");
+}
+
+#[test]
+fn android_system_lib_table_covers_what_devices_ship() {
+    for name in [
+        "libc.so",
+        "libm.so",
+        "liblog.so",
+        "libandroid.so",
+        "libEGL.so",
+        "libGLESv2.so",
+    ] {
+        assert!(is_android_system_lib(name), "{name} should be system");
+    }
+    for name in ["libc++_shared.so", "libunwind.so", "libfoo.so"] {
+        assert!(!is_android_system_lib(name), "{name} must be packed");
+    }
+}
+
+#[test]
+fn stage_android_support_libs_pulls_from_ndk_sysroot() {
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_needed(&["liblog.so", "libc++_shared.so"]),
+    )
+    .unwrap();
+    let sysroot_lib = dir
+        .path()
+        .join("ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android");
+    std::fs::create_dir_all(&sysroot_lib).unwrap();
+    std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
+
+    let staged = stage_android_support_libs(
+        &so,
+        &dir.path().join("ndk"),
+        &ANDROID_ABIS[0],
+    )
+    .unwrap();
+    assert_eq!(
+        staged.len(),
+        1,
+        "system lib filtered, missing lib found: {staged:?}"
+    );
+    assert_eq!(staged[0].0, "libc++_shared.so");
+    assert_eq!(staged[0].1, sysroot_lib.join("libc++_shared.so"));
+}
+
+#[test]
+fn stage_android_support_libs_resolves_the_v7a_sysroot_triple() {
+    // armeabi-v7a libs live under `arm-linux-androideabi`, not the Rust
+    // triple `armv7-linux-androideabi` — the exact mismatch v4.2 encodes.
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(&so, build_minimal_elf32_with_needed(&["libc++_shared.so"])).unwrap();
+    let sysroot_lib = dir
+        .path()
+        .join("ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi");
+    std::fs::create_dir_all(&sysroot_lib).unwrap();
+    std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
+
+    let staged = stage_android_support_libs(&so, &dir.path().join("ndk"), &ANDROID_ABIS[1]).unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].1, sysroot_lib.join("libc++_shared.so"));
+}
+
+#[test]
+fn android_abi_table_covers_the_device_fleet() {
+    // One APK installs on a device only if lib/<abi>/ matches one of its
+    // ABIs: arm64 for modern devices, v7a for 32-bit phones incl. Android
+    // Go, x86_64 for emulators (the Android 13 Go install refusal).
+    let dirs: Vec<_> = ANDROID_ABIS.iter().map(|a| a.target.android_abi()).collect();
+    assert_eq!(dirs, vec!["arm64-v8a", "armeabi-v7a", "x86_64"]);
+    let rust: Vec<_> = ANDROID_ABIS.iter().map(|a| a.rust_triple).collect();
+    assert_eq!(
+        rust,
+        vec!["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+    );
+    let clang: Vec<_> = ANDROID_ABIS.iter().map(|a| a.clang_triple).collect();
+    // The v7a NDK wrapper carries the `a` the Rust triple drops.
+    assert_eq!(
+        clang,
+        vec!["aarch64-linux-android", "armv7a-linux-androideabi", "x86_64-linux-android"]
+    );
+    let sysroot: Vec<_> = ANDROID_ABIS.iter().map(|a| a.sysroot_triple).collect();
+    assert_eq!(
+        sysroot,
+        vec!["aarch64-linux-android", "arm-linux-androideabi", "x86_64-linux-android"]
+    );
+}
+
+#[test]
+fn android_api_level_is_28() {
+    // minSdk 28: Rust std references getrandom (API 28) on every android
+    // target; a lower floor ships APKs that UnsatisfiedLinkError on
+    // Android 7-8.x regardless of what the manifest promises.
+    assert_eq!(ANDROID_API_LEVEL, 28);
+}
+
+#[test]
+fn stage_android_support_libs_names_the_sysroot_when_lib_missing() {
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(&so, build_minimal_elf64_with_needed(&["libc++_shared.so"])).unwrap();
+    let err =
+        stage_android_support_libs(&so, &dir.path().join("empty-ndk"), &ANDROID_ABIS[0])
+            .unwrap_err();
+    assert!(format!("{err}").contains("libc++_shared.so"), "got: {err}");
 }

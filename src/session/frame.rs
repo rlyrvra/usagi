@@ -61,6 +61,9 @@ impl Session {
         }
         self.gamepad_probe.poll(&self.rl);
         if self.reload {
+            // No filesystem watcher on the web/Android runtimes; their
+            // bundles are immutable so there is nothing to reload.
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             self.maybe_reload_assets();
         }
         self.recolor.borrow_mut().tick();
@@ -211,7 +214,9 @@ impl Session {
         self.shader
             .borrow_mut()
             .apply_pending(&mut self.rl, &self.thread, self.vfs.as_ref());
-        #[cfg(not(target_os = "emscripten"))]
+        // Recorder/captures are desktop-only; the Android bundle is
+        // immutable (no dev mode) and there is no captures dir.
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         if self.is_recorder_enabled() {
             self.recorder
                 .capture(&self.rt, dt, self.config.resolution, self.config.gif_length);

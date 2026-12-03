@@ -142,6 +142,13 @@ enum Command {
         /// `--template-path` or `--template-url`.
         #[arg(long, value_enum, default_value_t = ExportTarget::All)]
         target: ExportTarget,
+        /// Android only: engine source checkout the Android runtime is
+        /// cross-compiled from. Android has no downloadable runtime
+        /// template — the runtime IS the engine — so `--target android`
+        /// requires this (point it at the engine fork with the patched
+        /// sola-raylib resolved via `[patch.crates-io]`).
+        #[arg(long, conflicts_with = "template_path")]
+        engine_path: Option<String>,
         /// Local template, either a release archive (`.tar.gz` for
         /// linux/macos/web, `.zip` for windows) or an already-extracted
         /// directory containing the runtime files. Pointing at the local
@@ -287,6 +294,7 @@ pub fn run() -> ExitCode {
                 no_cache,
                 web_shell,
                 luajit,
+                engine_path,
             }) => export::run(
                 path.as_deref().unwrap_or("."),
                 output.as_deref(),
@@ -297,6 +305,7 @@ pub fn run() -> ExitCode {
                     no_cache,
                     web_shell: web_shell.as_deref(),
                     luajit,
+                    engine_path: engine_path.as_deref(),
                 },
             ),
             Some(Command::Update) => update::run(),
@@ -387,3 +396,4 @@ fn run_templates_cmd(cmd: TemplatesCmd) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+

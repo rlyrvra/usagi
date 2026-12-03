@@ -1,4 +1,4 @@
-//! core/shader.rs (v4.0)
+//! core/shader.rs (v4.1)
 //!
 //! Post-process shaders applied to the game RT during the final window blit.
 //!
@@ -8,10 +8,15 @@
 //!
 //! Invariants:
 //! - Uniforms queued with no active shader are dropped, never carried forward.
-//! - Source resolution prefers the platform variant (`_es` on GLES/web) and
-//!   falls back to the other. The key that hit is what reload stats against.
+//! - Source resolution prefers the platform variant (`_es` on GLES/web/Android)
+//!   and falls back to the other. The key that hit is what reload stats against.
 //! - Live reload replays the last value seen per uniform onto the new shader.
 //! - A shader that fails to compile leaves the previously active one untouched.
+//!
+//! v4.1: Android joined emscripten/gles on the ES path. raylib's Android
+//! backend always builds a GLES2 context (its CMake pins
+//! GRAPHICS_API_OPENGL_ES2), so desktop-GLSL sources can't compile there —
+//! the engine would silently drop every effect shader at boot.
 
 use crate::core::vfs::VirtualFs;
 use sola_raylib::prelude::*;
@@ -202,25 +207,26 @@ fn file_mtime(vfs: &dyn VirtualFs, key: &str) -> Option<SystemTime> {
     vfs.file_mtime(key)
 }
 
-#[cfg(any(target_os = "emscripten", feature = "gles"))]
+#[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
 fn primary_key(name: &str, ext: &str) -> String {
     format!("shaders/{name}_es.{ext}")
 }
 
-#[cfg(any(target_os = "emscripten", feature = "gles"))]
+#[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
 fn alt_key(name: &str, ext: &str) -> String {
     format!("shaders/{name}.{ext}")
 }
 
-#[cfg(not(any(target_os = "emscripten", feature = "gles")))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android", feature = "gles")))]
 fn primary_key(name: &str, ext: &str) -> String {
     format!("shaders/{name}.{ext}")
 }
 
-#[cfg(not(any(target_os = "emscripten", feature = "gles")))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android", feature = "gles")))]
 fn alt_key(name: &str, ext: &str) -> String {
     format!("shaders/{name}_es.{ext}")
 }
 
 #[cfg(test)]
 mod tests;
+

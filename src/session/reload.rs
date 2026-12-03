@@ -14,11 +14,13 @@
 //! and `Session::reload` is false there anyway).
 
 use super::Session;
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use super::helpers::load_palette_from_vfs;
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::core::assets::{clear_user_modules, load_script};
 
 impl Session {
-    #[cfg(not(target_os = "emscripten"))]
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     pub(super) fn maybe_reload_assets(&mut self) {
         let Some(watcher) = self.reload_watcher.as_ref() else {
             return;

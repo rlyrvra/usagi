@@ -1,58 +1,25 @@
-//! main.rs (v1.21)
+//! main.rs (v2.0)
 //! Usagi: rapid 2D game prototyping with Lua.
 //!
-//! Module tree + compatibility facade. `main()` delegates to `cli::run()`,
-//! which owns CLI parsing, fused-bundle detection, and the web entry.
+//! Thin binary shell. The module tree and compatibility facade live in
+//! `lib.rs` so the same code also builds as an Android cdylib; the
+//! bin delegates to `usagi::cli::run()`, which owns CLI parsing,
+//! fused-bundle detection, and the web entry.
 //!
-//! On the web build (target_os = "emscripten") there is no CLI: the JS
-//! shell fetches a `.usagi` bundle and writes it to `/game.usagi` in the
-//! wasm virtual FS before `main()` runs, and that bundle is executed.
+//! On Android the bin target is never used — NativeActivity loads
+//! `libusagi.so` (the cdylib), whose exported `main` symbol is the entry
+//! point (see lib.rs). The stub arm below only exists so `cargo build`
+//! without `--lib` still compiles for the Android target.
 
-mod cli;
-mod core;
-mod features;
-mod session;
-
-pub use core::api;
-pub use core::assets;
-pub use core::assets::font;
-pub use core::config;
-pub use core::diag;
-pub use core::draw_context;
-pub use core::effect;
-pub use core::error;
-pub use core::error::{Error, Result};
-pub use core::input;
-pub use core::msg;
-pub use core::palette;
-pub use core::persistence;
-pub use core::persistence::{game_id, keymap, pad_map, project_name, save, settings};
-pub use core::pixels;
-pub use core::platform::icon;
-pub use core::platform::render;
-pub use core::preprocess;
-pub use core::recolor;
-pub use core::shader;
-pub use core::vfs;
-pub use core::vfs::bundle;
-
-#[cfg(not(target_os = "emscripten"))]
-pub use cli::init;
-#[cfg(not(target_os = "emscripten"))]
-pub use cli::loveify;
-#[cfg(not(target_os = "emscripten"))]
-pub use cli::{export, font_bake, macos_app, refresh, templates, update};
-
-#[cfg(not(target_os = "emscripten"))]
-pub use features::capture;
-#[cfg(not(target_os = "emscripten"))]
-pub use features::launcher;
-pub use features::menu_items;
-pub use features::pause;
-#[cfg(not(target_os = "emscripten"))]
-pub use features::tools;
-
-use std::process::ExitCode;
-fn main() -> ExitCode {
-    cli::run()
+fn main() -> std::process::ExitCode {
+    #[cfg(not(target_os = "android"))]
+    {
+        usagi::cli::run()
+    }
+    #[cfg(target_os = "android")]
+    {
+        // The Android entry is the cdylib's exported `main` (lib.rs v1.0),
+        // not this bin. NativeActivity never spawns this binary.
+        std::process::ExitCode::SUCCESS
+    }
 }

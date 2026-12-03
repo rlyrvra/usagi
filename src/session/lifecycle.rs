@@ -37,6 +37,9 @@
 use super::Session;
 use super::helpers;
 #[cfg(not(target_os = "emscripten"))]
+// Filesystem watcher: desktop-only (see `reload_watcher.rs`); the web and
+// Android runtimes run immutable bundles.
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use super::reload_watcher;
 use crate::core::api::input::InputBridge;
 use crate::core::api::{register_data_api, register_shader_api, setup_api};
@@ -50,7 +53,7 @@ use crate::core::lua::{new_lua, record_err};
 use crate::core::recolor::RecolorCache;
 use crate::core::shader::ShaderManager;
 use crate::core::vfs::VirtualFs;
-#[cfg(not(target_os = "emscripten"))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::features::capture::Recorder;
 use crate::features::pause::PauseMenu;
 use mlua::prelude::*;
@@ -175,7 +178,7 @@ impl Session {
 
         let keymap = crate::core::persistence::keymap::load(&resolved_game_id);
         let pad_map = crate::core::persistence::pad_map::load(&resolved_game_id);
-        #[cfg(not(target_os = "emscripten"))]
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         let capture_prefix = resolved_game_id.short_name().to_string();
 
         let res = config.resolution;
@@ -371,8 +374,9 @@ impl Session {
         let update: Option<LuaFunction> = lua.globals().get("_update").ok();
         let draw: Option<LuaFunction> = lua.globals().get("_draw").ok();
 
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         let gif_length = config.gif_length;
-        #[cfg(not(target_os = "emscripten"))]
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         let reload_watcher = if reload {
             vfs.watch_root()
                 .and_then(|root| match reload_watcher::ReloadWatcher::new(root) {
@@ -418,11 +422,11 @@ impl Session {
             touch_overlay,
             input_swallow: input::InputSwallow::new(),
             focus_paused: false,
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             recorder: Recorder::new(gif_length),
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             captures_dir: crate::features::capture::default_captures_dir(),
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             capture_prefix,
             settings,
             keymap,
@@ -436,7 +440,7 @@ impl Session {
             shader,
             vfs,
             reload,
-            #[cfg(not(target_os = "emscripten"))]
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             reload_watcher,
             diag: crate::core::diag::Sampler::new(),
             thread,

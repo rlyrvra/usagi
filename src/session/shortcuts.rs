@@ -16,7 +16,7 @@
 //! user-gesture call stack, which both call sites have.
 
 use super::Session;
-#[cfg(not(target_os = "emscripten"))]
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::features::capture::save_screenshot;
 use sola_raylib::prelude::*;
 
@@ -101,7 +101,9 @@ impl Session {
             }
             crate::msg::err!("music: {m:.2}, sfx: {s:.2}");
         }
-        #[cfg(not(target_os = "emscripten"))]
+        // GIF recorder + F8 screenshot live in features::capture with the
+        // same desktop-only gate as the Session fields they use.
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         {
             let mod_just_pressed = self.rl.is_key_pressed(KeyboardKey::KEY_LEFT_SUPER)
                 || self.rl.is_key_pressed(KeyboardKey::KEY_RIGHT_SUPER)
