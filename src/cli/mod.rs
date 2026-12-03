@@ -396,4 +396,3 @@ fn run_templates_cmd(cmd: TemplatesCmd) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
-

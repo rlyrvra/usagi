@@ -514,12 +514,8 @@ fn stage_android_support_libs_pulls_from_ndk_sysroot() {
     std::fs::create_dir_all(&sysroot_lib).unwrap();
     std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
 
-    let staged = stage_android_support_libs(
-        &so,
-        &dir.path().join("ndk"),
-        &ANDROID_ABIS[0],
-    )
-    .unwrap();
+    let staged =
+        stage_android_support_libs(&so, &dir.path().join("ndk"), &ANDROID_ABIS[0]).unwrap();
     assert_eq!(
         staged.len(),
         1,
@@ -542,7 +538,8 @@ fn stage_android_support_libs_resolves_the_v7a_sysroot_triple() {
     std::fs::create_dir_all(&sysroot_lib).unwrap();
     std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
 
-    let staged = stage_android_support_libs(&so, &dir.path().join("ndk"), &ANDROID_ABIS[1]).unwrap();
+    let staged =
+        stage_android_support_libs(&so, &dir.path().join("ndk"), &ANDROID_ABIS[1]).unwrap();
     assert_eq!(staged.len(), 1);
     assert_eq!(staged[0].1, sysroot_lib.join("libc++_shared.so"));
 }
@@ -552,23 +549,38 @@ fn android_abi_table_covers_the_device_fleet() {
     // One APK installs on a device only if lib/<abi>/ matches one of its
     // ABIs: arm64 for modern devices, v7a for 32-bit phones incl. Android
     // Go, x86_64 for emulators (the Android 13 Go install refusal).
-    let dirs: Vec<_> = ANDROID_ABIS.iter().map(|a| a.target.android_abi()).collect();
+    let dirs: Vec<_> = ANDROID_ABIS
+        .iter()
+        .map(|a| a.target.android_abi())
+        .collect();
     assert_eq!(dirs, vec!["arm64-v8a", "armeabi-v7a", "x86_64"]);
     let rust: Vec<_> = ANDROID_ABIS.iter().map(|a| a.rust_triple).collect();
     assert_eq!(
         rust,
-        vec!["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+        vec![
+            "aarch64-linux-android",
+            "armv7-linux-androideabi",
+            "x86_64-linux-android"
+        ]
     );
     let clang: Vec<_> = ANDROID_ABIS.iter().map(|a| a.clang_triple).collect();
     // The v7a NDK wrapper carries the `a` the Rust triple drops.
     assert_eq!(
         clang,
-        vec!["aarch64-linux-android", "armv7a-linux-androideabi", "x86_64-linux-android"]
+        vec![
+            "aarch64-linux-android",
+            "armv7a-linux-androideabi",
+            "x86_64-linux-android"
+        ]
     );
     let sysroot: Vec<_> = ANDROID_ABIS.iter().map(|a| a.sysroot_triple).collect();
     assert_eq!(
         sysroot,
-        vec!["aarch64-linux-android", "arm-linux-androideabi", "x86_64-linux-android"]
+        vec![
+            "aarch64-linux-android",
+            "arm-linux-androideabi",
+            "x86_64-linux-android"
+        ]
     );
 }
 
@@ -585,8 +597,7 @@ fn stage_android_support_libs_names_the_sysroot_when_lib_missing() {
     let dir = tempdir().unwrap();
     let so = dir.path().join("libusagi.so");
     std::fs::write(&so, build_minimal_elf64_with_needed(&["libc++_shared.so"])).unwrap();
-    let err =
-        stage_android_support_libs(&so, &dir.path().join("empty-ndk"), &ANDROID_ABIS[0])
-            .unwrap_err();
+    let err = stage_android_support_libs(&so, &dir.path().join("empty-ndk"), &ANDROID_ABIS[0])
+        .unwrap_err();
     assert!(format!("{err}").contains("libc++_shared.so"), "got: {err}");
 }

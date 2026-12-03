@@ -15,4 +15,3 @@ pub mod render;
 // logcat sink + boot diagnostics. Android-only; see android.rs.
 #[cfg(target_os = "android")]
 pub mod android;
-

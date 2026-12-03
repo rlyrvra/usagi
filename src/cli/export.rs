@@ -1297,7 +1297,10 @@ fn elf_needed_so_names(so: &Path) -> Result<Vec<String>> {
     for i in 0..phnum {
         let base = phoff + i * phentsize;
         let ph_size = if is64 { 56 } else { 32 };
-        if base.checked_add(ph_size).is_none_or(|end| end > bytes.len()) {
+        if base
+            .checked_add(ph_size)
+            .is_none_or(|end| end > bytes.len())
+        {
             return Err(err("program headers run past EOF"));
         }
         let p_type = u32_at(base);
@@ -1388,7 +1391,11 @@ fn elf_needed_so_names(so: &Path) -> Result<Vec<String>> {
 /// against the sysroot directory of the ABI that built the cdylib (v4.2:
 /// the sysroot triple is not always the Rust triple — v7a libs live under
 /// `arm-linux-androideabi`).
-fn stage_android_support_libs(so: &Path, ndk: &Path, abi: &AndroidAbi) -> Result<Vec<(String, PathBuf)>> {
+fn stage_android_support_libs(
+    so: &Path,
+    ndk: &Path,
+    abi: &AndroidAbi,
+) -> Result<Vec<(String, PathBuf)>> {
     let needed = match elf_needed_so_names(so) {
         Ok(names) => names,
         Err(e) => {

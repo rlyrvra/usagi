@@ -229,4 +229,3 @@ fn alt_key(name: &str, ext: &str) -> String {
 
 #[cfg(test)]
 mod tests;
-

@@ -16,4 +16,3 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Human-facing version, e.g. `1.5.0-zeafy`. Used by `--version`, the boot
 /// log, and the `usagi init` / `usagi refresh` file stamps.
 pub const DISPLAY: &str = concat!(env!("CARGO_PKG_VERSION"), "-zeafy");
-

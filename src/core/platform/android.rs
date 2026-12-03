@@ -57,8 +57,8 @@
 
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Log priorities for `__android_log_write`. Mirrors
 /// `android/log.h`'s `ANDROID_LOG_*` values (INFO=4, WARN=5, ERROR=6).
@@ -326,7 +326,13 @@ pub fn install_signal_logger() {
     };
     // O_CREAT with mode: the variadic third arg only matters on O_CREAT;
     // 0o600 matches the private-data directory's permissions.
-    let fd = unsafe { open(path.as_ptr(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0o600) };
+    let fd = unsafe {
+        open(
+            path.as_ptr(),
+            O_WRONLY | O_CREAT | O_TRUNC | O_APPEND,
+            0o600,
+        )
+    };
     if fd < 0 {
         return;
     }
@@ -402,13 +408,7 @@ unsafe extern "C" {
     fn BeginDrawing();
     fn EndDrawing();
     fn ClearBackground(color: Color);
-    fn DrawText(
-        text: *const std::ffi::c_char,
-        x: i32,
-        y: i32,
-        font_size: i32,
-        color: Color,
-    );
+    fn DrawText(text: *const std::ffi::c_char, x: i32, y: i32, font_size: i32, color: Color);
     fn GetTime() -> f64;
     fn SetTargetFPS(fps: i32);
     fn CloseWindow();
@@ -443,7 +443,13 @@ pub fn show_boot_error_screen(text: &str) {
     // printing tofu boxes.
     let sanitized: String = text
         .chars()
-        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
         .collect();
     let Ok(title) = CString::new("usagi boot error") else {
         return;
@@ -465,9 +471,7 @@ pub fn show_boot_error_screen(text: &str) {
         let Ok(header) = CString::new("usagi boot error") else {
             return;
         };
-        let Ok(hint) = CString::new(
-            "also saved to app files/error.txt (adb shell cat)",
-        ) else {
+        let Ok(hint) = CString::new("also saved to app files/error.txt (adb shell cat)") else {
             return;
         };
         SetTargetFPS(30);

@@ -1,0 +1,153 @@
+# Android cross-build CI for the Usagi Engine fork (v1.0).
+#
+# Standalone workflow: complements ci.yml without touching it. Every push
+# and PR cross-compiles the engine cdylib (`libusagi.so`) for all three
+# Android ABIs — the exact builds `usagi export --target android` performs —
+# and runs the unit test suite, so the Android runtime cannot regress
+# silently the way it did for the v4.1 launch crash (an unresolved
+# desktop-only symbol in the final link that no desktop check could see).
+#
+# What this job proves: the engine compiles for arm64-v8a / armeabi-v7a /
+# x86_64 with the pinned NDK, and every `NEEDED` of each cdylib resolves
+# against bionic (no GLFW-era desktop symbols leaking into Android builds).
+
+name: android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  NDK_VERSION: 27.0.12077973
+
+jobs:
+  android:
+    name: cross-build (${{ matrix.abi.rust }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        abi:
+          - rust: aarch64-linux-android
+            clang: aarch64-linux-android
+          - rust: armv7-linux-androideabi
+            clang: armv7a-linux-androideabi
+          - rust: x86_64-linux-android
+            clang: x86_64-linux-android
+    steps:
+      - name: Check out the engine fork
+        uses: actions/checkout@v4
+        with:
+          path: usagi
+
+      # The engine's `[patch.crates-io]` resolves the patched sola-raylib
+      # from a sibling checkout. 
+      - name: Check out the patched sola-raylib fork
+        uses: actions/checkout@v4
+        with:
+          repository: rlyrvra/sola-raylib
+          ref: main
+          path: usagi/../sola-raylib
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.abi.rust }}
+
+      - name: Install Android SDK + NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          ANDROID_ROOT="$HOME/Android/Sdk"
+          mkdir -p "$ANDROID_ROOT/ndk"
+          curl -sS -o /tmp/ndk.zip \
+            "https://dl.google.com/android/repository/android-ndk-r27d-linux.zip"
+          unzip -q /tmp/ndk.zip -d "$ANDROID_ROOT/ndk"
+          echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_ROOT/ndk/android-ndk-r27d" >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: usagi
+          # Android builds key off the NDK; a cache from a different NDK is
+          # unusable (same lesson as the wasm emsdk-path cache invalidation
+          # in ci.yml).
+          key: android-r27d-${{ matrix.abi.rust }}
+
+      - name: Cross-compile libusagi.so
+        working-directory: usagi
+        env:
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+        run: |
+          # bindgen needs libclang; the NDK ships one for the host.
+          # clang's builtin headers (stdarg.h et al) live in the NDK too.
+          export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          UNDERSCORE="${{ matrix.abi.rust }}"
+          UNDERSCORE="${UNDERSCORE//-/_}"
+          UPPER="${UNDERSCORE^^}"
+          export CARGO_TARGET_${UPPER}_LINKER="$BIN/${{ matrix.abi.clang }}28-clang"
+          export CC_${UNDERSCORE}="$BIN/${{ matrix.abi.clang }}28-clang"
+          export CXX_${UNDERSCORE}="$BIN/${{ matrix.abi.clang }}28-clang++"
+          export AR_${UNDERSCORE}="$BIN/llvm-ar"
+          export RANLIB_${UNDERSCORE}="$BIN/llvm-ranlib"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --lib --target ${{ matrix.abi.rust }}
+          cp "target/${{ matrix.abi.rust }}/release/libusagi.so" "libusagi-${{ matrix.abi.rust }}.so"
+
+      - name: Audit NEEDED symbols against bionic API 28
+        env:
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+        run: |
+          # The load-time crash class: any UND symbol bionic does not export
+          # (a desktop-only extern, an API-newer-than-minSdk std call) makes
+          # dlopen fail with UnsatisfiedLinkError before any engine code
+          # runs. Fail the build here instead of on a device.
+          SO="libusagi-${{ matrix.abi.rust }}.so"
+          SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+          case "${{ matrix.abi.rust }}" in
+            aarch64-linux-android) SYSABI=aarch64-linux-android ;;
+            armv7-linux-androideabi) SYSABI=arm-linux-androideabi ;;
+            x86_64-linux-android) SYSABI=x86_64-linux-android ;;
+          esac
+          for lib in libc libm libdl liblog libandroid libEGL libGLESv2; do
+            readelf -sW --dyn-syms "$SYS/$SYSABI/28/lib$lib.so" | awk '{print $8}' | sed 's/@.*//'
+          done | sort -u > /tmp/provided.txt
+          readelf -sW --dyn-syms "$SO" | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/und.txt
+          MISSING=$(comm -23 /tmp/und.txt /tmp/provided.txt)
+          if [ -n "$MISSING" ]; then
+            echo "::error::UnsatisfiedLinkError class: symbols not in bionic API 28:"
+            echo "$MISSING"
+            exit 1
+          fi
+          GLFW=$(grep -c glfw /tmp/und.txt || true)
+          if [ "$GLFW" != "0" ]; then
+            echo "::error::desktop-only GLFW symbol leaked into the Android link"
+            exit 1
+          fi
+          echo "all $(wc -l < /tmp/und.txt) UND symbols resolve against bionic 28"
+
+      - name: Run unit tests (host)
+        working-directory: usagi
+        env:
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+        run: |
+          export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
+          # Desktop raylib needs GL/X dev headers only for a full build; the
+          # test suite compiles the lib, which the raylib-sys cmake arm
+          # satisfies without them on the runner (mesa-common-dev present).
+          sudo apt-get install -y --no-install-recommends \
+            mesa-common-dev libx11-dev libxext-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev libxi-dev libxrender-dev \
+            libxfixes-dev libudev-dev libasound2-dev pkg-config
+          cargo test --release --lib
+
+      - name: Upload cdylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: libusagi-${{ matrix.abi.rust }}
+          path: usagi/libusagi-${{ matrix.abi.rust }}.so
