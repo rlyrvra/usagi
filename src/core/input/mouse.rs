@@ -1,4 +1,4 @@
-//! core/input/mouse.rs (v1.0)
+//! core/input/mouse.rs (v1.1)
 //!
 //! Mouse button IDs (raylib-aligned), the screen-to-game transform inversion
 //! shared with the render blit, game-area bounds, and deferred cursor
@@ -15,26 +15,28 @@ pub const MOUSE_MIDDLE: u32 = 2;
 
 /// Inverts the screen-to-game render transform. Pure, so tests exercise the
 /// math directly. May return out-of-range values when the cursor is over the
-/// letterbox bars; `point_in_game_area` is the companion check.
+/// letterbox bars (or outside the cover crop); `point_in_game_area` is the
+/// companion check.
+#[allow(clippy::too_many_arguments)]
 pub fn screen_to_game(
     mouse_x: f32,
     mouse_y: f32,
     screen_w: i32,
     screen_h: i32,
     res: crate::config::Resolution,
-    pixel_perfect: bool,
+    pixel_perfect: crate::config::PixelPerfect,
+    fit: crate::config::ScreenFit,
     rotation: u16,
 ) -> (i32, i32) {
-    let (scale, _, _) =
-        crate::render::game_view_transform(screen_w, screen_h, res, pixel_perfect, rotation);
+    let vt = crate::render::game_view_transform(screen_w, screen_h, res, pixel_perfect, fit, rotation);
     // Undo the blit in reverse order: rotation about the screen center, then
-    // scale, then re-center in game space. Mirrors `draw_render_target`.
+    // per-axis scale, then re-center in game space. Mirrors `draw_render_target`.
     let cx = (screen_w / 2) as f32;
     let cy = (screen_h / 2) as f32;
     let inv = (360 - rotation % 360) % 360;
     let (dx, dy) = crate::render::rotate_vec(mouse_x - cx, mouse_y - cy, inv);
-    let gx = (dx / scale + res.w / 2.0).floor() as i32;
-    let gy = (dy / scale + res.h / 2.0).floor() as i32;
+    let gx = (dx / vt.scale_x + res.w / 2.0).floor() as i32;
+    let gy = (dy / vt.scale_y + res.h / 2.0).floor() as i32;
     (gx, gy)
 }
 

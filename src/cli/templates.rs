@@ -1,4 +1,4 @@
-//! cli/templates.rs (v3.1)
+//! cli/templates.rs (v3.2)
 //!
 //! Runtime templates for `usagi export`: fetch or read a release archive,
 //! verify it, extract it, locate the runtime files inside.
@@ -7,6 +7,13 @@
 //! - linux / linux-aarch64 / macos: tar.gz with `usagi` at root
 //! - windows: zip with `usagi.exe`
 //! - wasm: tar.gz with `usagi.js`, `usagi.wasm`, `shell.html`
+//! - android (v3.2, wave-2 C4): tar.gz with `lib/<abi>/libusagi.so` for
+//!   arm64-v8a / armeabi-v7a / x86_64, `framework/android.jar` (the
+//!   manifest-compiler resource table), and a `template.toml` carrying the
+//!   engine version + Lua backend the runtime was built with. The cdylibs
+//!   are game-independent (the game rides in `assets/game.usagi`), so the
+//!   export needs no NDK and no engine checkout when a matching template
+//!   is published.
 //!
 //! Invariants:
 //! - Network fetches require a matching `<url>.sha256` sidecar. A mismatch or a
@@ -39,6 +46,10 @@ pub enum Target {
     Macos,
     Windows,
     Wasm,
+    /// The prebuilt Android runtime (wave-2 C4): three cdylibs + the
+    /// framework jar. Never part of `Target::ALL` — `--target all` never
+    /// produces an Android APK.
+    Android,
 }
 
 impl Target {
@@ -59,6 +70,7 @@ impl Target {
             Target::Windows => "windows",
             // Distribution says "web"; filenames keep "wasm" (platform_str).
             Target::Wasm => "web",
+            Target::Android => "android",
         }
     }
 
@@ -75,6 +87,7 @@ impl Target {
             Target::Macos => "macos",
             Target::Windows => "windows-x86_64",
             Target::Wasm => "wasm",
+            Target::Android => "android",
         }
     }
 
@@ -83,6 +96,12 @@ impl Target {
             Target::Windows => "zip",
             _ => "tar.gz",
         }
+    }
+
+    /// True for the prebuilt Android runtime; the android export path reads
+    /// `Runtime::Android` and needs no host executable.
+    pub fn is_android(self) -> bool {
+        matches!(self, Target::Android)
     }
 
     /// The target matching the running binary, if it ships as a release
@@ -259,6 +278,53 @@ pub enum Runtime {
         wasm: PathBuf,
         html: PathBuf,
     },
+    /// Android target (v3.2, C4): one cdylib per ABI directory (the dir
+    /// names are the APK `lib/<abi>` names), the optional framework jar
+    /// bundled for NDK-free manifest compilation, and the template's
+    /// metadata (version + backend) for the export-time match check.
+    Android {
+        libs: Vec<(&'static str, PathBuf)>,
+        framework_jar: Option<PathBuf>,
+        meta: AndroidTemplateMeta,
+    },
+}
+
+/// `template.toml` from the android runtime template. The export refuses a
+/// mismatch so a stale cache can never fuse a game against a runtime built
+/// from a different engine version or Lua backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidTemplateMeta {
+    pub version: String,
+    pub luajit: bool,
+}
+
+impl AndroidTemplateMeta {
+    /// Parses the tiny key = value file; unknown keys are ignored so the
+    /// format can grow without breaking older exporters.
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut version = None;
+        let mut luajit = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            match k.trim() {
+                "version" => version = Some(v.trim().trim_matches('"').to_owned()),
+                "luajit" => luajit = matches!(v.trim(), "true" | "1" | "yes"),
+                _ => {}
+            }
+        }
+        Ok(Self {
+            version: version.ok_or_else(|| {
+                Error::Cli("android template.toml is missing the 'version' key".into())
+            })?,
+            luajit,
+        })
+    }
 }
 
 /// Ceiling on one archive download. Real binaries are a few MB.
@@ -393,6 +459,27 @@ pub fn locate(dir: &Path, target: Target) -> Result<Runtime> {
                 })?;
             Ok(Runtime::Web { js, wasm, html })
         }
+        Target::Android => {
+            // Exact relative paths: all three ABIs ship a file named
+            // `libusagi.so`, so a name-based search would match the first.
+            const ABIS: [&str; 3] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
+            let mut libs = Vec::new();
+            for abi in ABIS {
+                let rel = format!("lib/{abi}/libusagi.so");
+                libs.push((abi, find_relative(dir, &rel)?));
+            }
+            let framework_jar = find_relative(dir, "framework/android.jar").ok();
+            let meta_path = find_relative(dir, "template.toml")?;
+            let meta = AndroidTemplateMeta::parse(
+                &std::fs::read_to_string(&meta_path)
+                    .map_err(|e| Error::Cli(format!("reading {}: {e}", meta_path.display())))?,
+            )?;
+            Ok(Runtime::Android {
+                libs,
+                framework_jar,
+                meta,
+            })
+        }
     }
 }
 
@@ -461,6 +548,36 @@ fn find_file(dir: &Path, name: &str) -> Result<PathBuf> {
         .ok_or_else(|| {
             Error::Cli(format!(
                 "{name} not found in extracted template at {}",
+                dir.display()
+            ))
+        })
+}
+
+/// Exact relative-path lookup (v3.2): finds `dir/<rel>` anywhere *below*
+/// `dir`, so the archive may nest the whole layout one or two levels deep.
+/// Unlike `find_file`, this disambiguates same-named files (all three
+/// android ABIs ship `libusagi.so`) by their directory position.
+fn find_relative(dir: &Path, rel: &str) -> Result<PathBuf> {
+    fn walk(dir: &Path, rel: &Path) -> io::Result<Option<PathBuf>> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let ft = entry.file_type()?;
+            if ft.is_dir() {
+                if let Some(found) = walk(&entry.path(), rel)? {
+                    return Ok(Some(found));
+                }
+            } else if entry.path().ends_with(rel) {
+                return Ok(Some(entry.path()));
+            }
+        }
+        Ok(None)
+    }
+    let rel = Path::new(rel);
+    walk(dir, rel)
+        .map_err(|e| Error::Cli(format!("scanning {} for {rel:?}: {e}", dir.display())))?
+        .ok_or_else(|| {
+            Error::Cli(format!(
+                "{rel:?} not found in extracted template at {}",
                 dir.display()
             ))
         })

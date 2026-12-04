@@ -1,4 +1,4 @@
-//! cli/export.rs (v4.1)
+//! cli/export.rs (v4.5)
 //!
 //! `usagi export`: builds the bundle, resolves a runtime template (cache,
 //! `--template-path`, `--template-url`, or the host binary), fuses or stages,
@@ -20,15 +20,24 @@
 //! - luajit selects the runtime template; the web target ignores it.
 //! - Host-fuse inherits this binary's backend, so a mismatched request is refused rather than mislabeled.
 //!
-//! Android (v4.2):
+//! Android (v4.2, extended in v4.4):
 //!
-//! Target selection
-//! - `--target android` is explicit-only: it never joins `--target all`.
-//!   Unlike every other target it has no downloadable runtime template — the
-//!   runtime IS the engine checkout, cross-compiled to `libusagi.so` — so it
-//!   requires `--engine-path <usagi-checkout>`.
+//! Runtime resolution (v4.4)
+//! - `--target android` no longer requires `--engine-path`. With it (or
+//!   without any template flag), the runtime is cross-compiled from the
+//!   engine checkout exactly as v4.2 did. Without `--engine-path`, the
+//!   export packs a **prebuilt android runtime template**
+//!   (`usagi-<version>-android[-luajit].tar.gz`): three game-independent
+//!   cdylibs + `framework/android.jar` + a `template.toml` whose version
+//!   and Lua backend must match the running CLI. That makes the
+//!   zero-install path real: no NDK, no rustup android targets, no engine
+//!   checkout — just `usagi export --target android <game>`.
+//! - Resolution ladder: `--template-path` (dir or archive, trusted as-is)
+//!   → `--template-url` (sha256-verified download) → the shared template
+//!   cache (`USAGI_TEMPLATE_BASE`, same release page as the desktop
+//!   templates).
 //!
-//! Toolchain preflight (runs before any build step)
+//! Toolchain preflight (source builds only)
 //! - Verifies the rustup targets (aarch64-linux-android,
 //!   armv7-linux-androideabi, x86_64-linux-android), the SDK platform
 //!   (`platforms;android-34`), and the NDK. A missing piece is reported by
@@ -59,23 +68,41 @@
 //! - Assembled by the `apk` crate — the same machinery cargo-apk uses. No
 //!   aapt2 / apksigner / gradle.
 //! - Binary `AndroidManifest.xml` compiled against the framework resource
-//!   table from the SDK's `android.jar`.
+//!   table from the SDK's `android.jar` — or from the template's bundled
+//!   `framework/android.jar`, which is what keeps template-mode exports
+//!   NDK- and SDK-free.
 //! - `libusagi.so` under `lib/<abi>/` for each of the three ABIs.
 //! - The fused bundle as `assets/game.usagi`.
 //!
-//! Signing
-//! - APK Signature Scheme v2 with the crate's bundled debug key, so
-//!   `adb install -r` works out of the box and successive exports replace
-//!   each other.
+//! Launcher icon + versioning (v4.4)
+//! - The project icon (the `icon = N` sprites.png tile, falling back to the
+//!   embedded default) is re-encoded as a PNG and handed to the `apk`
+//!   crate's `add_res`, which writes `resources.arsc` (4-byte aligned, as
+//!   API 30+ requires) plus every `mipmap-*` density — so every APK ships
+//!   an icon without any project setup.
+//! - `usagi.conf` keys `android_version_code` / `android_version_name`
+//!   feed the manifest; unset keeps 1 / "1.0".
+//! - `screen_orientation = portrait|landscape|sensor` (wave-2 A1) becomes
+//!   the manifest's `android:screenOrientation`; unset follows the sensor
+//!   exactly like every release before v4.3.
 //!
-//! SDK levels (both are first-ship choices, not architecture)
+//! Signing (v4.4)
+//! - `--android-keystore <pem>` signs with the caller's release key (PEM
+//!   holding the certificate + unencrypted PKCS#8 private key, verified
+//!   against `xcommon::Signer`). Without it, APK Signature Scheme v2 with
+//!   the crate's bundled debug key — deterministic, so `adb install -r`
+//!   works out of the box and successive exports replace each other.
+//!
+//! SDK levels
 //! - minSdk 28: bionic binds eagerly at dlopen, so a cdylib referencing a
 //!   bionic symbol newer than the device's API level dies with
 //!   `UnsatisfiedLinkError` before any engine code runs; the Rust std
 //!   references `getrandom` (API 28) on every android target, so minSdk 24
 //!   would have promised Android 7–8.x a runtime that could never load.
-//! - targetSdk 29: the icon-less manifest ships no `resources.arsc`, and
-//!   API 30+ requires one.
+//! - targetSdk 30 once the launcher icon ships (v4.4): the icon path of
+//!   the `apk` crate writes a 4-byte-aligned `resources.arsc`, which is
+//!   exactly what API 30+ demands; the icon-less fallback export stays at
+//!   targetSdk 29.
 //!
 //! Runtime behavior
 //! - The NativeActivity reads `game.usagi` from APK assets and
@@ -127,12 +154,16 @@ pub struct Flags<'a> {
     pub no_cache: bool,
     pub web_shell: Option<&'a str>,
     /// Select the LuaJIT runtime template. Ignored for the web target.
-    /// For the android target it selects the engine's Lua backend feature.
+    /// For the android target it selects the engine's Lua backend feature
+    /// (and the template flavor when no engine-path is given).
     pub luajit: bool,
     /// Engine source checkout used to cross-compile the Android runtime.
-    /// Required by `--target android`; rejected everywhere else, where the
-    /// runtime comes from a template instead.
+    /// Optional for `--target android` since C4: without it the export
+    /// packs the prebuilt runtime template. Rejected everywhere else.
     pub engine_path: Option<&'a str>,
+    /// Android only: PEM keystore for release signing (wave-2 C2).
+    /// Rejected everywhere else.
+    pub android_keystore: Option<&'a str>,
 }
 
 /// Top-level entry from `Command::Export`. Validates flag combinations, builds
@@ -156,11 +187,13 @@ pub fn run(
     })?;
     let path_hint = path_name_hint(&script_path).to_owned();
     let template_target = template_target_for(target);
-    if template_target.is_none() && (flags.template_path.is_some() || flags.template_url.is_some())
+    if template_target.is_none()
+        && target != ExportTarget::Android
+        && (flags.template_path.is_some() || flags.template_url.is_some())
     {
         return Err(Error::Cli(
             "--template-path / --template-url only apply to \
-             --target {linux,macos,windows,web}"
+             --target {linux,macos,windows,web,android}"
                 .into(),
         ));
     }
@@ -169,16 +202,27 @@ pub fn run(
             "--web-shell only applies to --target {web,all}".into(),
         ));
     }
-    if target == ExportTarget::Android && flags.engine_path.is_none() {
+    // Android runtime source: an explicit engine checkout and an explicit
+    // template are two different runtimes — pick one.
+    if target == ExportTarget::Android
+        && flags.engine_path.is_some()
+        && (flags.template_path.is_some() || flags.template_url.is_some())
+    {
         return Err(Error::Cli(
-            "--target android builds the runtime from the engine source: \
-             pass --engine-path <usagi-checkout>"
+            "--target android: pass --engine-path (cross-compile the runtime \
+             from your checkout) or --template-path/--template-url (pack a \
+             prebuilt runtime), not both"
                 .into(),
         ));
     }
     if target != ExportTarget::Android && flags.engine_path.is_some() {
         return Err(Error::Cli(
             "--engine-path only applies to --target android".into(),
+        ));
+    }
+    if target != ExportTarget::Android && flags.android_keystore.is_some() {
+        return Err(Error::Cli(
+            "--android-keystore only applies to --target android".into(),
         ));
     }
     if flags.luajit && target_produces_web(target) {
@@ -260,8 +304,14 @@ pub fn run(
         ExportTarget::Android => export_android(
             &bundle,
             &project_name,
-            flags.engine_path.expect("validated above"),
+            flags.engine_path,
+            flags.template_path,
+            flags.template_url,
+            flags.no_cache,
             flags.luajit,
+            flags.android_keystore,
+            &project_config,
+            &script_path,
             &out_path,
         ),
     }
@@ -501,6 +551,15 @@ fn export_from_runtime_dir(
                 .write_to_path(&stage.path().join("game.usagi"))
                 .map_err(|e| Error::Cli(format!("staging game.usagi: {e}")))?;
         }
+        templates::Runtime::Android { .. } => {
+            // The android runtime is packed by export_android (v4.4, C4),
+            // which resolves its template itself — never through here.
+            return Err(Error::Cli(
+                "the android runtime template is packed by `--target android`, \
+                 not by this export path"
+                    .into(),
+            ));
+        }
     }
     ensure_parent(out_path)?;
     zip_dir(stage.path(), out_path)?;
@@ -660,7 +719,8 @@ fn target_produces_web(target: ExportTarget) -> bool {
 }
 
 /// Maps the CLI target enum to the template-module enum. `None` for targets
-/// that don't use templates (`all`, `bundle`).
+/// that don't use desktop templates (`all`, `bundle`); Android resolves its
+/// own prebuilt template (v4.4, C4) so it stays `None` here.
 fn template_target_for(target: ExportTarget) -> Option<templates::Target> {
     match target {
         ExportTarget::Linux => Some(templates::Target::Linux),
@@ -668,7 +728,7 @@ fn template_target_for(target: ExportTarget) -> Option<templates::Target> {
         ExportTarget::Macos => Some(templates::Target::Macos),
         ExportTarget::Windows => Some(templates::Target::Windows),
         ExportTarget::Web => Some(templates::Target::Wasm),
-        // Android builds its runtime from source, not from a template.
+        // Android resolves its own template (three cdylibs + framework jar).
         ExportTarget::Android => None,
         _ => None,
     }
@@ -877,10 +937,15 @@ fn entry_modified_time(path: &Path) -> Option<zip::DateTime> {
 /// (`aarch64-linux-android28-clang`) keys off the same number.
 const ANDROID_API_LEVEL: u32 = 28;
 
-/// targetSdk. Ceiling 29 for the icon-less first ship: API 30+ devices
-/// reject APKs without `resources.arsc`, which only the icon path of the
-/// `apk` crate writes. Raising this later means shipping an icon.
+/// targetSdk. 29 is the icon-less floor: API 30+ devices reject APKs without
+/// `resources.arsc`, which only the icon path of the `apk` crate writes.
+/// Since v4.4 every export ships the launcher icon (the embedded default
+/// icon is the fallback), so the effective level is ANDROID_TARGET_SDK_WITH_RES.
 const ANDROID_TARGET_SDK: u32 = 29;
+
+/// targetSdk when the launcher icon shipped: the 4-byte-aligned
+/// `resources.arsc` the icon path writes is exactly what API 30+ demands.
+const ANDROID_TARGET_SDK_WITH_RES: u32 = 30;
 
 /// The ABIs one Android export ships (v4.2: was arm64-v8a only).
 ///
@@ -1214,6 +1279,9 @@ fn build_android_runtime(
 const DT_NEEDED: u64 = 1;
 const DT_STRTAB: u64 = 5;
 const DT_STRSZ: u64 = 10;
+const DT_SYMTAB: u64 = 6;
+const DT_HASH: u64 = 4;
+const DT_GNU_HASH: u64 = 0x6FFF_FEF5;
 const DT_NULL: u64 = 0;
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
@@ -1476,18 +1544,30 @@ fn sanitize_java_package_part(slug: &str) -> String {
 /// density changes to the running session instead of recreating the
 /// Activity mid-frame; the `android.app.lib_name` meta-data points the
 /// framework at `usagi`, the cdylib exported by the build.
-fn build_android_manifest(project_name: &crate::project_name::ProjectName) -> apk::AndroidManifest {
+///
+/// v4.4 additions: `screen_orientation` (wave-2 A1) becomes the activity's
+/// `android:screenOrientation`; `android_version_code` /
+/// `android_version_name` (wave-2 C3) feed the version fields; and
+/// targetSdk follows the icon — 30 once `resources.arsc` ships (the icon
+/// path writes it), 29 for the icon-less fallback.
+fn build_android_manifest(
+    project_name: &crate::project_name::ProjectName,
+    orientation: Option<&str>,
+    version_code: Option<u32>,
+    version_name: Option<&str>,
+    target_sdk: u32,
+) -> apk::AndroidManifest {
     let package = format!(
         "com.usagi.{}",
         sanitize_java_package_part(project_name.slug())
     );
     let mut manifest = apk::AndroidManifest::default();
     manifest.package = Some(package);
-    manifest.version_code = Some(1);
-    manifest.version_name = Some("1.0".into());
+    manifest.version_code = Some(version_code.unwrap_or(1));
+    manifest.version_name = Some(version_name.unwrap_or("1.0").into());
     manifest.sdk = apk::manifest::Sdk {
         min_sdk_version: Some(ANDROID_API_LEVEL),
-        target_sdk_version: Some(ANDROID_TARGET_SDK),
+        target_sdk_version: Some(target_sdk),
         max_sdk_version: None,
     };
     // No uses-feature declaration: every API-24+ device ships GLES 2.0
@@ -1505,6 +1585,9 @@ fn build_android_manifest(project_name: &crate::project_name::ProjectName) -> ap
         config_changes: Some(
             "orientation|screenSize|screenLayout|keyboardHidden|density|uiMode".into(),
         ),
+        // Wave-2 A1: per-game orientation lock. None = follow the sensor
+        // (every pre-v4.3 release's behavior).
+        orientation: orientation.map(str::to_owned),
         meta_data: vec![apk::manifest::MetaData {
             name: "android.app.lib_name".into(),
             value: ANDROID_ACTIVITY_LIB.into(),
@@ -1519,30 +1602,143 @@ fn build_android_manifest(project_name: &crate::project_name::ProjectName) -> ap
     manifest
 }
 
-/// Full android export: build runtime, stage the bundle, assemble + sign
-/// the APK. v4.2 packs one `lib/<abi>/libusagi.so` per ABI (arm64-v8a,
-/// armeabi-v7a, x86_64) so the same APK installs on modern devices, 32-bit
-/// phones (incl. Android Go editions), and emulators.
+/// Where the android runtime comes from — logged into the summary line so
+/// an exported APK can be traced to its build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AndroidRuntimeSource {
+    /// Cross-compiled from `--engine-path` (needs the NDK).
+    Engine,
+    /// Packed from a prebuilt runtime template (needs no NDK; wave-2 C4).
+    Template,
+}
+
+/// Full android export: resolve the runtime (engine cross-compile or
+/// prebuilt template), stage the bundle, assemble + sign the APK. One
+/// `lib/<abi>/libusagi.so` per ABI (arm64-v8a, armeabi-v7a, x86_64) so the
+/// same APK installs on modern devices, 32-bit phones (incl. Android Go
+/// editions), and emulators. v4.4 adds the launcher icon + resources.arsc
+/// (C1), conf-driven manifest versions (C3), the orientation lock (A1),
+/// release signing (C2), and the NDK-free template path (C4).
+#[allow(clippy::too_many_arguments)]
 fn export_android(
     bundle: &Bundle,
     project_name: &crate::project_name::ProjectName,
-    engine_path: &str,
+    engine_path: Option<&str>,
+    template_path: Option<&str>,
+    template_url: Option<&str>,
+    no_cache: bool,
     luajit: bool,
+    keystore: Option<&str>,
+    project_config: &crate::config::Config,
+    script_path: &Path,
     out_path: &Path,
 ) -> Result<()> {
-    let engine_dir = PathBuf::from(engine_path);
-    if !engine_dir.join("Cargo.toml").is_file() {
-        return Err(Error::Cli(format!(
-            "--engine-path {} is not an engine checkout (no Cargo.toml)",
-            engine_dir.display()
-        )));
-    }
+    // ---- runtime resolution: engine checkout XOR prebuilt template ------
+    let (libs, android_jar, source) = if let Some(engine_path) = engine_path {
+        let engine_dir = PathBuf::from(engine_path);
+        if !engine_dir.join("Cargo.toml").is_file() {
+            return Err(Error::Cli(format!(
+                "--engine-path {} is not an engine checkout (no Cargo.toml)",
+                engine_dir.display()
+            )));
+        }
+        let ndk = find_android_ndk()?;
+        ensure_rust_android_target()?;
+        let libs = build_android_runtime(&engine_dir, &ndk, luajit)?;
+        let android_jar = find_android_platform_jar(&find_android_sdk()?)?;
+        (libs, android_jar, AndroidRuntimeSource::Engine)
+    } else {
+        let runtime_dir = resolve_android_template_dir(
+            template_path,
+            template_url,
+            no_cache,
+            luajit,
+        )?;
+        let runtime = templates::locate(&runtime_dir, templates::Target::Android)?;
+        let templates::Runtime::Android {
+            libs: template_libs,
+            framework_jar,
+            meta,
+        } = runtime
+        else {
+            return Err(Error::Cli(
+                "android template resolved to the wrong runtime kind".into(),
+            ));
+        };
+        // The guard rail that keeps a stale cache from fusing a game
+        // against a foreign runtime: version and backend must match the
+        // running CLI exactly.
+        if meta.version != crate::core::version::VERSION {
+            return Err(Error::Cli(format!(
+                "android runtime template is version {} but this CLI is {}; \
+                 clear the template cache (`usagi templates clear`), fetch the \
+                 matching template, or pass --engine-path to cross-compile \
+                 from your checkout",
+                meta.version,
+                crate::core::version::VERSION
+            )));
+        }
+        if meta.luajit != luajit {
+            return Err(Error::Cli(format!(
+                "android runtime template is the {} build but this export \
+                 requests {}; pass --engine-path or fetch the matching template",
+                if meta.luajit { "luajit" } else { "lua55" },
+                if luajit { "luajit" } else { "lua55" },
+            )));
+        }
+        let mut libs = Vec::new();
+        for (abi_name, so) in &template_libs {
+            let abi = ANDROID_ABIS
+                .iter()
+                .find(|a| a.target.android_abi() == *abi_name)
+                .ok_or_else(|| {
+                    Error::Cli(format!("template ships an unknown ABI: {abi_name}"))
+                })?;
+            // Template mode has no sysroot to stage support libs from: the
+            // template must have been linked with the C++ runtime static.
+            require_system_only_needed(so)?;
+            libs.push((abi.target, so.clone()));
+        }
+        let android_jar = match framework_jar {
+            Some(jar) => jar,
+            None => {
+                crate::msg::warn!(
+                    "template carries no framework/android.jar; using the local SDK"
+                );
+                find_android_platform_jar(&find_android_sdk()?)?
+            }
+        };
+        (libs, android_jar, AndroidRuntimeSource::Template)
+    };
 
-    let ndk = find_android_ndk()?;
-    ensure_rust_android_target()?;
-    let libs = build_android_runtime(&engine_dir, &ndk, luajit)?;
-    let android_jar = find_android_platform_jar(&find_android_sdk()?)?;
+    // ---- launcher icon (wave-2 C1): sprites tile -> PNG -> mipmaps -------
+    // Falls back to the embedded engine icon, so every APK gets one; the
+    // resources.arsc the icon writes is what unlocks targetSdk 30.
+    let icon_png = crate::core::platform::icon::resolve_android_icon_png_for_export(
+        project_config,
+        script_path,
+    );
+    let icon_file = match icon_png {
+        Ok(bytes) => {
+            let stage = tempfile::tempdir()
+                .map_err(|e| Error::Cli(format!("creating icon stage dir: {e}")))?;
+            let path = stage.keep().join("icon.png");
+            std::fs::write(&path, &bytes)
+                .map_err(|e| Error::Cli(format!("staging icon.png: {e}")))?;
+            Some(path)
+        }
+        Err(e) => {
+            crate::msg::warn!("icon: {e}; APK ships without a launcher icon");
+            None
+        }
+    };
+    let target_sdk = if icon_file.is_some() {
+        ANDROID_TARGET_SDK_WITH_RES
+    } else {
+        ANDROID_TARGET_SDK
+    };
 
+    // ---- APK assembly ----------------------------------------------------
     // The bundle ships as `assets/game.usagi`; the runtime reads it back
     // through the AAssetManager (core/platform/android.rs).
     let stage =
@@ -1551,50 +1747,374 @@ fn export_android(
         .write_to_path(&stage.path().join("game.usagi"))
         .map_err(|e| Error::Cli(format!("staging game.usagi: {e}")))?;
 
-    let manifest = build_android_manifest(project_name);
+    let orientation = project_config
+        .screen_orientation
+        .and_then(|o| o.manifest_attr());
+    let manifest = build_android_manifest(
+        project_name,
+        orientation,
+        project_config.android_version_code,
+        project_config.android_version_name.as_deref(),
+        target_sdk,
+    );
     ensure_parent(out_path)?;
     let mut apk = apk::Apk::new(out_path.to_path_buf(), manifest, true)
         .map_err(|e| Error::Cli(format!("creating apk {}: {e}", out_path.display())))?;
-    apk.add_res(None, &android_jar)
-        .map_err(|e| Error::Cli(format!("compiling android manifest: {e}")))?;
+    apk.add_res(icon_file.as_deref(), &android_jar)
+        .map_err(|e| Error::Cli(format!("compiling android manifest/resources: {e}")))?;
     // Every `NEEDED` the device won't satisfy must ride in the APK; see the
-    // v4.1 header note. Staged per ABI (the sysroot layout differs per arch)
-    // right before its `add_lib`, so the failure points at the sysroot, not
-    // at a cryptic on-device `UnsatisfiedLinkError`.
+    // v4.1 header note. Engine builds stage support libs per ABI straight
+    // out of the sysroot; template builds were checked to be system-only.
     for (target, so) in &libs {
         apk.add_lib(*target, so)
             .map_err(|e| Error::Cli(format!("adding {ANDROID_LIB_NAME}: {e}")))?;
-        // The pairs came from ANDROID_ABIS, so the lookup always hits.
-        let abi = ANDROID_ABIS
-            .iter()
-            .find(|a| a.target == *target)
-            .expect("abi came from ANDROID_ABIS");
-        for (name, lib) in stage_android_support_libs(so, &ndk, abi)? {
-            apk.add_lib(*target, &lib)
-                .map_err(|e| Error::Cli(format!("adding {name}: {e}")))?;
+        if source == AndroidRuntimeSource::Engine {
+            // The pairs came from ANDROID_ABIS, so the lookup always hits.
+            let abi = ANDROID_ABIS
+                .iter()
+                .find(|a| a.target == *target)
+                .expect("abi came from ANDROID_ABIS");
+            let ndk = find_android_ndk()?;
+            for (name, lib) in stage_android_support_libs(so, &ndk, abi)? {
+                apk.add_lib(*target, &lib)
+                    .map_err(|e| Error::Cli(format!("adding {name}: {e}")))?;
+            }
         }
     }
     apk.add_directory(stage.path(), Path::new("assets"))
         .map_err(|e| Error::Cli(format!("adding assets: {e}")))?;
-    // None = the `apk` crate's bundled debug key. Deterministic across
-    // exports, so `adb install -r` replaces the previous build.
-    apk.finish(None)
+    // Wave-2 C2: an explicit PEM keystore signs the release; None = the
+    // `apk` crate's bundled debug key (deterministic across exports, so
+    // `adb install -r` replaces the previous build).
+    let signer = match keystore {
+        Some(pem) => Some(
+            apk::Signer::from_path(Path::new(pem)).map_err(|e| {
+                Error::Cli(format!(
+                    "loading --android-keystore {pem}: {e} (want a PEM file \
+                     holding the certificate + unencrypted PKCS#8 private key)"
+                ))
+            })?,
+        ),
+        None => None,
+    };
+    apk.finish(signer)
         .map_err(|e| Error::Cli(format!("signing apk: {e}")))?;
 
     crate::msg::info!(
-        "wrote {} (target: android, ABIs: {}, {} game file(s), {} bundle bytes)",
+        "wrote {} (target: android, ABIs: {}, runtime: {}, {} game file(s), {} bundle bytes)",
         out_path.display(),
         ANDROID_ABIS
             .iter()
             .map(|a| a.target.android_abi())
             .collect::<Vec<_>>()
             .join(", "),
+        match source {
+            AndroidRuntimeSource::Engine => "cross-compiled",
+            AndroidRuntimeSource::Template => "prebuilt template",
+        },
         bundle.file_count(),
         bundle.total_bytes(),
     );
     crate::msg::info!("install with: adb install -r {}", out_path.display());
     crate::msg::info!("logs visible via: adb logcat -s usagi");
     Ok(())
+}
+
+/// Resolves the prebuilt android runtime template directory (wave-2 C4):
+/// `--template-path` (dir as-is, archive extracted), `--template-url`
+/// (verified download), or the shared cache keyed on this CLI's version.
+fn resolve_android_template_dir(
+    template_path: Option<&str>,
+    template_url: Option<&str>,
+    no_cache: bool,
+    luajit: bool,
+) -> Result<PathBuf> {
+    if let Some(p) = template_path {
+        let path = Path::new(p);
+        if path.is_dir() {
+            return Ok(path.to_path_buf());
+        }
+        // Archive: extract into a tempdir and leak it (into_path) — the
+        // export is a short-lived CLI process and the OS cleans /tmp.
+        let keep = tempfile::tempdir()
+            .map_err(|e| Error::Cli(format!("creating template tmpdir: {e}")))?;
+        let dir = keep.path().join("extracted");
+        templates::extract(path, &dir)?;
+        return Ok(keep.keep());
+    }
+    if let Some(url) = template_url {
+        let keep = tempfile::tempdir()
+            .map_err(|e| Error::Cli(format!("creating download tmpdir: {e}")))?;
+        let archive = keep.path().join(archive_name_from_url(url));
+        crate::msg::info!("downloading {url}");
+        templates::download_with_verify(url, &archive)?;
+        let dir = keep.path().join("extracted");
+        templates::extract(&archive, &dir)?;
+        return Ok(keep.keep());
+    }
+    let cache_root = templates::cache_dir()?;
+    let base = templates::template_base();
+    templates::ensure_cached(
+        &cache_root,
+        &base,
+        crate::core::version::VERSION,
+        templates::Target::Android,
+        no_cache,
+        luajit,
+    )
+}
+
+/// Template-mode guard (v4.4 NEEDED layer + v4.5 UND layer): a template
+/// cdylib must be loadable with nothing but the device's own system
+/// libraries — template mode has no sysroot to stage anything from.
+///
+/// Layer 1 (NEEDED): every `NEEDED` entry must be a system lib. A
+/// non-system one means the template was linked with a dynamic C++ runtime;
+/// the fix is rebuilding it with `-C link-arg=-static-libstdc++`.
+///
+/// Layer 2 (v4.5, UND imports): Android resolves every dynamic import at
+/// `dlopen` time (RTLD_NOW semantics since API 23), so one UNDEFINED symbol
+/// that no system library exports kills the app before any engine code —
+/// the exact "installs fine, has stopped, zero logs" boot regression wave-2
+/// shipped (a `sola_android_set_immersive` import against a glue older than
+/// the bridge). The engine's own build.rs now weak-fallbacks its glue
+/// externs so new ones cannot regress; this guard catches a stale template
+/// built before that rule, plus the classic desktop-GLFW leak, at export
+/// time instead of on a device.
+fn require_system_only_needed(so: &Path) -> Result<()> {
+    let needed = match elf_needed_so_names(so) {
+        Ok(names) => names,
+        Err(e) => {
+            return Err(Error::Cli(format!(
+                "scanning {}: {e} (template cdylibs must be valid ELF)",
+                so.display()
+            )));
+        }
+    };
+    for name in needed {
+        if !is_android_system_lib(&name) {
+            return Err(Error::Cli(format!(
+                "{ANDROID_LIB_NAME} needs {name} at load time, but template mode \
+                 has no NDK sysroot to stage it from. Rebuild the android \
+                 runtime template with `-C link-arg=-static-libstdc++` in \
+                 RUSTFLAGS, or export with --engine-path to cross-compile from \
+                 source (that path stages the library automatically)."
+            )));
+        }
+    }
+    let und = match elf_und_symbol_names(so) {
+        Ok(names) => names,
+        Err(e) => {
+            return Err(Error::Cli(format!(
+                "scanning {}: {e} (template cdylibs must be valid ELF)",
+                so.display()
+            )));
+        }
+    };
+    for name in &und {
+        if name.starts_with("sola_android_") {
+            return Err(Error::Cli(format!(
+                "template {ANDROID_LIB_NAME} imports `{name}`, which no system \
+                 library exports — the device kills the app at dlopen before any \
+                 code runs (the wave-2 load-time crash class). This template \
+                 predates the engine's weak-fallback rule; rebuild it from a \
+                 checkout whose engine build.rs and sola-raylib fork both carry \
+                 the v1.5 glue, or export with --engine-path."
+            )));
+        }
+        if name.to_ascii_lowercase().contains("glfw") {
+            return Err(Error::Cli(format!(
+                "template {ANDROID_LIB_NAME} imports desktop-only `{name}` — \
+                 Android has no GLFW and dlopen fails on it. The android build \
+                 must use the GLES/NativeActivity path only."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Reads the UNDEFINED dynamic-symbol names (the cdylib's import surface)
+/// out of an ELF cdylib (v4.5).
+///
+/// Same shape as `elf_needed_so_names`: program headers → PT_DYNAMIC →
+/// DT_SYMTAB / DT_STRTAB, with the symbol count from DT_HASH's `nchain` or
+/// — for NDK r27d-style objects that ship no DT_HASH — the DT_GNU_HASH
+/// chain walk. Accepts ELF32 and ELF64, little-endian.
+fn elf_und_symbol_names(so: &Path) -> Result<Vec<String>> {
+    let bytes = std::fs::read(so)
+        .map_err(|e| Error::Cli(format!("reading {} for UND scan: {e}", so.display())))?;
+    let err = |what: &str| Error::Cli(format!("UND scan of {}: {what}", so.display()));
+
+    if bytes.len() < 52 || !bytes.starts_with(b"\x7fELF") {
+        return Err(err("not an ELF file"));
+    }
+    if !matches!(bytes[4], 1 | 2) || bytes[5] != 1 {
+        return Err(err("unsupported ELF class or endianness"));
+    }
+    let is64 = bytes[4] == 2;
+    let u16_at = |o: usize| u16::from_le_bytes([bytes[o], bytes[o + 1]]);
+    let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    let u64_at = |o: usize| u64::from_le_bytes(bytes[o..o + 8].try_into().unwrap());
+    let (phoff, phentsize, phnum, dyn_entry) = if is64 {
+        (u64_at(32) as usize, u16_at(54) as usize, u16_at(56) as usize, 16usize)
+    } else {
+        (u32_at(28) as usize, u16_at(42) as usize, u16_at(44) as usize, 8usize)
+    };
+
+    let mut loads: Vec<(u64, u64, u64)> = Vec::new();
+    let mut dynamic: Option<(usize, usize)> = None;
+    for i in 0..phnum {
+        let base = phoff + i * phentsize;
+        let ph_size = if is64 { 56 } else { 32 };
+        if base
+            .checked_add(ph_size)
+            .is_none_or(|end| end > bytes.len())
+        {
+            return Err(err("program headers run past EOF"));
+        }
+        let p_type = u32_at(base);
+        let (p_offset, p_vaddr, p_filesz) = if is64 {
+            (u64_at(base + 8), u64_at(base + 16), u64_at(base + 32))
+        } else {
+            (
+                u32_at(base + 4) as u64,
+                u32_at(base + 8) as u64,
+                u32_at(base + 16) as u64,
+            )
+        };
+        if p_type == PT_LOAD {
+            loads.push((p_vaddr, p_filesz, p_offset));
+        } else if p_type == PT_DYNAMIC {
+            dynamic = Some((p_offset as usize, p_filesz as usize));
+        }
+    }
+    let Some((dyn_off, dyn_size)) = dynamic else {
+        return Err(err("no PT_DYNAMIC segment"));
+    };
+    let vaddr_to_offset = |vaddr: u64| -> Option<usize> {
+        loads
+            .iter()
+            .find(|(v, filesz, _)| vaddr >= *v && vaddr - v <= *filesz)
+            .map(|(v, _, off)| (vaddr - v + off) as usize)
+    };
+
+    let dyn_end = (dyn_off.saturating_add(dyn_size)).min(bytes.len());
+    let mut symtab_vaddr = None;
+    let mut strtab_vaddr = None;
+    let mut strsz = 0usize;
+    let mut hash_vaddr = None;
+    let mut gnu_hash_vaddr = None;
+    let mut i = dyn_off;
+    while i + dyn_entry <= dyn_end {
+        let (tag, val) = if is64 {
+            (u64_at(i), u64_at(i + 8))
+        } else {
+            (u32_at(i) as u64, u32_at(i + 4) as u64)
+        };
+        match tag {
+            DT_SYMTAB => symtab_vaddr = Some(val),
+            DT_STRTAB => strtab_vaddr = Some(val),
+            DT_STRSZ => strsz = val as usize,
+            DT_HASH => hash_vaddr = Some(val),
+            DT_GNU_HASH => gnu_hash_vaddr = Some(val),
+            DT_NULL => break,
+            _ => {}
+        }
+        i += dyn_entry;
+    }
+    let Some(symtab_vaddr) = symtab_vaddr else {
+        // No dynsym at all: the object has no dynamic symbols to check.
+        // (Hermetic fixtures and plain data ELFs land here; real cdylibs
+        // always carry one.)
+        return Ok(Vec::new());
+    };
+    let Some(strtab_vaddr) = strtab_vaddr else {
+        return Err(err("no DT_STRTAB entry"));
+    };
+    let strtab = vaddr_to_offset(strtab_vaddr)
+        .ok_or_else(|| err("DT_STRTAB points outside every PT_LOAD"))?;
+    if strtab.saturating_add(strsz) > bytes.len() {
+        return Err(err("dynamic string table runs past EOF"));
+    }
+    let symtab = vaddr_to_offset(symtab_vaddr)
+        .ok_or_else(|| err("DT_SYMTAB points outside every PT_LOAD"))?;
+
+    // Symbol count: DT_HASH's nchain is the authoritative dynsym length;
+    // fall back to walking the DT_GNU_HASH chains (bionic/rustc-built
+    // cdylibs ship GNU hash only).
+    let count = if let Some(hv) = hash_vaddr {
+        let ho = vaddr_to_offset(hv).ok_or_else(|| err("DT_HASH points outside PT_LOAD"))?;
+        if ho + 8 > bytes.len() {
+            return Err(err("DT_HASH table runs past EOF"));
+        }
+        u32_at(ho + 4) as usize
+    } else if let Some(ghv) = gnu_hash_vaddr {
+        let go = vaddr_to_offset(ghv)
+            .ok_or_else(|| err("DT_GNU_HASH points outside PT_LOAD"))?;
+        let word = if is64 { 8usize } else { 4 };
+        if go + 16 > bytes.len() {
+            return Err(err("DT_GNU_HASH header runs past EOF"));
+        }
+        let nbuckets = u32_at(go) as usize;
+        let symoffset = u32_at(go + 4) as usize;
+        let bloom_size = u32_at(go + 8) as usize;
+        let buckets = go + 16 + bloom_size * word;
+        let chains = buckets + nbuckets * 4;
+        if chains > bytes.len() {
+            return Err(err("DT_GNU_HASH tables run past EOF"));
+        }
+        let mut last = 0usize;
+        for b in 0..nbuckets {
+            let v = u32_at(buckets + b * 4) as usize;
+            if v > last {
+                last = v;
+            }
+        }
+        if last < symoffset {
+            symoffset
+        } else {
+            // Walk the bucket's chain until the end-of-chain bit.
+            let mut idx = last - symoffset;
+            loop {
+                if chains + (idx + 1) * 4 > bytes.len() {
+                    return Err(err("DT_GNU_HASH chain runs past EOF"));
+                }
+                let chain = u32_at(chains + idx * 4);
+                if chain & 1 != 0 {
+                    break symoffset + idx + 1;
+                }
+                idx += 1;
+            }
+        }
+    } else {
+        // Neither hash table: symbol count unknowable, treat as none.
+        return Ok(Vec::new());
+    };
+
+    let sym_entsize = if is64 { 24usize } else { 16 };
+    let mut out = Vec::new();
+    for k in 1..count {
+        let base = symtab + k * sym_entsize;
+        if base + sym_entsize > bytes.len() {
+            return Err(err("symbol table runs past EOF"));
+        }
+        let st_name = u32_at(base) as usize;
+        let st_shndx = u16_at(base + if is64 { 6 } else { 14 }) as usize;
+        if st_name == 0 || st_shndx != 0 {
+            continue;
+        }
+        let start = strtab + st_name;
+        if start >= strtab + strsz {
+            continue;
+        }
+        let Some(end) = bytes[start..strtab + strsz].iter().position(|&b| b == 0) else {
+            continue;
+        };
+        if let Ok(name) = String::from_utf8(bytes[start..start + end].to_vec()) {
+            out.push(name);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

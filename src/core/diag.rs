@@ -108,7 +108,7 @@ pub struct StartupSnapshot<'a> {
     pub gc_stepsize: i32,
     pub game_w: f32,
     pub game_h: f32,
-    pub pixel_perfect: bool,
+    pub pixel_perfect: crate::config::PixelPerfect,
     pub sprite_size: i32,
     pub pause_menu: bool,
     pub palette_custom: bool,
@@ -142,7 +142,7 @@ impl StartupSnapshot<'_> {
         } else {
             "bundled"
         };
-        let pixel_perfect = if self.pixel_perfect { "on" } else { "off" };
+        let pixel_perfect = format!("{:?}", self.pixel_perfect).to_lowercase();
         let pause_menu = if self.pause_menu { "on" } else { "off" };
         let heap_kb = self.lua_heap_bytes / 1024;
         crate::msg::dbg!("-- startup snapshot --");

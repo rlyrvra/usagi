@@ -1,15 +1,19 @@
-# Android cross-build CI for the Usagi Engine fork (v1.0).
+# Android cross-build CI for the Usagi Engine fork (v2.0).
 #
-# Standalone workflow: complements ci.yml without touching it. Every push
-# and PR cross-compiles the engine cdylib (`libusagi.so`) for all three
-# Android ABIs — the exact builds `usagi export --target android` performs —
-# and runs the unit test suite, so the Android runtime cannot regress
-# silently the way it did for the v4.1 launch crash (an unresolved
-# desktop-only symbol in the final link that no desktop check could see).
+# Standalone workflow: complements ci.yml without touching it. After the three per-ABI cross-builds, 
+# one job assembles a full installable APK from the built cdylibs through the exact prebuilt-
+# template path `usagi export --target android` uses in the wild
+# — so the manifest/bundle/icon/signing pipeline is exercised on every push,
+# not just the cdylib link.
 #
-# What this job proves: the engine compiles for arm64-v8a / armeabi-v7a /
-# x86_64 with the pinned NDK, and every `NEEDED` of each cdylib resolves
-# against bionic (no GLFW-era desktop symbols leaking into Android builds).
+# What the jobs prove:
+# 1. cross-build: the engine compiles for arm64-v8a / armeabi-v7a / x86_64
+#    with the pinned NDK, and every `NEEDED` of each cdylib resolves against
+#    bionic (no GLFW-era desktop symbols leaking into Android builds).
+# 2. unit tests on host.
+# 3. assemble-apk: a real APK can be packed from the produced cdylibs with
+#    NO NDK and NO SDK env (the template path), proving the C4 export
+#    pipeline end-to-end and uploading the installable artifact.
 
 name: android
 
@@ -43,15 +47,6 @@ jobs:
         with:
           path: usagi
 
-      # The engine's `[patch.crates-io]` resolves the patched sola-raylib
-      # from a sibling checkout. 
-      - name: Check out the patched sola-raylib fork
-        uses: actions/checkout@v4
-        with:
-          repository: rlyrvra/sola-raylib
-          ref: main
-          path: usagi/../sola-raylib
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -62,10 +57,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build
           ANDROID_ROOT="$HOME/Android/Sdk"
-          mkdir -p "$ANDROID_ROOT/ndk"
+          mkdir -p "$ANDROID_ROOT/ndk" "$ANDROID_ROOT/platforms/android-34"
           curl -sS -o /tmp/ndk.zip \
             "https://dl.google.com/android/repository/android-ndk-r27d-linux.zip"
           unzip -q /tmp/ndk.zip -d "$ANDROID_ROOT/ndk"
+          # framework attribute table for the manifest compiler (no Java needed)
+          curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34-ext7_r03.zip" \
+            || curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34_r02.zip"
+          unzip -q /tmp/p34.zip -d /tmp/p34
+          cp /tmp/p34/*/android.jar "$ANDROID_ROOT/platforms/android-34/android.jar"
           echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_ROOT/ndk/android-ndk-r27d" >> "$GITHUB_ENV"
 
@@ -81,10 +83,10 @@ jobs:
       - name: Cross-compile libusagi.so
         working-directory: usagi
         env:
-          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
         run: |
-          # bindgen needs libclang; the NDK ships one for the host.
-          # clang's builtin headers (stdarg.h et al) live in the NDK too.
+          # bindgen needs libclang; the NDK ships one for the host, and its
+          # builtin headers (stdarg.h et al) live in the NDK too.
           export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           UNDERSCORE="${{ matrix.abi.rust }}"
@@ -101,7 +103,7 @@ jobs:
 
       - name: Audit NEEDED symbols against bionic API 28
         env:
-          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
         run: |
           # The load-time crash class: any UND symbol bionic does not export
           # (a desktop-only extern, an API-newer-than-minSdk std call) makes
@@ -134,7 +136,7 @@ jobs:
       - name: Run unit tests (host)
         working-directory: usagi
         env:
-          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/lib
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
         run: |
           export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
           # Desktop raylib needs GL/X dev headers only for a full build; the
@@ -151,3 +153,67 @@ jobs:
         with:
           name: libusagi-${{ matrix.abi.rust }}
           path: usagi/libusagi-${{ matrix.abi.rust }}.so
+
+  # Assemble a full installable APK from the three cdylibs via
+  # the prebuilt-template export path — no NDK, no SDK, no engine checkout
+  # at export time. Proves the whole C4 pipeline (manifest + resources +
+  # icon + bundle + signing) on every push.
+  assemble-apk:
+    name: assemble apk (template path)
+    needs: android
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the engine fork
+        uses: actions/checkout@v4
+        with:
+          path: usagi
+
+      - name: Install Rust toolchain (host CLI build)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download the three cdylibs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libusagi-*
+          merge-multiple: true
+          path: cdylibs
+
+      - name: Build the host usagi CLI
+        working-directory: usagi
+        env:
+          LIBCLANG_PATH: /usr/lib/llvm-14/lib # runner libclang; build.rs bindgen only
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build \
+            libclang-dev mesa-common-dev libx11-dev libxext-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev libxi-dev libxrender-dev \
+            libxfixes-dev libudev-dev libasound2-dev pkg-config
+          cargo build --release
+          cp target/release/usagi /usr/local/bin/usagi
+
+      - name: Assemble the android runtime template
+        run: |
+          VERSION=$(cargo metadata --no-deps --format-version 1 --manifest-path usagi/Cargo.toml \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          mkdir -p tpl/lib/arm64-v8a tpl/lib/armeabi-v7a tpl/lib/x86_64 tpl/framework
+          cp cdylibs/libusagi-aarch64-linux-android.so tpl/lib/arm64-v8a/libusagi.so
+          cp cdylibs/libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
+          cp cdylibs/libusagi-x86_64-linux-android.so tpl/lib/x86_64/libusagi.so
+          printf 'version = "%s"\nluajit = false\n' "$VERSION" > tpl/template.toml
+          echo "version=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Export a demo APK through the template path (no NDK/SDK env)
+        env:
+          # prove the zero-install path: no ANDROID_* variables at all
+          ANDROID_HOME: ""
+          ANDROID_NDK_HOME: ""
+        run: |
+          usagi init demo-game
+          usagi export --target android --template-path tpl --output demo-game-android.apk demo-game
+          test -f demo-game-android.apk
+
+      - name: Upload the demo APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-game-android
+          path: demo-game-android.apk

@@ -1,0 +1,178 @@
+# Android release artifacts for the Usagi Engine fork.
+#
+# Triggers on a published release (tag = the version) and attaches:
+# - usagi-<version>-android.tar.gz(.sha256)     — the prebuilt lua55 runtime
+#   template the NDK-free `usagi export --target android` auto-fetches
+#   (`USAGI_TEMPLATE_BASE` already points at this fork's releases page).
+# - usagi-<version>-android-luajit.tar.gz(.sha256) — the luajit flavor,
+#   selected by `usagi export --target android --luajit`.
+# - demo-game-android.apk                      — the init-template game as a
+#   real APK, so anyone can install and see it running before exporting.
+#
+# The sha256 sidecars are mandatory: the export refuses a network-fetched
+# archive without a matching `<archive>.sha256`.
+#
+# Release signing note: the demo APK ships with the bundled debug key (fine
+# for sideloading). For a Play release, sign locally with
+# `usagi export --target android --android-keystore release.pem`.
+#
+# E3: the bionic undefined-symbol audit from android.yml runs here too, on
+# the exact cdylibs that go into the published template.
+
+name: release-android
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  NDK_VERSION: 27.0.12077973
+
+jobs:
+  android-template:
+    name: android runtime template (${{ matrix.flavor.name }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor:
+          - name: lua55
+            cargo_args: ""
+            template_flag: "false"
+            suffix: ""
+          - name: luajit
+            cargo_args: --no-default-features --features luajit
+            template_flag: "true"
+            suffix: "-luajit"
+    steps:
+      - name: Check out the engine fork
+        uses: actions/checkout@v4
+        with:
+          path: usagi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+
+      - name: Install Android NDK + framework jar
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          ANDROID_ROOT="$HOME/Android/Sdk"
+          mkdir -p "$ANDROID_ROOT/ndk" "$ANDROID_ROOT/platforms/android-34"
+          curl -sS -o /tmp/ndk.zip \
+            "https://dl.google.com/android/repository/android-ndk-r27d-linux.zip"
+          unzip -q /tmp/ndk.zip -d "$ANDROID_ROOT/ndk"
+          curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34-ext7_r03.zip" \
+            || curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34_r02.zip"
+          unzip -q /tmp/p34.zip -d /tmp/p34
+          cp /tmp/p34/*/android.jar "$ANDROID_ROOT/platforms/android-34/android.jar"
+          echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_ROOT/ndk/android-ndk-r27d" >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: usagi
+          key: release-android-r27d-${{ matrix.flavor.name }}
+
+      - name: Cross-compile the three cdylibs (static C++ runtime)
+        working-directory: usagi
+        env:
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
+        run: |
+          # -static-libstdc++ guarantees the template cdylibs have no
+          # libc++_shared.so NEEDED across rustc/NDK combinations — template
+          # mode has no sysroot to stage support libs from (v4.4 guard).
+          export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-static-libstdc++"
+          for pair in "aarch64-linux-android aarch64-linux-android" \
+                      "armv7-linux-androideabi armv7a-linux-androideabi" \
+                      "x86_64-linux-android x86_64-linux-android"; do
+            set -- $pair
+            RUST=$1; CLANG=$2
+            UNDERSCORE="${RUST//-/_}"; UPPER="${UNDERSCORE^^}"
+            export CARGO_TARGET_${UPPER}_LINKER="$BIN/${CLANG}28-clang"
+            export CC_${UNDERSCORE}="$BIN/${CLANG}28-clang"
+            export CXX_${UNDERSCORE}="$BIN/${CLANG}28-clang++"
+            export AR_${UNDERSCORE}="$BIN/llvm-ar"
+            export RANLIB_${UNDERSCORE}="$BIN/llvm-ranlib"
+            cargo build --release --lib --target "$RUST" ${{ matrix.flavor.cargo_args }}
+            cp "target/$RUST/release/libusagi.so" "libusagi-$RUST.so"
+          done
+
+      - name: E3 — audit NEEDED symbols against bionic API 28
+        env:
+          LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
+        run: |
+          SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+          case "${{ matrix.flavor.name }}" in
+            luajit) TRIPLE_SUFFIX="-luajit" ;;
+            *) TRIPLE_SUFFIX="" ;;
+          esac
+          for pair in "aarch64-linux-android aarch64-linux-android" \
+                      "armv7-linux-androideabi arm-linux-androideabi" \
+                      "x86_64-linux-android x86_64-linux-android"; do
+            set -- $pair
+            RUST=$1; SYSABI=$2
+            SO="libusagi-$RUST.so"
+            for lib in libc libm libdl liblog libandroid libEGL libGLESv2; do
+              readelf -sW --dyn-syms "$SYS/$SYSABI/28/lib$lib.so" | awk '{print $8}' | sed 's/@.*//'
+            done | sort -u > /tmp/provided.txt
+            readelf -sW --dyn-syms "$SO" | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/und.txt
+            MISSING=$(comm -23 /tmp/und.txt /tmp/provided.txt)
+            if [ -n "$MISSING" ]; then
+              echo "::error::$SO: symbols not in bionic API 28:"; echo "$MISSING"; exit 1
+            fi
+            if grep -q glfw /tmp/und.txt; then
+              echo "::error::$SO: desktop-only GLFW symbol leaked into the link"; exit 1
+            fi
+            echo "$SO: all $(wc -l < /tmp/und.txt) UND symbols resolve against bionic 28"
+          done
+
+      - name: Assemble the runtime template archive
+        id: tpl
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [ -n "$VERSION" ] && [ "$VERSION" != "${GITHUB_REF_NAME}" ] || VERSION=$(cargo metadata --no-deps --format-version 1 --manifest-path usagi/Cargo.toml | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          mkdir -p tpl/lib/arm64-v8a tpl/lib/armeabi-v7a tpl/lib/x86_64 tpl/framework
+          cp libusagi-aarch64-linux-android.so  tpl/lib/arm64-v8a/libusagi.so
+          cp libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
+          cp libusagi-x86_64-linux-android.so    tpl/lib/x86_64/libusagi.so
+          printf 'version = "%s"\nluajit = %s\n' "$VERSION" "${{ matrix.flavor.template_flag }}" > tpl/template.toml
+          cp "$ANDROID_HOME/platforms/android-34/android.jar" tpl/framework/android.jar
+          NAME="usagi-$VERSION-android${{ matrix.flavor.suffix }}.tar.gz"
+          tar czf "$NAME" -C . tpl
+          sha256sum "$NAME" | awk '{print $1"  "$2}' > "$NAME.sha256"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build a demo APK through the template path (no NDK/SDK env)
+        env:
+          ANDROID_HOME: ""
+          ANDROID_NDK_HOME: ""
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            mesa-common-dev libx11-dev libxext-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev libxi-dev libxrender-dev \
+            libxfixes-dev libudev-dev libasound2-dev pkg-config
+          cd usagi && cargo build --release && sudo cp target/release/usagi /usr/local/bin/usagi && cd ..
+          usagi init demo-game
+          usagi export --target android --template-path tpl --output "demo-game-${{ steps.tpl.outputs.version }}-android.apk" demo-game
+
+      - name: Upload artifacts to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release upload "$TAG" \
+            "${{ steps.tpl.outputs.name }}" \
+            "${{ steps.tpl.outputs.name }}.sha256" \
+            "demo-game-${{ steps.tpl.outputs.version }}-android.apk" \
+            --clobber --repo "$GITHUB_REPOSITORY"

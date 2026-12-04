@@ -1,4 +1,4 @@
-//! core/config/parse.rs (v1.2)
+//! core/config/parse.rs (v1.4)
 //!
 //! Per-source parsing into `Partial`. Invalid values drop to `None`; only
 //! `usagi.conf` warns, because frontmatter shares the file with prose comments
@@ -64,6 +64,60 @@ fn parse_bool(value: &str, key: &str, warn: bool) -> Option<bool> {
     }
 }
 
+/// `pixel_perfect` accepts the historical `true`/`false` plus the v4.3
+/// `auto` high-DPI mode.
+fn parse_pixel_perfect(value: &str, key: &str, warn: bool) -> Option<super::PixelPerfect> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "on" => Some(super::PixelPerfect::On),
+        "false" | "off" => Some(super::PixelPerfect::Off),
+        "auto" => Some(super::PixelPerfect::Auto),
+        _ => {
+            if warn {
+                crate::msg::warn!(
+                    "usagi.conf: '{key}' expects true, false, or auto, got '{value}'"
+                );
+            }
+            None
+        }
+    }
+}
+
+fn parse_screen_fit(value: &str, key: &str, warn: bool) -> Option<super::ScreenFit> {
+    match value.to_ascii_lowercase().as_str() {
+        "letterbox" | "fit" => Some(super::ScreenFit::Letterbox),
+        "stretch" | "fill" => Some(super::ScreenFit::Stretch),
+        "cover" | "crop" => Some(super::ScreenFit::Cover),
+        _ => {
+            if warn {
+                crate::msg::warn!(
+                    "usagi.conf: '{key}' expects letterbox, stretch, or cover, got '{value}'"
+                );
+            }
+            None
+        }
+    }
+}
+
+fn parse_screen_orientation(
+    value: &str,
+    key: &str,
+    warn: bool,
+) -> Option<super::ScreenOrientation> {
+    match value.to_ascii_lowercase().as_str() {
+        "sensor" => Some(super::ScreenOrientation::Sensor),
+        "portrait" => Some(super::ScreenOrientation::Portrait),
+        "landscape" => Some(super::ScreenOrientation::Landscape),
+        _ => {
+            if warn {
+                crate::msg::warn!(
+                    "usagi.conf: '{key}' expects sensor, portrait, or landscape, got '{value}'"
+                );
+            }
+            None
+        }
+    }
+}
+
 /// Empty values are ignored so `name =` falls through to a lower source
 /// instead of clobbering it with an empty string.
 fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: bool) {
@@ -74,7 +128,11 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
     match key {
         "name" => p.name = Some(value.to_string()),
         "game_id" => p.game_id = Some(value.to_string()),
-        "pixel_perfect" => p.pixel_perfect = parse_bool(value, key, warn),
+        "pixel_perfect" => p.pixel_perfect = parse_pixel_perfect(value, key, warn),
+        "screen_fit" => p.screen_fit = parse_screen_fit(value, key, warn),
+        "screen_orientation" => {
+            p.screen_orientation = parse_screen_orientation(value, key, warn)
+        }
         "pause_menu" => p.pause_menu = parse_bool(value, key, warn),
         "pause_on_focus_lost" => p.pause_on_focus_lost = parse_bool(value, key, warn),
         "initial_fullscreen" => p.initial_fullscreen = parse_bool(value, key, warn),
@@ -83,8 +141,48 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "sprite_size" => p.sprite_size = parse_positive_int(value, key, warn),
         "icon" => p.icon = parse_index(value, key, warn),
         "gif_length" => p.gif_length = parse_non_infinite_float(value, key, warn),
-        "show_touch_controls" => p.show_touch_controls = parse_bool(value, key, warn),
+        // v4.4: booleans keep the historical meaning (true = overlay
+        // everywhere, false = nowhere); anything else parses as the token
+        // selection ("android", "web,detect", …). parse_bool runs quiet so
+        // a non-boolean string warns once, from the token parser only.
+        "show_touch_controls" => {
+            p.show_touch_controls = match parse_bool(value, key, false) {
+                Some(b) => Some(super::TouchControls::from_bool(b)),
+                None => super::parse_touch_controls(value, key, warn),
+            };
+        }
         "touch_buttons" => p.touch_buttons = Some(value.to_string()),
+        "touch_scale" => {
+            p.touch_scale = match value.parse::<f32>() {
+                Ok(n) if n.is_finite() && n > 0.0 => Some(n),
+                _ => {
+                    if warn {
+                        crate::msg::warn!(
+                            "usagi.conf: '{key}' expects a positive number, got '{value}'"
+                        );
+                    }
+                    None
+                }
+            };
+        }
+        "touch_opacity" => {
+            p.touch_opacity = match value.parse::<f32>() {
+                Ok(n) if (0.0..=1.0).contains(&n) => Some(n),
+                _ => {
+                    if warn {
+                        crate::msg::warn!(
+                            "usagi.conf: '{key}' expects a number between 0.0 and 1.0, got '{value}'"
+                        );
+                    }
+                    None
+                }
+            };
+        }
+        "max_fps" => p.max_fps = parse_positive_int(value, key, warn).map(|v| v as u32),
+        "android_version_code" => {
+            p.android_version_code = parse_positive_int(value, key, warn).map(|v| v as u32)
+        }
+        "android_version_name" => p.android_version_name = Some(value.to_string()),
         _ => {
             if warn {
                 crate::msg::warn!("usagi.conf: unknown key '{key}'");
@@ -161,8 +259,21 @@ impl Partial {
         if let Ok(Some(t)) = tbl.get::<Option<String>>("name") {
             p.name = Some(t);
         }
-        if let Ok(Some(t)) = tbl.get::<Option<bool>>("pixel_perfect") {
-            p.pixel_perfect = Some(t);
+        // `pixel_perfect` accepts a bool or the string "auto" from `_config()`.
+        if let Ok(Some(b)) = tbl.get::<Option<bool>>("pixel_perfect") {
+            p.pixel_perfect = Some(if b {
+                super::PixelPerfect::On
+            } else {
+                super::PixelPerfect::Off
+            });
+        } else if let Ok(Some(s)) = tbl.get::<Option<String>>("pixel_perfect") {
+            p.pixel_perfect = parse_pixel_perfect(&s, "pixel_perfect", false);
+        }
+        if let Ok(Some(s)) = tbl.get::<Option<String>>("screen_fit") {
+            p.screen_fit = parse_screen_fit(&s, "screen_fit", false);
+        }
+        if let Ok(Some(s)) = tbl.get::<Option<String>>("screen_orientation") {
+            p.screen_orientation = parse_screen_orientation(&s, "screen_orientation", false);
         }
         if let Ok(Some(t)) = tbl.get::<Option<String>>("game_id") {
             p.game_id = Some(t);
@@ -200,10 +311,36 @@ impl Partial {
             p.gif_length = Some(g);
         }
         if let Ok(Some(b)) = tbl.get::<Option<bool>>("show_touch_controls") {
-            p.show_touch_controls = Some(b);
+            p.show_touch_controls = Some(super::TouchControls::from_bool(b));
+        } else if let Ok(Some(s)) = tbl.get::<Option<String>>("show_touch_controls") {
+            p.show_touch_controls = super::parse_touch_controls(&s, "show_touch_controls", true);
         }
         if let Ok(Some(s)) = tbl.get::<Option<String>>("touch_buttons") {
             p.touch_buttons = Some(s);
+        }
+        if let Ok(Some(v)) = tbl.get::<Option<f32>>("touch_scale")
+            && v.is_finite()
+            && v > 0.0
+        {
+            p.touch_scale = Some(v);
+        }
+        if let Ok(Some(v)) = tbl.get::<Option<f32>>("touch_opacity")
+            && (0.0..=1.0).contains(&v)
+        {
+            p.touch_opacity = Some(v);
+        }
+        if let Ok(Some(v)) = tbl.get::<Option<u32>>("max_fps")
+            && v >= 1
+        {
+            p.max_fps = Some(v);
+        }
+        if let Ok(Some(v)) = tbl.get::<Option<u32>>("android_version_code")
+            && v >= 1
+        {
+            p.android_version_code = Some(v);
+        }
+        if let Ok(Some(v)) = tbl.get::<Option<String>>("android_version_name") {
+            p.android_version_name = Some(v);
         }
         p
     }

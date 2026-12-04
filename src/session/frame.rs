@@ -136,15 +136,16 @@ impl Session {
             self.display_logged = true;
             let res = self.config.resolution;
             let dpi = self.rl.get_window_scale_dpi();
-            let (fit, _, _) = game_view_transform(
+            let vt = game_view_transform(
                 screen_w,
                 screen_h,
                 res,
                 self.config.pixel_perfect,
+                self.config.screen_fit,
                 self.settings.rotation,
             );
             crate::msg::info!(
-                "display: game {}x{}, window {}x{} logical, {}x{} framebuffer, dpi {:.2}x{:.2}, pixel_perfect {}, fit {}x",
+                "display: game {}x{}, window {}x{} logical, {}x{} framebuffer, dpi {:.2}x{:.2}, pixel_perfect {:?}, fit {:?}, scale {:.2}x{:.2}",
                 res.w as i32,
                 res.h as i32,
                 screen_w,
@@ -154,7 +155,9 @@ impl Session {
                 dpi.x,
                 dpi.y,
                 self.config.pixel_perfect,
-                fit,
+                self.config.screen_fit,
+                vt.scale_x,
+                vt.scale_y,
             );
         }
         let prior_state = self.input_bridge.state.get();
@@ -163,6 +166,7 @@ impl Session {
             input::SampleConfig {
                 res: self.config.resolution,
                 pixel_perfect: self.config.pixel_perfect,
+                screen_fit: self.config.screen_fit,
                 rotation: self.settings.rotation,
             },
             input::SampleContext {
@@ -337,16 +341,26 @@ impl Session {
         // strips exposed by the shifted RT read as the game's background.
         // Letterbox bars stay black.
         if shake != (0.0, 0.0) {
-            let (scale, top_left_x, top_left_y) =
-                game_view_transform(screen_w, screen_h, res, self.config.pixel_perfect, rotation);
-            let (foot_w, foot_h) = crate::core::platform::render::footprint(res, scale, rotation);
-            d.draw_rectangle(
-                top_left_x as i32,
-                top_left_y as i32,
-                foot_w as i32,
-                foot_h as i32,
-                color(self.last_clear.get()),
+            let vt = game_view_transform(
+                screen_w,
+                screen_h,
+                res,
+                self.config.pixel_perfect,
+                self.config.screen_fit,
+                rotation,
             );
+            // Stretch fills the window; letterbox/cover center a scaled
+            // footprint (cover's can overflow the window).
+            let (rect_x, rect_y, foot_w, foot_h) = if self.config.screen_fit
+                == crate::config::ScreenFit::Stretch
+            {
+                (0, 0, screen_w, screen_h)
+            } else {
+                let (fw, fh) =
+                    crate::core::platform::render::footprint(res, vt.scale(), rotation);
+                (vt.top_left_x as i32, vt.top_left_y as i32, fw as i32, fh as i32)
+            };
+            d.draw_rectangle(rect_x, rect_y, foot_w, foot_h, color(self.last_clear.get()));
         }
         {
             let mut sm = self.shader.borrow_mut();
@@ -359,6 +373,7 @@ impl Session {
                     screen_h,
                     res,
                     self.config.pixel_perfect,
+                    self.config.screen_fit,
                     shake,
                     rotation,
                 );
@@ -370,6 +385,7 @@ impl Session {
                     screen_h,
                     res,
                     self.config.pixel_perfect,
+                    self.config.screen_fit,
                     shake,
                     rotation,
                 );

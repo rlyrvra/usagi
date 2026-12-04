@@ -20,7 +20,10 @@ use sola_raylib::prelude::*;
 #[derive(Copy, Clone)]
 pub struct SampleConfig {
     pub res: crate::config::Resolution,
-    pub pixel_perfect: bool,
+    pub pixel_perfect: crate::config::PixelPerfect,
+    /// RT-to-window mapping; must match what `draw_render_target` used this
+    /// frame or touch/mouse coords drift off the image.
+    pub screen_fit: crate::config::ScreenFit,
     /// Display rotation in degrees; mirrored into the mouse inversion.
     pub rotation: u16,
 }
@@ -57,6 +60,7 @@ impl InputState {
         let SampleConfig {
             res,
             pixel_perfect,
+            screen_fit,
             rotation,
         } = cfg;
         let SampleContext {
@@ -92,7 +96,7 @@ impl InputState {
         let m = rl.get_mouse_position();
         let sw = rl.get_screen_width();
         let sh = rl.get_screen_height();
-        let (mx, my) = screen_to_game(m.x, m.y, sw, sh, res, pixel_perfect, rotation);
+        let (mx, my) = screen_to_game(m.x, m.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
         let mouse_over = rl.is_cursor_on_screen() && point_in_game_area(mx, my, res);
 
         let touch_count_raw = rl.get_touch_point_count().clamp(0, MAX_TOUCHES as u32);
@@ -100,7 +104,7 @@ impl InputState {
         let mut touch_held = 0u32;
         for i in 0..touch_count_raw {
             let p = rl.get_touch_position(i);
-            let (gx, gy) = screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, rotation);
+            let (gx, gy) = screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
             touch_positions[i as usize] = (gx, gy);
             touch_held |= 1u32 << i;
         }

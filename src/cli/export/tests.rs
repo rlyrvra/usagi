@@ -1,4 +1,4 @@
-//! cli/export/tests.rs (v2.2)
+//! cli/export/tests.rs (v2.4)
 //!
 //! The PE subsystem patch (byte-exact, plus both rejection paths), web-shell
 //! override precedence, canvas-dims scaling and substitution, and the naming
@@ -7,7 +7,13 @@
 //! sanitizing, manifest shape, default APK output name). v2.2 adds the
 //! launch-fix tests: a minimal just-enough-ELF64 builder for the NEEDED
 //! scanner, the Android system-lib allowlist, and the sysroot staging of
-//! `libc++_shared.so`.
+//! `libc++_shared.so`. v2.4 fixes the two sysroot-staging tests to build
+//! their fixture sysroot under the *host* tag the code actually probes
+//! (`android_host_tag()`), which makes them pass on Windows/macOS hosts
+//! too — the v2.2 fixtures hard-coded `linux-x86_64`, so the suite failed
+//! on every non-Linux machine without an NDK. Adds the v4.4 android
+//! manifest tests (orientation, versions, targetSdk) and the template
+//! system-only NEEDED guard.
 use super::*;
 use tempfile::tempdir;
 
@@ -270,11 +276,13 @@ fn java_package_part_falls_back_on_empty_slug() {
 #[test]
 fn android_manifest_is_nativeactivity_shaped() {
     let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
-    let manifest = build_android_manifest(&name);
+    let manifest = build_android_manifest(&name, None, None, None, ANDROID_TARGET_SDK);
     let package = manifest.package.expect("package set");
     assert_eq!(package, "com.usagi.spr");
     assert_eq!(manifest.sdk.min_sdk_version, Some(ANDROID_API_LEVEL));
     assert_eq!(manifest.sdk.target_sdk_version, Some(29));
+    assert_eq!(manifest.version_code, Some(1));
+    assert_eq!(manifest.version_name.as_deref(), Some("1.0"));
     assert_eq!(manifest.application.has_code, Some(false));
     let activity = &manifest.application.activities[0];
     assert_eq!(activity.name.as_deref(), Some("android.app.NativeActivity"));
@@ -285,6 +293,65 @@ fn android_manifest_is_nativeactivity_shaped() {
     let filter = &activity.intent_filters[0];
     assert_eq!(filter.actions, vec!["android.intent.action.MAIN"]);
     assert_eq!(filter.categories, vec!["android.intent.category.LAUNCHER"]);
+}
+
+#[test]
+fn android_manifest_orientation_lock_is_per_game() {
+    // Wave-2 A1: `screen_orientation = portrait` in usagi.conf becomes the
+    // activity's android:screenOrientation; unset omits the attribute so
+    // the activity follows the sensor exactly like every prior release.
+    let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
+    let portrait = build_android_manifest(&name, Some("portrait"), None, None, ANDROID_TARGET_SDK);
+    let activity = &portrait.application.activities[0];
+    assert_eq!(activity.orientation.as_deref(), Some("portrait"));
+
+    let landscape =
+        build_android_manifest(&name, Some("sensorLandscape"), None, None, ANDROID_TARGET_SDK);
+    assert_eq!(
+        landscape.application.activities[0].orientation.as_deref(),
+        Some("sensorLandscape")
+    );
+
+    let sensor = build_android_manifest(&name, None, None, None, ANDROID_TARGET_SDK);
+    assert_eq!(sensor.application.activities[0].orientation, None);
+}
+
+#[test]
+fn android_manifest_carries_conf_versions_and_target_sdk() {
+    // Wave-2 C3 + C1: conf-driven version fields, and targetSdk 30 once the
+    // launcher icon (resources.arsc) ships.
+    let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
+    let manifest = build_android_manifest(
+        &name,
+        None,
+        Some(7),
+        Some("1.1.0"),
+        ANDROID_TARGET_SDK_WITH_RES,
+    );
+    assert_eq!(manifest.version_code, Some(7));
+    assert_eq!(manifest.version_name.as_deref(), Some("1.1.0"));
+    assert_eq!(manifest.sdk.target_sdk_version, Some(30));
+}
+
+#[test]
+fn android_template_guard_rejects_dynamic_cxx_runtime() {
+    // Wave-2 C4: template mode has no sysroot to stage libc++_shared.so
+    // from, so a template cdylib with that NEEDED is a hard error pointing
+    // at -static-libstdc++.
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_needed(&["liblog.so", "libc++_shared.so"]),
+    )
+    .unwrap();
+    let err = require_system_only_needed(&so).unwrap_err();
+    assert!(format!("{err}").contains("static-libstdc++"), "got: {err}");
+
+    // A system-only NEEDED list passes the guard.
+    let ok = dir.path().join("ok.so");
+    std::fs::write(&ok, build_minimal_elf64_with_needed(&["liblog.so"])).unwrap();
+    require_system_only_needed(&ok).unwrap();
 }
 
 #[test]
@@ -508,9 +575,14 @@ fn stage_android_support_libs_pulls_from_ndk_sysroot() {
         build_minimal_elf64_with_needed(&["liblog.so", "libc++_shared.so"]),
     )
     .unwrap();
+    // The fixture sysroot must sit under the tag `stage_android_support_libs`
+    // probes — `android_host_tag()` — not a hard-coded linux path. Using the
+    // same fn the code uses keeps this hermetic on every host (v2.4).
     let sysroot_lib = dir
         .path()
-        .join("ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android");
+        .join("ndk/toolchains/llvm/prebuilt")
+        .join(android_host_tag())
+        .join("sysroot/usr/lib/aarch64-linux-android");
     std::fs::create_dir_all(&sysroot_lib).unwrap();
     std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
 
@@ -534,7 +606,9 @@ fn stage_android_support_libs_resolves_the_v7a_sysroot_triple() {
     std::fs::write(&so, build_minimal_elf32_with_needed(&["libc++_shared.so"])).unwrap();
     let sysroot_lib = dir
         .path()
-        .join("ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi");
+        .join("ndk/toolchains/llvm/prebuilt")
+        .join(android_host_tag())
+        .join("sysroot/usr/lib/arm-linux-androideabi");
     std::fs::create_dir_all(&sysroot_lib).unwrap();
     std::fs::write(sysroot_lib.join("libc++_shared.so"), b"fake lib").unwrap();
 
@@ -600,4 +674,166 @@ fn stage_android_support_libs_names_the_sysroot_when_lib_missing() {
     let err = stage_android_support_libs(&so, &dir.path().join("empty-ndk"), &ANDROID_ABIS[0])
         .unwrap_err();
     assert!(format!("{err}").contains("libc++_shared.so"), "got: {err}");
+}
+
+/// ELF64 fixture with one PT_LOAD + PT_DYNAMIC carrying a dynsym whose
+/// entries are all UNDEFINED (shndx = 0), counted via a DT_HASH table —
+/// the minimal shape `elf_und_symbol_names` needs (v4.5).
+fn build_minimal_elf64_with_und_hash(names: &[&str]) -> Vec<u8> {
+    build_minimal_elf64_with_und(names, false)
+}
+
+/// Same fixture but counted via DT_GNU_HASH (NDK r27d-style, no DT_HASH) —
+/// exercises the chain-walk fallback.
+fn build_minimal_elf64_with_und_gnu_hash(names: &[&str]) -> Vec<u8> {
+    build_minimal_elf64_with_und(names, true)
+}
+
+fn build_minimal_elf64_with_und(names: &[&str], gnu_hash: bool) -> Vec<u8> {
+    let phoff: usize = 64;
+    let symtab: usize = phoff + 2 * 56;
+    let sym_count = names.len() + 1; // leading null symbol
+    let symtab_len = sym_count * 24;
+    let hash: usize = symtab + symtab_len;
+    let strtab: usize = if gnu_hash {
+        // GNU hash: header(16) + bloom(1×8) + buckets(1×4) + chains(count×4)
+        hash + 16 + 8 + 4 + sym_count * 4
+    } else {
+        hash + 8 + 4 + sym_count * 4 // nbuckets=1, nchain=sym_count
+    };
+    let mut blob: Vec<u8> = Vec::new();
+    // Offset 0 in a dynstr is the null-symbol placeholder (st_name == 0 is
+    // skipped by the scanner), so pad the blob so real names start at >= 1.
+    blob.push(0);
+    let mut offs: Vec<usize> = Vec::new();
+    for name in names {
+        offs.push(blob.len());
+        blob.extend_from_slice(name.as_bytes());
+        blob.push(0);
+    }
+    let dynamic: usize = strtab + blob.len();
+    let dyn_entries = 5usize; // SYMTAB, STRTAB, STRSZ, HASH/GNU, NULL
+    let total_len = dynamic + dyn_entries * 16;
+    let mut out = vec![0u8; total_len];
+
+    // Ehdr: ELF64 LE, ET_DYN-ish; only phoff/phnum matter for the scanner.
+    out[0..4].copy_from_slice(b"\x7fELF");
+    out[4] = 2;
+    out[5] = 1;
+    out[32..40].copy_from_slice(&(phoff as u64).to_le_bytes());
+    out[54..56].copy_from_slice(&56u16.to_le_bytes());
+    out[56..58].copy_from_slice(&2u16.to_le_bytes());
+
+    // Phdr 0: PT_LOAD covering the whole file (vaddr == offset).
+    out[phoff..phoff + 4].copy_from_slice(&1u32.to_le_bytes());
+    out[phoff + 8..phoff + 16].copy_from_slice(&0u64.to_le_bytes()); // offset
+    out[phoff + 16..phoff + 24].copy_from_slice(&0u64.to_le_bytes()); // vaddr
+    out[phoff + 32..phoff + 40].copy_from_slice(&(total_len as u64).to_le_bytes()); // filesz
+    // Phdr 1: PT_DYNAMIC.
+    let pd = phoff + 56;
+    out[pd..pd + 4].copy_from_slice(&2u32.to_le_bytes());
+    out[pd + 8..pd + 16].copy_from_slice(&(dynamic as u64).to_le_bytes());
+    out[pd + 16..pd + 24].copy_from_slice(&(dynamic as u64).to_le_bytes());
+    out[pd + 32..pd + 40].copy_from_slice(&(dyn_entries as u64 * 16).to_le_bytes());
+
+    // Dynsym: null symbol + UND entries (shndx 0).
+    for (k, name_off) in offs.iter().enumerate() {
+        let base = symtab + (k + 1) * 24;
+        out[base..base + 4].copy_from_slice(&(*name_off as u32).to_le_bytes());
+        out[base + 4] = 0x12; // STB_GLOBAL | STT_FUNC
+        // st_shndx stays 0 = UND.
+    }
+
+    // Hash table. Both forms count `sym_count` symbols.
+    if gnu_hash {
+        out[hash..hash + 4].copy_from_slice(&1u32.to_le_bytes()); // nbuckets
+        out[hash + 4..hash + 8].copy_from_slice(&1u32.to_le_bytes()); // symoffset
+        out[hash + 8..hash + 12].copy_from_slice(&1u32.to_le_bytes()); // bloom_size
+        out[hash + 12..hash + 16].copy_from_slice(&0u32.to_le_bytes()); // bloom_shift
+        // bloom word (zero), bucket[0] = 1 (points at sym #1).
+        out[hash + 16 + 8..hash + 16 + 12].copy_from_slice(&1u32.to_le_bytes());
+        // chains[] starts at hash+28; chain for sym #1 (idx 0) with the
+        // end-of-chain bit set.
+        out[hash + 28..hash + 32].copy_from_slice(&1u32.to_le_bytes());
+        let dh = dynamic;
+        out[dh..dh + 8].copy_from_slice(&6u64.to_le_bytes()); // DT_SYMTAB
+        out[dh + 8..dh + 16].copy_from_slice(&(symtab as u64).to_le_bytes());
+        out[dh + 16..dh + 24].copy_from_slice(&5u64.to_le_bytes()); // DT_STRTAB
+        out[dh + 24..dh + 32].copy_from_slice(&(strtab as u64).to_le_bytes());
+        out[dh + 32..dh + 40].copy_from_slice(&10u64.to_le_bytes()); // DT_STRSZ
+        out[dh + 40..dh + 48].copy_from_slice(&(blob.len() as u64).to_le_bytes());
+        out[dh + 48..dh + 56].copy_from_slice(&0x6FFF_FEF5u64.to_le_bytes());
+        out[dh + 56..dh + 64].copy_from_slice(&(hash as u64).to_le_bytes());
+    } else {
+        out[hash..hash + 4].copy_from_slice(&1u32.to_le_bytes()); // nbuckets
+        out[hash + 4..hash + 8].copy_from_slice(&(sym_count as u32).to_le_bytes()); // nchain
+        out[hash + 8..hash + 12].copy_from_slice(&1u32.to_le_bytes()); // bucket[0] = 1
+        // chains: last one carries the end bit (content is not walked for
+        // DT_HASH counting, but keep it plausible).
+        let last_chain = hash + 12 + (sym_count - 1) * 4;
+        out[last_chain..last_chain + 4].copy_from_slice(&1u32.to_le_bytes());
+        let dh = dynamic;
+        out[dh..dh + 8].copy_from_slice(&6u64.to_le_bytes());
+        out[dh + 8..dh + 16].copy_from_slice(&(symtab as u64).to_le_bytes());
+        out[dh + 16..dh + 24].copy_from_slice(&5u64.to_le_bytes());
+        out[dh + 24..dh + 32].copy_from_slice(&(strtab as u64).to_le_bytes());
+        out[dh + 32..dh + 40].copy_from_slice(&10u64.to_le_bytes());
+        out[dh + 40..dh + 48].copy_from_slice(&(blob.len() as u64).to_le_bytes());
+        out[dh + 48..dh + 56].copy_from_slice(&4u64.to_le_bytes()); // DT_HASH
+        out[dh + 56..dh + 64].copy_from_slice(&(hash as u64).to_le_bytes());
+    }
+
+    // Dynstr blob.
+    out[strtab..strtab + blob.len()].copy_from_slice(&blob);
+    out
+}
+
+#[test]
+fn template_guard_rejects_a_glue_und_import_dt_hash() {
+    // The wave-2 boot-crash shape: a template cdylib importing a glue
+    // symbol no system library exports. The export must refuse instead of
+    // shipping an APK the device kills at dlopen.
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_und_hash(&["libc.so", "sola_android_set_immersive"]),
+    )
+    .unwrap();
+    let err = require_system_only_needed(&so).unwrap_err();
+    let msg = format!("{err}");
+    assert!(msg.contains("sola_android_set_immersive"), "got: {msg}");
+    assert!(msg.contains("dlopen"), "got: {msg}");
+}
+
+#[test]
+fn template_guard_rejects_a_glue_und_import_gnu_hash() {
+    // Same refusal through the DT_GNU_HASH path (NDK r27d ships no DT_HASH).
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(&so, build_minimal_elf64_with_und_gnu_hash(&["sola_android_set_immersive"]))
+        .unwrap();
+    let err = require_system_only_needed(&so).unwrap_err();
+    assert!(
+        format!("{err}").contains("sola_android_set_immersive"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn template_guard_allows_bionic_und_imports() {
+    // Ordinary bionic imports (liblog/libandroid symbols) must sail through:
+    // every real cdylib carries dozens of them.
+    let dir = tempdir().unwrap();
+    let so = dir.path().join("libusagi.so");
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_und_hash(&[
+            "__android_log_write",
+            "AAssetManager_open",
+            "eglMakeCurrent",
+        ]),
+    )
+    .unwrap();
+    require_system_only_needed(&so).expect("bionic UND imports are fine");
 }

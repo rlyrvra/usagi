@@ -22,6 +22,12 @@ exclude = ["examples", ".zed", "docs", "justfile", "*.sh"]
 name = "usagi"
 crate-type = ["rlib", "cdylib"]
 
+[build-dependencies]
+# Android only (see build.rs): compiles the weak `sola_android_set_immersive`
+# fallback so a glue older than the engine's immersive extern can never
+# produce a cdylib with an unresolved import (the load-time crash class).
+cc = "1"
+
 [features]
 default = ["lua55"]
 lua55 = ["mlua/lua55"]

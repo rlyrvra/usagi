@@ -1,7 +1,9 @@
-//! core/input/touch_overlay.rs (v1.1)
+//! core/input/touch_overlay.rs (v1.3)
 //!
-//! Virtual touch buttons drawn over the frame. Enabled by
-//! `show_touch_controls = true` in config; per-button sprites live at
+//! Virtual touch buttons drawn over the frame. Enabled by the v4.4
+//! `show_touch_controls` selection in config (`"always"`, platform tokens
+//! like `"android"`/`"web,android"`, or `"detect"` — the historical
+//! `true`/`false` still parse); per-button sprites live at
 //! `sprites/touch_<ACTION>.png` (flat naming — no subdirectory).
 //!
 //! Buttons inject into the action pipeline via `VirtualActions`, so games
@@ -18,6 +20,13 @@
 //! Hit-test compares raylib's raw window-space touch positions against button
 //! rects (also in window space). `InputState.touch_positions` (game space) is
 //! separate and unchanged.
+//!
+//! Detect mode (v1.3): an overlay built with `dormant = true` (policy
+//! `"detect"` on a non-listed platform) draws nothing, injects no input, and
+//! only watches for the first real touch event (`get_touch_point_count() >
+//! 0`); the moment one arrives it activates permanently. That is the whole
+//! "show the overlay once touch" behavior — a keyboard+mouse machine never
+//! sees controls, a touchscreen device sees them after its first tap.
 
 use super::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
@@ -40,13 +49,24 @@ struct OverlayButton {
 pub struct TouchOverlay {
     buttons: Vec<OverlayButton>,
     prev_virtual: u32,
+    /// Button size multiplier (`touch_scale` in config; 1.0 = sprite size).
+    scale: f32,
+    /// Button opacity 0.0–1.0 (`touch_opacity` in config).
+    opacity: f32,
+    /// Detect mode (v1.3): hidden and input-inert until the first real
+    /// touch event, then permanently active.
+    dormant: bool,
 }
 
 impl TouchOverlay {
     /// Builds an overlay for the given action IDs. Missing sprites warn and
     /// skip so the overlay degrades gracefully when a project enables touch
-    /// controls before supplying every PNG.
-    pub fn new(actions: &[u32], images: &SpriteLibrary) -> Self {
+    /// controls before supplying every PNG. `scale` and `opacity` come from
+    /// the v4.3 `touch_scale` / `touch_opacity` config keys; `dormant` from
+    /// the v4.4 `detect` policy (hidden until the first real touch).
+    pub fn new(actions: &[u32], images: &SpriteLibrary, scale: f32, opacity: f32, dormant: bool) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let opacity = opacity.clamp(0.0, 1.0);
         let mut buttons = Vec::new();
         for &action in actions {
             let sprite_name = sprite_name_for(action);
@@ -70,6 +90,9 @@ impl TouchOverlay {
         Self {
             buttons,
             prev_virtual: 0,
+            scale,
+            opacity,
+            dormant,
         }
     }
 
@@ -77,11 +100,29 @@ impl TouchOverlay {
         self.buttons.is_empty()
     }
 
+    /// Detect mode start state: true while the overlay still waits for the
+    /// first real touch. False for plain platform-scoped overlays.
+    pub fn is_dormant(&self) -> bool {
+        self.dormant
+    }
+
     /// Recomputes button rects against the current window size, hit-tests
     /// this frame's touches, and returns the resulting action masks. The
     /// `pressed`/`released` edges are diffed against the previous frame's
     /// mask, matching how the physical input layer treats action edges.
+    ///
+    /// While dormant (v1.3 detect start) the overlay injects nothing and
+    /// only watches: the first frame with a real touch event flips it on
+    /// permanently, and the hit-testing begins the following frame — the
+    /// activating tap itself still reaches the game through `input.touch`.
     pub fn update(&mut self, rl: &RaylibHandle, images: &SpriteLibrary) -> VirtualActions {
+        if self.dormant {
+            if rl.get_touch_point_count() > 0 {
+                crate::msg::info!("touch overlay: touch detected, showing controls");
+                self.dormant = false;
+            }
+            return VirtualActions::default();
+        }
         self.update_layout(rl.get_screen_width(), rl.get_screen_height(), images);
         let count = rl.get_touch_point_count().min(MAX_TOUCHES as u32);
         let mut current = 0u32;
@@ -104,6 +145,9 @@ impl TouchOverlay {
     }
 
     pub fn draw<D: RaylibDraw>(&self, d: &mut D, images: &SpriteLibrary) {
+        if self.dormant {
+            return;
+        }
         for btn in &self.buttons {
             let Some(asset) = images.get(&btn.sprite_name) else {
                 continue;
@@ -111,12 +155,33 @@ impl TouchOverlay {
             let pressed = btn.action >= 1
                 && btn.action <= 32
                 && self.prev_virtual & (1u32 << (btn.action - 1)) != 0;
-            let tint = if pressed {
-                Color::new(180, 180, 180, 255)
+            // Opacity rides the tint alpha; pressed dims to 70% of it.
+            let base = (self.opacity * 255.0).round() as u8;
+            let alpha = if pressed {
+                ((base as f32) * 0.7) as u8
             } else {
-                Color::WHITE
+                base
             };
-            d.draw_texture(&asset.texture, btn.rect.x as i32, btn.rect.y as i32, tint);
+            let tint = Color::new(255, 255, 255, alpha);
+            let dest = Rectangle {
+                x: btn.rect.x,
+                y: btn.rect.y,
+                width: asset.width() as f32 * self.scale,
+                height: asset.height() as f32 * self.scale,
+            };
+            d.draw_texture_pro(
+                &asset.texture,
+                Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    width: asset.width() as f32,
+                    height: asset.height() as f32,
+                },
+                dest,
+                Vector2::new(0.0, 0.0),
+                0.0,
+                tint,
+            );
         }
     }
 
@@ -127,8 +192,10 @@ impl TouchOverlay {
             let Some(asset) = images.get(&btn.sprite_name) else {
                 continue;
             };
-            btn.rect.width = asset.width() as f32;
-            btn.rect.height = asset.height() as f32;
+            // Scaled cells flow through `default_position`, so clusters
+            // grow/shrink together and keep their edge margins.
+            btn.rect.width = asset.width() as f32 * self.scale;
+            btn.rect.height = asset.height() as f32 * self.scale;
             let (x, y) = default_position(btn.action, w, h, btn.rect.width, btn.rect.height);
             btn.rect.x = x;
             btn.rect.y = y;

@@ -1,8 +1,8 @@
-//! core/input/tests/touch_overlay.rs (v1.5)
+//! core/input/tests/touch_overlay.rs (v1.6)
 //!
 //! Layout math and hit-test rect geometry for the touch overlay. No raylib
 //! handle needed — `default_position` and the half-open rect test are pure.
-//! 4 tests.
+//! 5 tests (the v1.6 one covers detect-mode construction state).
 
 use crate::input::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT,
@@ -53,4 +53,17 @@ fn in_rect_is_half_open() {
     assert!(in_rect(Vector2::new(25.9, 25.9), r));
     assert!(!in_rect(Vector2::new(26.0, 20.0), r));
     assert!(!in_rect(Vector2::new(9.9, 20.0), r));
+}
+
+#[test]
+fn dormant_overlay_construction_carries_the_detect_start_state() {
+    // v1.3 detect mode: the dormant flag survives construction so the first
+    // update() can watch for the activating touch; platform-scoped overlays
+    // start active.
+    let images = crate::core::assets::SpriteLibrary::empty();
+    let dormant = crate::input::TouchOverlay::new(&[ACTION_BTN1], &images, 1.0, 1.0, true);
+    assert!(dormant.is_dormant());
+    assert!(dormant.is_empty(), "empty library degrades to no buttons");
+    let active = crate::input::TouchOverlay::new(&[ACTION_BTN1], &images, 1.0, 1.0, false);
+    assert!(!active.is_dormant());
 }

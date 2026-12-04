@@ -1,4 +1,4 @@
-//! core/platform/render.rs (v3.0)
+//! core/platform/render.rs (v3.1)
 //!
 //! Final RT-to-window blit and the on-screen error overlay.
 //!
@@ -6,6 +6,10 @@
 //! both must use the identical transform or clicks land offset from where
 //! the player aimed. Rotation (0/90/180/270) swaps the fit footprint at
 //! 90/270; the returned top-left is the axis-aligned footprint corner.
+//! v3.1 adds the `screen_fit` mapping (letterbox / stretch / cover, see
+//! `config::ScreenFit`) and the `pixel_perfect = auto` high-DPI flooring
+//! policy (`config::PixelPerfect`), both threaded through the same shared
+//! transform so input stays glued to the blit under every combination.
 //!
 //! Shake offsets are in game pixels, rotated with the display so they stay
 //! consistent with the visible orientation.
@@ -13,40 +17,98 @@
 //! The error overlay word-wraps to the window width; tokens wider than the
 //! box (Lua chunk paths) hard-break per char.
 
-use crate::config::Resolution;
+use crate::config::{PixelPerfect, Resolution, ScreenFit};
 use sola_raylib::prelude::*;
 
-/// Maps the game RT onto the window: `(scale, top_left_x, top_left_y)`.
-/// Shared with `crate::input` so mouse coords invert through exactly the
-/// transform that drew the frame. `rotation` is degrees clockwise; 90/270
-/// swap the effective footprint so a rotated frame still fits.
+/// The RT-to-window mapping produced by `game_view_transform`. One struct so
+/// the blit, the input inversion, and the shake math all read the same shape
+/// (per-axis scales make stretch expressible without a second code path).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewTransform {
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub top_left_x: f32,
+    pub top_left_y: f32,
+}
+
+impl ViewTransform {
+    /// The uniform-scale view (letterbox / cover) as a convenience for the
+    /// shake math and call sites that want one number.
+    pub fn scale(self) -> f32 {
+        self.scale_x
+    }
+}
+
+/// The integer-scale flooring shared by the `On` and `Auto` policies. `On`
+/// always floors; `Auto` floors only when flooring wastes at most 15% of
+/// the continuous fit (2x is kept for a 2.3x window; a 2.6x window keeps
+/// the fractional scale instead of burning 25% of the screen). The 0.02
+/// nudge before flooring keeps sub-pixel rounding in the reported window
+/// size under fractional display scaling (e.g. 639px for a 640px 2x
+/// window) from dropping 1.997 to 1x.
+fn apply_pixel_perfect(scale: f32, pp: PixelPerfect) -> f32 {
+    match pp {
+        PixelPerfect::Off => scale,
+        PixelPerfect::On => (scale + 0.02).floor().max(1.0),
+        PixelPerfect::Auto => {
+            let int = (scale + 0.02).floor();
+            if int >= 1.0 && scale - int <= 0.15 * int {
+                int
+            } else {
+                scale
+            }
+        }
+    }
+}
+
+/// Maps the game RT onto the window. Shared with `crate::input` so mouse
+/// coords invert through exactly the transform that drew the frame.
+/// `rotation` is degrees clockwise; 90/270 swap the effective footprint so
+/// a rotated frame still fits.
 pub fn game_view_transform(
     screen_w: i32,
     screen_h: i32,
     res: Resolution,
-    pixel_perfect: bool,
+    pixel_perfect: PixelPerfect,
+    fit: ScreenFit,
     rotation: u16,
-) -> (f32, f32, f32) {
+) -> ViewTransform {
     // Fit against the rotated footprint: 90/270 swap width and height.
     let (fit_w, fit_h) = if rotation % 180 == 90 {
         (res.h, res.w)
     } else {
         (res.w, res.h)
     };
-    let mut scale = (screen_w as f32 / fit_w).min(screen_h as f32 / fit_h);
-    if pixel_perfect {
-        // Nudge before flooring so sub-pixel rounding in the reported window
-        // size under fractional display scaling (e.g. 639px for a 640px 2x
-        // window) doesn't drop 1.997 to 1x.
-        scale = (scale + 0.02).floor();
+    match fit {
+        // Stretch ignores aspect (and integer flooring — flooring per-axis
+        // would tear the image in two different directions).
+        ScreenFit::Stretch => ViewTransform {
+            scale_x: screen_w as f32 / fit_w,
+            scale_y: screen_h as f32 / fit_h,
+            top_left_x: 0.0,
+            top_left_y: 0.0,
+        },
+        ScreenFit::Letterbox | ScreenFit::Cover => {
+            let mut scale = if fit == ScreenFit::Cover {
+                (screen_w as f32 / fit_w).max(screen_h as f32 / fit_h)
+            } else {
+                (screen_w as f32 / fit_w).min(screen_h as f32 / fit_h)
+            };
+            scale = apply_pixel_perfect(scale, pixel_perfect);
+            if scale < 1.0 {
+                scale = 1.0;
+            }
+            let (foot_w, foot_h) = footprint(res, scale, rotation);
+            let top_left_x = (screen_w / 2) as f32 - foot_w / 2.0;
+            let top_left_y = (screen_h / 2) as f32 - foot_h / 2.0;
+            ViewTransform {
+                scale_x: scale,
+                scale_y: scale,
+                top_left_x,
+                top_left_y,
+            }
+        }
     }
-    if scale < 1.0 {
-        scale = 1.0;
-    }
-    let (foot_w, foot_h) = footprint(res, scale, rotation);
-    let top_left_x = (screen_w / 2) as f32 - foot_w / 2.0;
-    let top_left_y = (screen_h / 2) as f32 - foot_h / 2.0;
-    (scale, top_left_x, top_left_y)
 }
 
 /// On-screen footprint of the scaled RT. 90/270 swap the dimensions since
@@ -71,10 +133,10 @@ pub fn rotate_vec(x: f32, y: f32, rotation: u16) -> (f32, f32) {
     }
 }
 
-/// Draws the game RT to the screen, scaled to fit. Generic over the draw
-/// handle so it composes with `RaylibShaderMode` as well as the plain
-/// `RaylibDrawHandle`. `shake` is in game pixels, added after upscaling so
-/// it looks the same at any window size.
+/// Draws the game RT to the screen using the shared view transform. Generic
+/// over the draw handle so it composes with `RaylibShaderMode` as well as
+/// the plain `RaylibDrawHandle`. `shake` is in game pixels, added after
+/// upscaling so it looks the same at any window size.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_render_target<D: RaylibDraw>(
     d: &mut D,
@@ -82,16 +144,18 @@ pub fn draw_render_target<D: RaylibDraw>(
     screen_w: i32,
     screen_h: i32,
     res: Resolution,
-    pixel_perfect: bool,
+    pixel_perfect: PixelPerfect,
+    fit: ScreenFit,
     shake: (f32, f32),
     rotation: u16,
 ) {
-    let (scale, _, _) = game_view_transform(screen_w, screen_h, res, pixel_perfect, rotation);
-    let scaled_w = res.w * scale;
-    let scaled_h = res.h * scale;
-    // Shake is defined in game pixels; rotate it so it stays consistent
-    // with the game's visible orientation.
-    let (sx, sy) = rotate_vec(shake.0 * scale, shake.1 * scale, rotation);
+    let vt = game_view_transform(screen_w, screen_h, res, pixel_perfect, fit, rotation);
+    let scaled_w = res.w * vt.scale_x;
+    let scaled_h = res.h * vt.scale_y;
+    // Shake is defined in game pixels; rotate it into screen space, then
+    // scale per axis (per-axis only differs from uniform for `stretch`).
+    let (rx, ry) = rotate_vec(shake.0, shake.1, rotation);
+    let (sx, sy) = (rx * vt.scale_x, ry * vt.scale_y);
     // The RT rotates about its center (origin), placed at the screen
     // center, so 90/180/270 turns stay centered in the window.
     let dest_rect = Rectangle {

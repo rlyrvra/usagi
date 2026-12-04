@@ -1,4 +1,4 @@
-//! core/platform/android.rs (v1.3)
+//! core/platform/android.rs (v1.5)
 //!
 //! The Android runtime bridge. NativeActivity gives the engine three things
 //! it cannot reach from plain Rust: the app-private data directory, the APK
@@ -54,6 +54,43 @@
 //!    `<data>/error.txt` — read with
 //!    `adb shell cat /data/data/<pkg>/files/error.txt`
 //!    (`<pkg>` is `com.usagi.<game-slug>`); a successful launch deletes it.
+//!
+//! v1.4 adds two window/lifecycle bridges backed by the same glue block:
+//!
+//! - `set_immersive(true)` hides the status/navigation bars at boot
+//!    (wave-2 A4). The glue's JNI call uses `systemUiVisibility`, which
+//!    every supported API (28–35) honors, and the glue re-applies it on
+//!    every `APP_CMD_RESUME` so the bars don't reappear after a task
+//!    switch.
+//! - The glue silences the master audio volume on `APP_CMD_PAUSE` and
+//!    restores it on `APP_CMD_RESUME` (wave-2 D0): raylib's android
+//!    backend does nothing on PAUSE (upstream leaves `break;`), and the
+//!    engine's Rust loop is parked inside the glue's event poll while the
+//!    app is backgrounded — the miniaudio thread would otherwise keep
+//!    playing music with no Rust code running to pause it. The engine
+//!    never touches the master volume (it mixes per-stream), so 0/1 is
+//!    lossless.
+//!
+//! v1.5 fixes the boot regression this bridge caused: the immersive
+//! extern was a hard import, and a build against a glue older than the
+//! engine (the vendored file still carrying a v1.3 block satisfied the
+//! old marker guard, and the `[patch.crates-io]` git URL pins exactly
+//! that old fork) produced a cdylib whose `dlopen` died on Android's
+//! load-time symbol resolution — "app has stopped", zero logs, before
+//! any of the diagnostics below could run. Two layers make that class of
+//! bug impossible:
+//!
+//! 1. The engine's own `build.rs` (v1.0) compiles a **weak** C fallback
+//!    definition of `sola_android_set_immersive` into libusagi.so. When
+//!    the glue defines the symbol strongly (current fork) the linker
+//!    binds the extern to the glue's JNI implementation — immersive
+//!    works; when the glue predates the bridge the extern binds to the
+//!    weak no-op, which logs a logcat warning and returns — bars stay
+//!    visible. Either way the import resolves at LINK time, so a stale
+//!    glue can never produce a cdylib that fails to load.
+//! 2. The CI bionic audit (android.yml) plus the export's template guard
+//!    (`require_system_only_needed`) flag any non-bionic UND import or
+//!    template cdylib before a device ever sees it.
 
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
@@ -80,6 +117,17 @@ unsafe extern "C" {
     /// Same glue block. Returns `app->activity->internalDataPath` — the
     /// app's private internal storage root — or null.
     fn sola_android_data_path() -> *const std::ffi::c_char;
+
+    /// Wave-2 A4 (glue v1.4+): hides/shows the status and navigation bars
+    /// through `View.setSystemUiVisibility` (IMMERSIVE_STICKY). Resolved at
+    /// LINK time, never a runtime failure: the engine's `build.rs` links a
+    /// weak no-op fallback carrying the same name (v1.5), so a glue older
+    /// than the bridge binds to the fallback — which logs a logcat warning
+    /// and leaves the bars visible — instead of staying unresolved (the
+    /// load-time crash this module once shipped). The glue itself swallows
+    /// JNI failures, so a missing framework method also degrades to "bars
+    /// stay visible".
+    fn sola_android_set_immersive(on: i32);
 
     /// libandroid.so. Opaque AAssetManager / AAsset handles; `mode` is an
     /// `AAssetMode` (we use STREAMING = 2, a sequential full read).
@@ -151,6 +199,18 @@ pub fn data_path() -> Option<&'static Path> {
     // `Path::as_path` as a fn pointer is the unstable `str_as_str` shape;
     // the closure keeps the deref explicit and stable.
     DATA_PATH.get().map(|p| p.as_path())
+}
+
+/// Hides (`on = true`) or restores (`false`) the status/navigation bars.
+///
+/// Best-effort by contract on both layers: the glue swallows JNI failures
+/// ("bars stay visible"), and the engine's weak fallback (build.rs v1.0)
+/// covers a glue that predates the bridge — the extern binds to the
+/// fallback, which logs a one-line logcat warning, and the call returns.
+/// See the module header (v1.5) for why the fallback exists: it is what
+/// turned the wave-2 load-time crash into a graceful degradation.
+pub fn set_immersive(on: bool) {
+    unsafe { sola_android_set_immersive(if on { 1 } else { 0 }) };
 }
 
 /// Reads `name` out of the APK's `assets/`. Errors name the asset so a

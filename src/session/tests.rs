@@ -145,7 +145,7 @@ fn config_returns_pixel_perfect_field() {
         .unwrap();
     let mut err = None;
     let config = read_config(&lua, None, &mut err);
-    assert!(!config.pixel_perfect);
+    assert_eq!(config.pixel_perfect, crate::config::PixelPerfect::Off);
     assert!(err.is_none());
 }
 
@@ -169,8 +169,9 @@ fn missing_config_pixel_perfect_defaults_to_false() {
     setup_api(&lua, false).unwrap();
     let mut err = None;
     let config = read_config(&lua, None, &mut err);
-    assert!(
-        !config.pixel_perfect,
+    assert_eq!(
+        config.pixel_perfect,
+        crate::config::PixelPerfect::Off,
         "default should be pixel-perfect off (fill the window)"
     );
 }

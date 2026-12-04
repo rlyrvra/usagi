@@ -1,4 +1,4 @@
-//! session/lifecycle.rs (v1.8)
+//! session/lifecycle.rs (v1.9)
 //!
 //! Session construction and API installation: `Session::new`, `install_apis`
 //! (the F5 rebuild entry), and the two shared registration helpers.
@@ -234,9 +234,16 @@ impl Session {
                 rl.set_window_position(pos.x as i32 + (mw - w) / 2, pos.y as i32 + (mh - h) / 2);
             }
         }
-        // See header: raylib paces with emscripten_sleep on web.
+        // See header: raylib paces with emscripten_sleep on web. The conf
+        // may cap (or raise) the pacing above vsync; unset keeps the
+        // historical 60 (D1, v4.3).
         #[cfg(not(target_os = "emscripten"))]
-        rl.set_target_fps(60);
+        rl.set_target_fps(config.max_fps.unwrap_or(60));
+        // Immersive fullscreen (v4.3, A4): hide the status/navigation bars.
+        // The glue re-applies it on every APP_CMD_RESUME, so this only has
+        // to run once at boot; desktop is untouched (cfg'd out).
+        #[cfg(target_os = "android")]
+        crate::core::platform::android::set_immersive(true);
         #[cfg(not(target_os = "emscripten"))]
         rl.set_window_min_size(res.w as i32, res.h as i32);
         rl.set_exit_key(None);
@@ -284,6 +291,7 @@ impl Session {
             input::SampleConfig {
                 res,
                 pixel_perfect: config.pixel_perfect,
+                screen_fit: config.screen_fit,
                 rotation: settings.rotation,
             },
             input::SampleContext {
@@ -320,22 +328,38 @@ impl Session {
         let shader = Rc::new(std::cell::RefCell::new(ShaderManager::new()));
         let effects = Rc::new(std::cell::RefCell::new(Effects::new()));
         let menu_items = crate::features::menu_items::new_store();
-        let touch_overlay = if config.show_touch_controls && !config.touch_buttons.is_empty() {
+        // v4.4: the overlay exists on this device when the policy lists its
+        // platform OR asks for touch detection. Detect-only starts dormant:
+        // hidden at boot, shown permanently on the first real touch (see
+        // TouchOverlay::update). A policy that targets other platforms
+        // neither builds nor warns here — that is the point of the scoping.
+        let touch_policy = config.show_touch_controls;
+        let overlay_planned = touch_policy.enabled_on_current_platform();
+        let touch_overlay = if overlay_planned && !config.touch_buttons.is_empty() {
+            let dormant = touch_policy.detect && !touch_policy.platforms.matches_current();
             let images_borrow = images.borrow();
-            let overlay = input::TouchOverlay::new(&config.touch_buttons, &images_borrow);
+            let overlay = input::TouchOverlay::new(
+                &config.touch_buttons,
+                &images_borrow,
+                config.touch_scale,
+                config.touch_opacity,
+                dormant,
+            );
             drop(images_borrow);
             if overlay.is_empty() {
                 crate::msg::warn!(
-                    "show_touch_controls = true but no sprites/touch_*.png found; no overlay drawn"
+                    "show_touch_controls = {} but no sprites/touch_*.png found; no overlay drawn",
+                    touch_policy.describe()
                 );
                 None
             } else {
                 Some(overlay)
             }
         } else {
-            if config.show_touch_controls {
+            if overlay_planned {
                 crate::msg::warn!(
-                    "show_touch_controls = true but touch_buttons is empty; no overlay drawn"
+                    "show_touch_controls = {} but touch_buttons is empty; no overlay drawn",
+                    touch_policy.describe()
                 );
             }
             None

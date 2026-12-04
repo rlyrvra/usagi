@@ -188,8 +188,9 @@ struct Session {
     /// Previous-frame touch mask for edge detection. `snapshot` runs after
     /// `InputState::sample`, mirroring `AxisEdgeTracker`.
     touch_edges: input::TouchEdgeTracker,
-    /// Virtual touch-control buttons drawn over the frame. `None` when
-    /// `show_touch_controls` is false or no `touch_*.png` sprites are present.
+    /// Virtual touch-control buttons drawn over the frame. `None` when the
+    /// v4.4 `show_touch_controls` selection excludes this device (or the
+    /// `touch_*.png` sprites are missing — the overlay degrades to nothing).
     /// Reused across frames; `hit_test` runs once per frame before `sample`.
     touch_overlay: Option<input::TouchOverlay>,
     /// Mask of inputs the player was holding while the pause menu was

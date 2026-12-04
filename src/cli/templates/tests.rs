@@ -517,3 +517,86 @@ fn luajit_cache_entry_is_distinct_from_lua55() {
         plain
     );
 }
+
+// ---- v3.2 wave-2 C4: android runtime template -------------------------------
+
+fn make_android_template(version: &str, luajit: bool) -> Vec<(String, Vec<u8>)> {
+    let meta = format!("version = \"{version}\"\nluajit = {luajit}\n");
+    let so = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    vec![
+        ("template.toml".into(), meta.into_bytes()),
+        ("lib/arm64-v8a/libusagi.so".into(), so.clone()),
+        ("lib/armeabi-v7a/libusagi.so".into(), so.clone()),
+        ("lib/x86_64/libusagi.so".into(), so),
+        ("framework/android.jar".into(), b"fake jar".to_vec()),
+    ]
+}
+
+#[test]
+fn android_template_meta_parses_version_and_backend() {
+    let meta = super::AndroidTemplateMeta::parse("version = \"1.6.1\"\nluajit = true\n").unwrap();
+    assert_eq!(meta.version, "1.6.1");
+    assert!(meta.luajit);
+    let meta = super::AndroidTemplateMeta::parse("version=2.0.0\nluajit = no\n").unwrap();
+    assert_eq!(meta.version, "2.0.0");
+    assert!(!meta.luajit);
+    assert!(super::AndroidTemplateMeta::parse("luajit = true\n").is_err());
+}
+
+#[test]
+fn android_template_locates_all_three_abis_per_abi_dir() {
+    // All three cdylibs share the name libusagi.so; only the per-ABI
+    // relative path disambiguates them (a name-based find_file would match
+    // the first).
+    let dir = tempdir().unwrap();
+    let files = make_android_template("1.6.1", false);
+    for (name, bytes) in &files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let runtime = locate(dir.path(), Target::Android).unwrap();
+    let Runtime::Android { libs, framework_jar, meta } = runtime else {
+        panic!("expected android runtime");
+    };
+    assert_eq!(libs.len(), 3);
+    assert_eq!(libs[0].0, "arm64-v8a");
+    assert!(libs[0].1.ends_with("lib/arm64-v8a/libusagi.so"));
+    assert_eq!(libs[1].0, "armeabi-v7a");
+    assert_eq!(libs[2].0, "x86_64");
+    assert_eq!(
+        framework_jar.as_ref().unwrap().file_name().unwrap(),
+        "android.jar"
+    );
+    assert_eq!(meta.version, "1.6.1");
+    assert!(!meta.luajit);
+}
+
+#[test]
+fn android_template_archive_round_trips_through_extract() {
+    let dir = tempdir().unwrap();
+    let files = make_android_template("1.6.1", false);
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let tar = make_tar_gz(&refs);
+    let archive = write_archive(dir.path(), "usagi-1.6.1-android.tar.gz", &tar);
+    let out = dir.path().join("tpl");
+    std::fs::create_dir_all(&out).unwrap();
+    extract(&archive, &out).unwrap();
+    let runtime = locate(&out, Target::Android).unwrap();
+    let Runtime::Android { libs, .. } = runtime else {
+        panic!("expected android runtime");
+    };
+    assert_eq!(libs.len(), 3);
+}
+
+#[test]
+fn android_template_missing_an_abi_is_a_hard_error() {
+    let dir = tempdir().unwrap();
+    let files = make_android_template("1.6.1", false);
+    for (name, bytes) in files.iter().filter(|(n, _)| n.as_str() != "lib/armeabi-v7a/libusagi.so") {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    assert!(locate(dir.path(), Target::Android).is_err());
+}

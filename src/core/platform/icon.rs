@@ -1,4 +1,4 @@
-//! core/platform/icon.rs (v3.0)
+//! core/platform/icon.rs (v3.1)
 //!
 //! Window icon at runtime, plus ICNS generation for `usagi export --target macos`.
 //! Games override the default via `icon = N` (1-based `sprites.png` tile, same
@@ -134,6 +134,34 @@ pub fn resolve_icns_for_export(
         .or_else(|| Image::load_image_from_mem(".png", ICON_PNG).ok())
         .ok_or_else(|| std::io::Error::other("no usable icon source"))?;
     image_to_icns(&source)
+}
+
+/// Android launcher icon for `usagi export --target android` (v3.1, wave-2
+/// C1): the same sprite-tile source the macOS ICNS half uses, re-encoded as
+/// a plain PNG. The `apk` crate's `add_res(Some(png), jar)` scales it into
+/// every `mipmap-*` density and writes `resources.arsc` with 4-byte
+/// alignment — which is also what unlocks targetSdk 30+. The embedded
+/// default icon is the fallback, so every APK ships with an icon even when
+/// the project never configured one.
+///
+/// The tile is nearest-neighbor upscaled to 512px first: the `apk` crate's
+/// scaler refuses icons below 512x512 ("expected icon of at least 512x512
+/// px"), and launcher mipmaps are generated from that one source anyway.
+#[cfg(not(target_os = "emscripten"))]
+pub fn resolve_android_icon_png_for_export(
+    config: &crate::config::Config,
+    script_path: &std::path::Path,
+) -> std::io::Result<Vec<u8>> {
+    const LAUNCHER_ICON_SIZE: i32 = 512;
+    let mut source = sprite_icon_source(config, script_path)
+        .or_else(|| Image::load_image_from_mem(".png", ICON_PNG).ok())
+        .ok_or_else(|| std::io::Error::other("no usable icon source"))?;
+    if source.width() < LAUNCHER_ICON_SIZE || source.height() < LAUNCHER_ICON_SIZE {
+        source.resize_nn(LAUNCHER_ICON_SIZE, LAUNCHER_ICON_SIZE);
+    }
+    source
+        .export_image_to_memory(".png")
+        .map_err(|e| std::io::Error::other(format!("encoding launcher icon: {e}")))
 }
 
 #[cfg(not(target_os = "emscripten"))]

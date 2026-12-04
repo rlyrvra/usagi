@@ -143,11 +143,14 @@ enum Command {
         #[arg(long, value_enum, default_value_t = ExportTarget::All)]
         target: ExportTarget,
         /// Android only: engine source checkout the Android runtime is
-        /// cross-compiled from. Android has no downloadable runtime
-        /// template — the runtime IS the engine — so `--target android`
-        /// requires this (point it at the engine fork with the patched
-        /// sola-raylib resolved via `[patch.crates-io]`).
-        #[arg(long, conflicts_with = "template_path")]
+        /// cross-compiled from with the Android NDK. Optional since wave-2
+        /// C4: without it, the export packs a prebuilt runtime template
+        /// (`usagi-<version>-android[-luajit].tar.gz` from your release
+        /// page, auto-fetched like the desktop templates) — no NDK needed.
+        /// Pass this when you want the runtime rebuilt from your own
+        /// checkout (fork work, uncommitted changes, a different engine
+        /// version than the published template).
+        #[arg(long)]
         engine_path: Option<String>,
         /// Local template, either a release archive (`.tar.gz` for
         /// linux/macos/web, `.zip` for windows) or an already-extracted
@@ -174,6 +177,16 @@ enum Command {
         /// `--template-path` / `--template-url` supplies the runtime.
         #[arg(long)]
         luajit: bool,
+        /// Android only (wave-2 C2): a PEM file holding the release
+        /// certificate and the unencrypted PKCS#8 private key (concatenate
+        /// `cert.pem` then `key.pem`; generate with `openssl req -newkey
+        /// rsa:2048 -new -nodes -x509 -days 3650 -keyout key.pem -out
+        /// cert.pem`). Without it, the APK is signed with the bundled debug
+        /// key, which is perfect for `adb install -r` dev loops but not for
+        /// Play. Any explicit `--template-path` archive is trusted as-is;
+        /// network-fetched templates are sha256-verified.
+        #[arg(long, value_name = "PEM_FILE")]
+        android_keystore: Option<String>,
     },
     /// Update the usagi binary in place to the latest GitHub release.
     Update,
@@ -295,6 +308,7 @@ pub fn run() -> ExitCode {
                 web_shell,
                 luajit,
                 engine_path,
+                android_keystore,
             }) => export::run(
                 path.as_deref().unwrap_or("."),
                 output.as_deref(),
@@ -306,6 +320,7 @@ pub fn run() -> ExitCode {
                     web_shell: web_shell.as_deref(),
                     luajit,
                     engine_path: engine_path.as_deref(),
+                    android_keystore: android_keystore.as_deref(),
                 },
             ),
             Some(Command::Update) => update::run(),

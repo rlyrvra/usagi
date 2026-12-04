@@ -1,4 +1,4 @@
-//! core/config/merge.rs (v1.1)
+//! core/config/merge.rs (v1.3)
 //!
 //! Per-field precedence: frontmatter > usagi.conf > `_config()`. Warns when
 //! more than one source set a field so the winner isn't a silent surprise.
@@ -57,6 +57,18 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
         };
     }
     merge!(pixel_perfect => c.pixel_perfect);
+    if let Some(v) = pick!(screen_fit) {
+        c.screen_fit = v;
+    }
+    if let Some(v) = pick!(screen_orientation) {
+        // Sensor (the default) exports identically to "unset": no manifest
+        // attribute. Keep the Option clean instead of storing Sensor.
+        c.screen_orientation = if v == super::ScreenOrientation::Sensor {
+            None
+        } else {
+            Some(v)
+        };
+    }
     merge!(pause_menu => c.pause_menu);
     merge!(pause_on_focus_lost => c.pause_on_focus_lost);
     merge!(initial_fullscreen => c.initial_fullscreen);
@@ -67,6 +79,17 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
     merge!(show_touch_controls => c.show_touch_controls);
     if let Some(raw) = pick!(touch_buttons) {
         c.touch_buttons = parse_touch_buttons(&raw);
+    }
+    merge!(touch_scale => c.touch_scale);
+    merge!(touch_opacity => c.touch_opacity);
+    if let Some(v) = pick!(max_fps) {
+        c.max_fps = Some(v);
+    }
+    if let Some(v) = pick!(android_version_code) {
+        c.android_version_code = Some(v);
+    }
+    if let Some(v) = pick!(android_version_name) {
+        c.android_version_name = Some(v);
     }
     c
 }

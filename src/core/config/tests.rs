@@ -1,7 +1,11 @@
-//! core/config/tests.rs (v2.3)
+//! core/config/tests.rs (v2.5)
 //!
 //! Frontmatter/conf parsing, per-field precedence, validation rejection, BOM
-//! tolerance, and the export-path merge. 17 tests.
+//! tolerance, and the export-path merge. 17 tests, plus the v4.3 wave-2
+//! keys (pixel_perfect tri-state, screen_fit, screen_orientation,
+//! touch_scale/opacity, max_fps, android_version_*) and the v4.4
+//! show_touch_controls selection (bool back-compat, platform tokens,
+//! detect, strict unknown-token rejection).
 //!
 //! The three `pause_on_focus_lost` tests use `combine`'s 4-arg form
 //! `(lua, conf, fm, warn)`; the arity was corrected in v1.1.
@@ -18,7 +22,7 @@ fn frontmatter_reads_leading_comment_block() {
     );
     assert_eq!(p.name.as_deref(), Some("NEOGEAR"));
     assert_eq!(p.game_width, Some(320.0));
-    assert_eq!(p.pixel_perfect, Some(true));
+    assert_eq!(p.pixel_perfect, Some(crate::config::PixelPerfect::On));
 }
 
 #[test]
@@ -205,4 +209,202 @@ fn parse_touch_buttons_is_case_insensitive_and_skips_unknowns() {
     use crate::input::ACTION_BTN1;
     let ids = super::parse_touch_buttons("btn1,  , NOT_REAL, BTN1");
     assert_eq!(ids, vec![ACTION_BTN1], "unknowns skipped, dupes collapsed");
+}
+
+// ---- v4.3 wave-2 keys ------------------------------------------------------
+
+#[test]
+fn pixel_perfect_accepts_auto_and_synonyms() {
+    let p = conf_partial("pixel_perfect = auto\n", false);
+    assert_eq!(p.pixel_perfect, Some(PixelPerfect::Auto));
+    let p = conf_partial("pixel_perfect = on\n", false);
+    assert_eq!(p.pixel_perfect, Some(PixelPerfect::On));
+    let p = conf_partial("pixel_perfect = off\n", false);
+    assert_eq!(p.pixel_perfect, Some(PixelPerfect::Off));
+    // Garbage drops to None (default Off).
+    let p = conf_partial("pixel_perfect = very-true\n", false);
+    assert_eq!(p.pixel_perfect, None);
+}
+
+#[test]
+fn screen_fit_and_orientation_parse_and_reject() {
+    let p = conf_partial("screen_fit = stretch\n", false);
+    assert_eq!(p.screen_fit, Some(ScreenFit::Stretch));
+    let p = conf_partial("screen_fit = cover\n", false);
+    assert_eq!(p.screen_fit, Some(ScreenFit::Cover));
+    let p = conf_partial("screen_fit = letterbox\n", false);
+    assert_eq!(p.screen_fit, Some(ScreenFit::Letterbox));
+    let p = conf_partial("screen_fit = diagonal\n", false);
+    assert_eq!(p.screen_fit, None);
+
+    let p = conf_partial("screen_orientation = portrait\n", false);
+    assert_eq!(p.screen_orientation, Some(ScreenOrientation::Portrait));
+    let p = conf_partial("screen_orientation = landscape\n", false);
+    assert_eq!(p.screen_orientation, Some(ScreenOrientation::Landscape));
+    let p = conf_partial("screen_orientation = sensor\n", false);
+    assert_eq!(p.screen_orientation, Some(ScreenOrientation::Sensor));
+    let p = conf_partial("screen_orientation = sideways\n", false);
+    assert_eq!(p.screen_orientation, None);
+}
+
+#[test]
+fn merge_normalizes_sensor_orientation_to_unset() {
+    // Sensor exports identically to unset: no manifest attribute.
+    let conf = Partial {
+        screen_orientation: Some(ScreenOrientation::Sensor),
+        ..Default::default()
+    };
+    let c = combine(None, conf, Partial::default(), false);
+    assert_eq!(c.screen_orientation, None);
+
+    let conf = Partial {
+        screen_orientation: Some(ScreenOrientation::Landscape),
+        ..Default::default()
+    };
+    let c = combine(None, conf, Partial::default(), false);
+    assert_eq!(c.screen_orientation, Some(ScreenOrientation::Landscape));
+    assert_eq!(
+        c.screen_orientation.map(|o| o.manifest_attr()),
+        Some(Some("sensorLandscape"))
+    );
+}
+
+#[test]
+fn touch_overlay_keys_validate_ranges() {
+    let p = conf_partial("touch_scale = 1.6\ntouch_opacity = 0.5\n", false);
+    assert_eq!(p.touch_scale, Some(1.6));
+    assert_eq!(p.touch_opacity, Some(0.5));
+    let p = conf_partial("touch_opacity = 1.5\n", false);
+    assert_eq!(p.touch_opacity, None);
+    let p = conf_partial("touch_scale = 0\n", false);
+    assert_eq!(p.touch_scale, None);
+}
+
+#[test]
+fn max_fps_and_android_version_keys_parse() {
+    let p = conf_partial("max_fps = 120\nandroid_version_code = 7\nandroid_version_name = 1.1.0\n", false);
+    assert_eq!(p.max_fps, Some(120));
+    assert_eq!(p.android_version_code, Some(7));
+    assert_eq!(p.android_version_name.as_deref(), Some("1.1.0"));
+    let p = conf_partial("max_fps = 0\n", false);
+    assert_eq!(p.max_fps, None);
+}
+
+#[test]
+fn show_touch_controls_bools_keep_historical_meaning() {
+    // v4.4 made the key a selection, but `true`/`false` must keep meaning
+    // "overlay everywhere / nowhere" so existing projects don't shift.
+    let p = conf_partial("show_touch_controls = true\n", false);
+    assert_eq!(p.show_touch_controls, Some(TouchControls::from_bool(true)));
+    let c = combine(None, p, Partial::default(), false);
+    assert_eq!(c.show_touch_controls, TouchControls::from_bool(true));
+    assert_eq!(
+        c.show_touch_controls.platforms,
+        TouchPlatforms::ALL,
+        "true historically drew the overlay on every platform"
+    );
+
+    let p = conf_partial("show_touch_controls = false\n", false);
+    assert_eq!(p.show_touch_controls, Some(TouchControls::from_bool(false)));
+    let c = combine(None, p, Partial::default(), false);
+    assert!(c.show_touch_controls.platforms.is_empty());
+    assert!(!c.show_touch_controls.detect);
+}
+
+#[test]
+fn show_touch_controls_tokens_parse() {
+    // Single platform tokens.
+    let p = conf_partial("show_touch_controls = android\n", false);
+    assert_eq!(
+        p.show_touch_controls,
+        Some(TouchControls {
+            platforms: TouchPlatforms::ANDROID,
+            detect: false,
+        })
+    );
+    // Comma-separated list, mixed case + whitespace.
+    let p = conf_partial("show_touch_controls = Web, Android\n", false);
+    assert_eq!(
+        p.show_touch_controls,
+        Some(TouchControls {
+            platforms: TouchPlatforms::WEB.union(TouchPlatforms::ANDROID),
+            detect: false,
+        })
+    );
+    // mobile = android + web; detect composes with platforms.
+    let p = conf_partial("show_touch_controls = mobile, detect\n", false);
+    assert_eq!(
+        p.show_touch_controls,
+        Some(TouchControls {
+            platforms: TouchPlatforms::ANDROID.union(TouchPlatforms::WEB),
+            detect: true,
+        })
+    );
+    // always = every platform (same as the old true).
+    let p = conf_partial("show_touch_controls = always\n", false);
+    assert_eq!(p.show_touch_controls, Some(TouchControls::from_bool(true)));
+    // never = nowhere (same as the old false); bare detect is detect-only.
+    let p = conf_partial("show_touch_controls = never\n", false);
+    assert_eq!(p.show_touch_controls, Some(TouchControls::from_bool(false)));
+    let p = conf_partial("show_touch_controls = detect\n", false);
+    assert_eq!(
+        p.show_touch_controls,
+        Some(TouchControls {
+            platforms: TouchPlatforms::default(),
+            detect: true,
+        })
+    );
+}
+
+#[test]
+fn show_touch_controls_rejects_unknown_tokens_wholesale() {
+    // A typo must not silently enable the overlay anywhere: the whole value
+    // drops to None and the default (never) applies.
+    let p = conf_partial("show_touch_controls = android, turbo\n", false);
+    assert_eq!(p.show_touch_controls, None);
+    let c = combine(None, p, Partial::default(), false);
+    assert_eq!(c.show_touch_controls, TouchControls::from_bool(false));
+    // The historical bool path still rejects garbage quietly.
+    let p = conf_partial("show_touch_controls = 3\n", false);
+    assert_eq!(p.show_touch_controls, None);
+}
+
+#[test]
+fn touch_platforms_scoping_matches_current_build() {
+    // Host tests run as a desktop build; the platform set must scope to it
+    // (and only to it) out of the box.
+    assert!(TouchPlatforms::DESKTOP.matches_current());
+    assert!(!TouchPlatforms::ANDROID.matches_current());
+    assert!(!TouchPlatforms::WEB.matches_current());
+    assert!(TouchPlatforms::ALL.matches_current());
+    // enabled_on_current_platform: platform match OR detect.
+    let android_only = TouchControls {
+        platforms: TouchPlatforms::ANDROID,
+        detect: false,
+    };
+    assert!(
+        !android_only.enabled_on_current_platform(),
+        "an android-only overlay must not appear on a desktop build"
+    );
+    let detect_only = TouchControls {
+        platforms: TouchPlatforms::default(),
+        detect: true,
+    };
+    assert!(detect_only.enabled_on_current_platform());
+}
+
+#[test]
+fn show_touch_controls_frontmatter_and_conf_precedence() {
+    let fm = frontmatter_partial("-- show_touch_controls = android\n", false);
+    assert_eq!(
+        fm.show_touch_controls,
+        Some(TouchControls {
+            platforms: TouchPlatforms::ANDROID,
+            detect: false,
+        })
+    );
+    let conf = conf_partial("show_touch_controls = web\n", false);
+    let c = combine(None, conf, fm, false);
+    // frontmatter > conf, same as every other key.
+    assert_eq!(c.show_touch_controls.platforms, TouchPlatforms::ANDROID);
 }

@@ -4,6 +4,7 @@
 //! flooring, rotation-aware fit, and vector rotation round-trips. 15 tests,
 //! moved verbatim from the inline module.
 use super::*;
+use crate::config::{PixelPerfect as PP, ScreenFit as SF};
 
 /// Fixed-width measurer: every char counts as 1 unit. Lets tests
 /// use small integer widths and read the wrap behavior off the line
@@ -81,29 +82,34 @@ const RES: Resolution = Resolution { w: 320.0, h: 180.0 };
 fn pixel_perfect_tolerates_fractional_rounding() {
     // 639px reported for a 640px 2x window (fractional scaling) must
     // still land on 2x, not floor 1.997 down to 1x.
-    let (scale, _, _) = game_view_transform(639, 360, RES, true, 0);
-    assert_eq!(scale, 2.0);
+    let vt = game_view_transform(639, 360, RES, PP::On, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 2.0);
 }
 
 #[test]
 fn pixel_perfect_exact_multiple_is_integer() {
-    let (scale, _, _) = game_view_transform(640, 360, RES, true, 0);
-    assert_eq!(scale, 2.0);
+    let vt = game_view_transform(640, 360, RES, PP::On, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 2.0);
 }
 
 #[test]
 fn pixel_perfect_does_not_overshoot_small_window() {
     // A genuinely ~1.5x window stays at 1x, not bumped to 2x.
-    let (scale, _, _) = game_view_transform(500, 300, RES, true, 0);
-    assert_eq!(scale, 1.0);
+    let vt = game_view_transform(500, 300, RES, PP::On, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 1.0);
+    assert_eq!(vt.scale_y, 1.0);
 }
 
 #[test]
 fn non_pixel_perfect_keeps_fractional_scale() {
-    let (scale, _, _) = game_view_transform(640, 360, RES, false, 0);
-    assert_eq!(scale, 2.0);
-    let (scale, _, _) = game_view_transform(480, 270, RES, false, 0);
-    assert_eq!(scale, 1.5);
+    let vt = game_view_transform(640, 360, RES, PP::Off, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 2.0);
+    let vt = game_view_transform(480, 270, RES, PP::Off, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 1.5);
+    assert_eq!(vt.scale_y, 1.5);
 }
 
 #[test]
@@ -111,17 +117,18 @@ fn rotation_90_fits_against_swapped_footprint() {
     // A 320x180 game rotated 90deg has a 180x320 footprint. In a
     // 360x640 window that fits at 2x (360/180 and 640/320 both = 2),
     // where the unrotated fit would have been min(360/320,640/180)=1.125.
-    let (scale, tlx, tly) = game_view_transform(360, 640, RES, false, 90);
-    assert_eq!(scale, 2.0);
+    let vt = game_view_transform(360, 640, RES, PP::Off, SF::Letterbox, 90);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 2.0);
     // Footprint is 360x640, exactly filling the window: top-left at 0,0.
-    assert_eq!((tlx, tly), (0.0, 0.0));
+    assert_eq!((vt.top_left_x, vt.top_left_y), (0.0, 0.0));
 }
 
 #[test]
 fn rotation_180_matches_unrotated_fit() {
-    let (s0, _, _) = game_view_transform(640, 360, RES, false, 0);
-    let (s180, _, _) = game_view_transform(640, 360, RES, false, 180);
-    assert_eq!(s0, s180);
+    let s0 = game_view_transform(640, 360, RES, PP::Off, SF::Letterbox, 0);
+    let s180 = game_view_transform(640, 360, RES, PP::Off, SF::Letterbox, 180);
+    assert_eq!(s0.scale_x, s180.scale_x);
 }
 
 #[test]
@@ -134,4 +141,56 @@ fn rotate_vec_turns_and_inverts() {
     // Rotating then inverse-rotating restores the vector.
     let (x, y) = rotate_vec(3.0, 4.0, 90);
     assert_eq!(rotate_vec(x, y, 270), (3.0, 4.0));
+}
+
+// ---- v4.3 wave-2: screen_fit + pixel_perfect auto ---------------------------
+
+#[test]
+fn stretch_fills_the_window_per_axis() {
+    // 640x720 window, 320x180 game: per-axis 2x and 4x, top-left pinned.
+    let vt = game_view_transform(640, 720, RES, PP::Off, SF::Stretch, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 4.0);
+    assert_eq!((vt.top_left_x, vt.top_left_y), (0.0, 0.0));
+    // Aspect ignored: the fractional axis keeps its fraction.
+    let vt = game_view_transform(481, 270, RES, PP::Off, SF::Stretch, 0);
+    assert!((vt.scale_x - 481.0 / 320.0).abs() < 1e-4);
+    assert!((vt.scale_y - 1.5).abs() < 1e-4);
+}
+
+#[test]
+fn cover_fills_with_crop_bars_become_overflow() {
+    // Same 640x720 window: cover takes the MAX fit (4x), so the footprint
+    // overflows horizontally — top-left goes negative.
+    let vt = game_view_transform(640, 720, RES, PP::Off, SF::Cover, 0);
+    assert_eq!(vt.scale_x, 4.0);
+    assert_eq!(vt.scale_y, 4.0);
+    assert_eq!(vt.top_left_x, -(320.0 * 4.0 - 640.0) / 2.0);
+    assert_eq!(vt.top_left_y, 0.0);
+}
+
+#[test]
+fn letterbox_takes_the_min_fit_with_bars() {
+    // The historical behavior, for contrast with cover on the same window.
+    let vt = game_view_transform(640, 720, RES, PP::Off, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    assert_eq!(vt.scale_y, 2.0);
+    // Footprint is 640x360 in a 640x720 window: 180px bars, 90 each side.
+    assert_eq!((vt.top_left_x, vt.top_left_y), (0.0, 180.0));
+}
+
+#[test]
+fn auto_floors_only_within_the_15_percent_budget() {
+    // 2.3x continuous: flooring to 2x loses 13% -> keep the integer scale.
+    let vt = game_view_transform((320.0 * 2.3) as i32, (180.0 * 2.3) as i32, RES, PP::Auto, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    // 2.6x continuous: flooring to 2x loses 23% -> keep the fractional fit.
+    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::Auto, SF::Letterbox, 0);
+    assert!((vt.scale_x - 2.6).abs() < 0.02, "got {}", vt.scale_x);
+    // On always floors regardless of waste.
+    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::On, SF::Letterbox, 0);
+    assert_eq!(vt.scale_x, 2.0);
+    // Off keeps the raw fraction.
+    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::Off, SF::Letterbox, 0);
+    assert!((vt.scale_x - 2.6).abs() < 0.02);
 }

@@ -106,6 +106,11 @@ pub fn run() -> Result<()> {
                 "expected native binary in update archive, found web runtime".into(),
             ));
         }
+        Runtime::Android { .. } => {
+            return Err(Error::Cli(
+                "expected native binary in update archive, found android runtime".into(),
+            ));
+        }
     };
     #[cfg(unix)]
     {
