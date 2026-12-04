@@ -3,7 +3,7 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v2.1.0 - December 4, 2026
+## v2.0.3 - v2.1.0 - December 4, 2026
 
 Features:
 

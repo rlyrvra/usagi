@@ -6,8 +6,11 @@
 #   (`USAGI_TEMPLATE_BASE` already points at this fork's releases page).
 # - usagi-<version>-android-luajit.tar.gz(.sha256) — the luajit flavor,
 #   selected by `usagi export --target android --luajit`.
-# - demo-game-android.apk                      — the init-template game as a
+# - demo-game-android[-luajit].apk             — the init-template game as a
 #   real APK, so anyone can install and see it running before exporting.
+#   Flavor-suffixed like the templates: both matrix legs build the demo
+#   through their own flavor's template, so identical names would race the
+#   `--clobber` upload (last leg to finish wins).
 #
 # The sha256 sidecars are mandatory: the export refuses a network-fetched
 # archive without a matching `<archive>.sha256`.
@@ -35,6 +38,13 @@ on:
 env:
   CARGO_TERM_COLOR: always
   NDK_VERSION: 27.0.12077973
+
+# The upload step attaches the template archives and demo APK to the GitHub
+# release with the workflow's own token. Without this grant the token is
+# read-only and `gh release upload` dies with `HTTP 403: Resource not
+# accessible by integration` (matches release.yml).
+permissions:
+  contents: write
 
 jobs:
   android-template:
@@ -182,7 +192,7 @@ jobs:
             libxfixes-dev libudev-dev libasound2-dev pkg-config
           cd usagi && cargo build --release && sudo cp target/release/usagi /usr/local/bin/usagi && cd ..
           usagi init demo-game
-          usagi export --target android --template-path tpl --output "demo-game-${{ steps.tpl.outputs.version }}-android.apk" demo-game
+          usagi export --target android --template-path tpl --output "demo-game-${{ steps.tpl.outputs.version }}-android${{ matrix.flavor.suffix }}.apk" demo-game
 
       - name: Upload artifacts to the release
         env:
@@ -194,8 +204,14 @@ jobs:
             workflow_dispatch) TAG="v${{ steps.tpl.outputs.version }}" ;;
             *)                 TAG="${GITHUB_REF_NAME}" ;;
           esac
+          # Dispatching before the matching GitHub release exists: create a
+          # stub first so the upload has a target (a release event always
+          # has one, and `gh release view` succeeds there).
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           gh release upload "$TAG" \
             "${{ steps.tpl.outputs.name }}" \
             "${{ steps.tpl.outputs.name }}.sha256" \
-            "demo-game-${{ steps.tpl.outputs.version }}-android.apk" \
+            "demo-game-${{ steps.tpl.outputs.version }}-android${{ matrix.flavor.suffix }}.apk" \
             --clobber --repo "$GITHUB_REPOSITORY"

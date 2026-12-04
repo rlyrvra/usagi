@@ -48,7 +48,13 @@ pub fn lua_to_json(lua: &Lua, value: Value) -> mlua::Result<String> {
 /// types. Error text names the workaround (`tostring(k)` for maps, fill
 /// `1..n` for arrays). `JSON:` prefix because `usagi.to_json` shares this.
 fn validate_json_table(table: &mlua::Table) -> mlua::Result<()> {
-    let mut int_keys: Vec<i64> = Vec::new();
+    // Key width follows the backend's `lua_Integer`: always 64-bit on Lua
+    // 5.5, but `ptrdiff_t` on LuaJIT — 32-bit on 32-bit targets (the armv7
+    // Android build). Collecting into `mlua::Integer` (instead of a hard
+    // i64) keeps this function width-agnostic so the luajit flavor
+    // compiles everywhere; every value a LuaJIT build can report as an
+    // integer key fits its own `lua_Integer` by definition.
+    let mut int_keys: Vec<mlua::Integer> = Vec::new();
     let mut string_count: usize = 0;
     let mut nested: Vec<mlua::Table> = Vec::new();
     for pair in table.pairs::<Value, Value>() {
@@ -57,9 +63,9 @@ fn validate_json_table(table: &mlua::Table) -> mlua::Result<()> {
             Value::String(_) => string_count += 1,
             Value::Integer(n) => int_keys.push(n),
             Value::Number(n)
-                if n.is_finite() && n.fract() == 0.0 && n.abs() < (i64::MAX as f64) =>
+                if n.is_finite() && n.fract() == 0.0 && n.abs() < (mlua::Integer::MAX as f64) =>
             {
-                int_keys.push(n as i64);
+                int_keys.push(n as mlua::Integer);
             }
             other => {
                 return Err(mlua::Error::external(format!(
@@ -82,8 +88,8 @@ fn validate_json_table(table: &mlua::Table) -> mlua::Result<()> {
     }
     if !int_keys.is_empty() {
         int_keys.sort_unstable();
-        let n = int_keys.len() as i64;
-        let dense_1_to_n = int_keys[0] == 1 && int_keys[(n - 1) as usize] == n;
+        let count = int_keys.len() as mlua::Integer;
+        let dense_1_to_n = int_keys.first() == Some(&1) && int_keys.last() == Some(&count);
         if !dense_1_to_n {
             return Err(mlua::Error::external(format!(
                 "JSON: integer-keyed table must be a dense 1..n array (no gaps, starting at 1); \
