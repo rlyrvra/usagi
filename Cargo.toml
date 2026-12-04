@@ -1,7 +1,7 @@
 # Cargo.toml (v2.0)
 [package]
 name = "usagi"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -11,6 +11,12 @@ repository = "https://github.com/rlyrvra/usagi"
 keywords = ["gamedev", "lua"]
 categories = ["game-engines"]
 exclude = ["examples", ".zed", "docs", "justfile", "*.sh"]
+# The build script lives at src/build.rs, not cargo's default ./build.rs.
+# Without this key cargo never runs it: the weak `sola_android_set_immersive`
+# fallback would be dead code and the target-gated `cc` build-dependency
+# below would warn as unused on every target instead of being used on
+# Android builds.
+build = "src/build.rs"
 
 # Android: NativeActivity loads `libusagi.so` — the `name` plus the cdylib
 # crate-type are what produce it (`usagi export --target android` builds
@@ -22,10 +28,13 @@ exclude = ["examples", ".zed", "docs", "justfile", "*.sh"]
 name = "usagi"
 crate-type = ["rlib", "cdylib"]
 
-[build-dependencies]
+[target.'cfg(target_os = "android")'.build-dependencies]
 # Android only (see build.rs): compiles the weak `sola_android_set_immersive`
 # fallback so a glue older than the engine's immersive extern can never
 # produce a cdylib with an unresolved import (the load-time crash class).
+# Target-gated (cargo applies build-dependency tables against the target
+# triple), so desktop/web builds don't carry — and don't warn about an
+# unused — build dependency. build.rs cfg-gates the call to match.
 cc = "1"
 
 [features]

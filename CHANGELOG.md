@@ -3,6 +3,49 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.0.0 - v2.0.2 - December 04, 2026
+
+Features:
+
+- **Android export** — `usagi export --target android` turns a game folder
+  into a single installable `.apk` file, with no developer tools to install.
+  The APK bundles the game and all of its assets, generates an app icon from
+  the project's sprites (with a built-in fallback icon), and runs on Android
+  9 and newer, including low-memory (Go edition) phones. `--template-path`
+  and `--template-url` can point at a specific runtime package, and
+  `--luajit` picks the LuaJIT runtime the same way the web and host exports
+  do.
+- **App identity and screen orientation** — `usagi.conf` can now set the
+  store version number and label (`android_version_code`,
+  `android_version_name`) and lock the screen orientation
+  (`screen_orientation = portrait` / `landscape` / `sensor`) so phones don't
+  flip mid-game.
+- **Bring your own signing** — exported APKs install out of the box; for a
+  Play Store release, hand the exporter your own signing key with
+  `usagi export --target android --android-keystore <pem>`.
+- **Touch controls are now picky about where they appear** — the old
+  all-or-nothing `show_touch_controls = true/false` became a selection. A
+  game can now ship the built-in on-screen buttons in exactly the places
+  that need them: `never`, `always`, platform names (`android`, `web`,
+  `desktop`), `mobile` (= android + web), or a comma-separated mix like
+  `"web,android"`. The new `detect` mode starts with no buttons and shows
+  them the first time a real touch lands — a phone shows controls once
+  touched, a keyboard-and-mouse machine never does. The old `true`/`false`
+  values keep working.
+- **Frame cap on native targets** — `max_fps` in `usagi.conf` now also caps
+  the frame rate on desktop and Android builds (web keeps browser pacing).
+
+Fixes:
+
+- Fixed the Android app dying at launch ("has stopped", with nothing in any
+  log) when the engine was built against a runtime older than the window
+  chrome feature: the immersive full-screen call now falls back to a logged
+  warning instead of breaking the whole app.
+- Fixed exports failing mid-pack with `failed to fill whole buffer` when the
+  build machine only has a very new Android SDK: the exporter now checks
+  whether it can read each SDK platform's compatibility table and skips the
+  unreadable ones (API 35/36 today) instead of picking the newest blindly.
+
 ## v1.6.1-zeafy - December 03, 2026
 
 Fixes:

@@ -1066,6 +1066,36 @@ fn android_host_tag() -> &'static str {
     }
 }
 
+/// Can the apk crate's framework-table parser actually read this android.jar?
+///
+/// `Apk::add_res()` imports the jar's `resources.arsc` before it compiles
+/// anything, and that parser only understands the classic table chunk set.
+/// Framework jars from newer platforms ship arsc encodings it rejects —
+/// API 35 fails with `unrecognized chunk`, API 36 fails with `failed to
+/// fill whole buffer` (exactly what the android CI hit: the runner's
+/// preinstalled SDK carries android-36, and discovery used to pick the
+/// highest platform blindly). Discovery therefore probe-parses every
+/// candidate and skips the unreadable ones instead of failing mid-export.
+fn framework_jar_parses(jar: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(jar) else {
+        return false;
+    };
+    // `apk` re-exports the zip crate it reads the jar with, so this probe
+    // sees precisely what `add_res` -> `Table::import_apk` will see.
+    let Ok(mut archive) = apk::zip::ZipArchive::new(file) else {
+        return false;
+    };
+    let Ok(mut arsc) = archive.by_name("resources.arsc") else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    if arsc.read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    apk::res::Chunk::parse(&mut std::io::Cursor::new(&buf[..])).is_ok()
+}
+
 /// SDK root discovery. Only two variables: cargo-ndk's docs and Android
 /// Studio both set one of these.
 fn find_android_sdk() -> Result<PathBuf> {
@@ -1093,10 +1123,13 @@ fn find_android_sdk() -> Result<PathBuf> {
 }
 
 /// The framework resource table the manifest compiler resolves `android:*`
-/// attribute IDs against. Highest installed platform wins.
+/// attribute IDs against. Highest *parseable* installed platform wins:
+/// candidates are probed newest-first, and platforms whose arsc the apk
+/// crate can't read (API 35/36 today — see `framework_jar_parses`) are
+/// skipped rather than blowing up the export.
 fn find_android_platform_jar(sdk: &Path) -> Result<PathBuf> {
     let platforms = sdk.join("platforms");
-    let mut best: Option<(u32, PathBuf)> = None;
+    let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&platforms) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -1107,19 +1140,39 @@ fn find_android_platform_jar(sdk: &Path) -> Result<PathBuf> {
                 continue;
             };
             let jar = entry.path().join("android.jar");
-            if jar.is_file() && best.as_ref().is_none_or(|(b, _)| level > *b) {
-                best = Some((level, jar));
+            if jar.is_file() {
+                candidates.push((level, jar));
             }
         }
     }
-    best.map(|(_, jar)| jar).ok_or_else(|| {
-        Error::Cli(
-            "no platforms/android-<N>/android.jar under the SDK. Install \
-             one with `sdkmanager \"platforms;android-34\"` (any N >= 24 \
-             works; the manifest only needs the framework attribute table)."
-                .into(),
-        )
-    })
+    candidates.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let mut skipped: Vec<u32> = Vec::new();
+    for (level, jar) in &candidates {
+        if framework_jar_parses(jar) {
+            if !skipped.is_empty() {
+                crate::msg::warn!(
+                    "framework table: platform(s) android-{} ship an arsc the \
+                     manifest compiler can't read; using android-{} instead",
+                    skipped
+                        .iter()
+                        .map(|v| v.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    level
+                );
+            }
+            return Ok(jar.clone());
+        }
+        skipped.push(*level);
+    }
+    Err(Error::Cli(
+        "no readable platforms/android-<N>/android.jar under the SDK. \
+         Newer framework tables (API 35/36 today) can't be parsed by the \
+         APK manifest compiler; install a parseable platform with \
+         `sdkmanager \"platforms;android-34\"` (any N in 24..=34 works; \
+         the manifest only needs the framework attribute table)."
+            .into(),
+    ))
 }
 
 /// Fails fast when the Rust Android stdlibs are missing, instead of letting
@@ -1693,10 +1746,26 @@ fn export_android(
             require_system_only_needed(so)?;
             libs.push((abi.target, so.clone()));
         }
-        let android_jar = match framework_jar {
-            Some(jar) => jar,
+        let android_jar = match framework_jar
+            .as_ref()
+            .filter(|jar| framework_jar_parses(jar))
+        {
+            Some(jar) => jar.clone(),
             None => {
-                crate::msg::warn!("template carries no framework/android.jar; using the local SDK");
+                if framework_jar.is_some() {
+                    // Template ships a jar whose arsc the manifest compiler
+                    // can't read (e.g. an API 35/36 platform jar); fall
+                    // through to the SDK and let discovery probe for a
+                    // readable one.
+                    crate::msg::warn!(
+                        "template's framework/android.jar is unreadable by the \
+                         manifest compiler; using the local SDK"
+                    );
+                } else {
+                    crate::msg::warn!(
+                        "template carries no framework/android.jar; using the local SDK"
+                    );
+                }
                 find_android_platform_jar(&find_android_sdk()?)?
             }
         };

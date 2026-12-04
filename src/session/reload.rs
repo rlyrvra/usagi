@@ -10,8 +10,9 @@
 //! A failed script reload keeps the previous callbacks running so a
 //! half-saved file can't kill the session.
 //!
-//! Web: `maybe_reload_assets` is a no-op (bundle backends have no filesystem
-//! and `Session::reload` is false there anyway).
+//! Web/Android: no filesystem watcher (bundle backends are immutable and
+//! `Session::reload` is false there), so the frame loop gates the drain call
+//! off entirely on those targets.
 
 use super::Session;
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
@@ -109,10 +110,5 @@ impl Session {
         {
             crate::msg::info!("reloaded shader");
         }
-    }
-
-    #[cfg(target_os = "emscripten")]
-    pub(super) fn maybe_reload_assets(&mut self) {
-        // No filesystem watch on web; `Session::reload` is false there.
     }
 }

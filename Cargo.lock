@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "sola-raylib"
 version = "6.4.1"
-source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#ce7ea28ecdd929f59b46284701e21b7a8b294eaf"
+source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#5472f88b048387ee821d87f6f0a7985fa7dd8d62"
 dependencies = [
  "cfg-if",
  "paste",
@@ -1742,7 +1742,7 @@ dependencies = [
 [[package]]
 name = "sola-raylib-sys"
 version = "6.4.1"
-source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#ce7ea28ecdd929f59b46284701e21b7a8b294eaf"
+source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#5472f88b048387ee821d87f6f0a7985fa7dd8d62"
 dependencies = [
  "bindgen",
  "cc",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "usagi"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "apk",
  "cc",

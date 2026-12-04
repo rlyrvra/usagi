@@ -13,7 +13,11 @@
 # 2. unit tests on host.
 # 3. assemble-apk: a real APK can be packed from the produced cdylibs with
 #    NO NDK and NO SDK env (the template path), proving the C4 export
-#    pipeline end-to-end and uploading the installable artifact.
+#    pipeline end-to-end and uploading the installable artifact. The job
+#    bundles a parseable framework jar into the template — API 35/36
+#    platform jars (what runner SDKs ship) are unreadable by the manifest
+#    compiler, so the template must carry its own (matches the published
+#    release template).
 
 name: android
 
@@ -200,12 +204,28 @@ jobs:
           cp cdylibs/libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
           cp cdylibs/libusagi-x86_64-linux-android.so tpl/lib/x86_64/libusagi.so
           printf 'version = "%s"\nluajit = false\n' "$VERSION" > tpl/template.toml
+          # The manifest compiler resolves android:* attribute IDs against a
+          # framework resources.arsc, and the apk crate only parses the
+          # classic table format — API 35/36 jars (what runner SDKs carry)
+          # fail with "failed to fill whole buffer". Bundle a parseable jar
+          # so the export is fully self-contained, exactly like the
+          # published release template (see release-android.yml).
+          curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34-ext7_r03.zip" \
+            || curl -sS -o /tmp/p34.zip \
+            "https://dl.google.com/android/repository/platform-34_r02.zip"
+          unzip -q /tmp/p34.zip -d /tmp/p34
+          cp /tmp/p34/*/android.jar tpl/framework/android.jar
           echo "version=$VERSION" >> "$GITHUB_ENV"
 
       - name: Export a demo APK through the template path (no NDK/SDK env)
         env:
-          # prove the zero-install path: no ANDROID_* variables at all
+          # prove the zero-install path: every ANDROID_* variable is empty,
+          # including ANDROID_SDK_ROOT (runner images preinstall a full SDK
+          # and export it — discovery would otherwise pick its android-36
+          # jar and the manifest compiler would choke on it).
           ANDROID_HOME: ""
+          ANDROID_SDK_ROOT: ""
           ANDROID_NDK_HOME: ""
         run: |
           usagi init demo-game

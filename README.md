@@ -31,7 +31,7 @@ brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
 brew install usagi
 ```
 
-Latest release: **v1.6.1**.
+Latest release: **v2.0.2**.
 
 [View the changelog.](https://usagiengine.com/changelog)
 
@@ -146,6 +146,7 @@ Run with:
 - `usagi export path/to/my_game` packages a game for distribution: zips for
   Linux, macOS, Windows, and the web, plus a portable `.usagi` bundle. See the
   **Export** section below.
+- `usagi export --target android --output my-game.apk` see [ANDROID.md](ANDROID.md)
 
 You can also run Usagi commands without a path to have them run in the current
 directory, like `usagi dev` or `usagi export`.
@@ -153,6 +154,8 @@ directory, like `usagi dev` or `usagi export`.
 Running the binary with no arguments at all (double-clicking it, or launching a
 `.desktop` file) opens a small launcher window. Drop a `main.lua` or a project
 folder onto it and Usagi starts `usagi dev` on that path.
+
+##
 
 ### Multiple Lua files
 
@@ -461,8 +464,20 @@ pixel_perfect = true
 # initial_fullscreen = true  # optional; default false
 # icon                 # optional; default 1
 # gif_length = 10      # optional; default 5
-# show_touch_controls = false # optional; default false
+## show_touch_controls usage ##
+# show_touch_controls = android      # only in the Android app
+# show_touch_controls = web,android  # in the web build and the Android app
+# show_touch_controls = mobile       # android + web
+# show_touch_controls = detect       # hidden until someone actually touches the screen
+# show_touch_controls = never        # never (same as the old false)
+# show_touch_controls = always       # everywhere (same as the old true)
 # touch_buttons = LEFT, RIGHT, UP, DOWN, BTN1, START   # optional, only applies when show_touch_controls = true; default nil
+## Android Relevant ony ## (See ANDROID.md)
+# Lock to landscape so the game launches in landscape on phones.
+# screen_orientation = landscape
+# Manifest version fields straight from the project config.
+# android_version_code = 2
+# android_version_name = "1.1.0"
 ```
 
 Frontmatter comments must start on the very first line of `main.lua` (no blank

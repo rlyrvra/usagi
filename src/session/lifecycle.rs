@@ -127,7 +127,9 @@ impl Session {
     pub(super) fn new(
         vfs: Rc<dyn VirtualFs>,
         dev: bool,
-        force_fullscreen: bool,
+        // On web the browser owns the window, so the CLI --fullscreen flag
+        // never reaches native window setup; only native targets read it.
+        #[cfg_attr(target_os = "emscripten", allow(unused_variables))] force_fullscreen: bool,
     ) -> crate::Result<Self> {
         crate::msg::info!("usagi v{}", crate::core::version::DISPLAY);
         let reload = dev && vfs.supports_reload();

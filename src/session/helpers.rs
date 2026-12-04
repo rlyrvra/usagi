@@ -9,18 +9,25 @@
 //! opaque); `end_rt_blend` restores the default. Both call ffi directly
 //! because sola-raylib doesn't expose these entry points yet.
 
-use crate::core::config::{Config, Resolution};
+use crate::core::config::Config;
+#[cfg(not(target_os = "emscripten"))]
+use crate::core::config::Resolution;
 use crate::core::vfs::VirtualFs;
 use mlua::prelude::*;
 
 /// Fraction of the monitor the initial window aims to fill.
+/// (Native window setup only — web has no window to size, android hands
+/// the display-relative scale to the glue; see lifecycle.rs.)
+#[cfg(not(target_os = "emscripten"))]
 const INITIAL_WINDOW_FRACTION: f32 = 0.66;
 /// Nudge before flooring so a near-integer fit (639px reported for a 640px 2x
 /// window) doesn't drop a whole scale step.
+#[cfg(not(target_os = "emscripten"))]
 const FIT_EPSILON: f32 = 0.05;
 
 /// Largest integer scale of `res` fitting within `INITIAL_WINDOW_FRACTION` of
 /// the monitor. Never below 1; the caller maximizes when the game overflows.
+#[cfg(not(target_os = "emscripten"))]
 pub(super) fn initial_window_scale(res: Resolution, monitor_w: i32, monitor_h: i32) -> u32 {
     let fit_w = (monitor_w as f32 * INITIAL_WINDOW_FRACTION / res.w + FIT_EPSILON).floor() as i32;
     let fit_h = (monitor_h as f32 * INITIAL_WINDOW_FRACTION / res.h + FIT_EPSILON).floor() as i32;

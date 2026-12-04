@@ -71,23 +71,23 @@ elementary OS (and possibly Ubuntu):
 
 ```console
 sudo apt-get install -y \
-	libasound2-dev \
-	libudev-dev \
-	libx11-dev \
-	libxcursor-dev \
-	libxinerama-dev \
-	libxrandr-dev \
-	libxi-dev \
-	libgl1-mesa-dev \
-	libgles-dev \
-	libglvnd-dev \
-	libegl-dev \
-	libfreetype6-dev \
-	libglu1-mesa-dev \
-	libwayland-dev \
-	libxkbcommon-dev \
-	libclang-dev \
-	cmake
+        libasound2-dev \
+        libudev-dev \
+        libx11-dev \
+        libxcursor-dev \
+        libxinerama-dev \
+        libxrandr-dev \
+        libxi-dev \
+        libgl1-mesa-dev \
+        libgles-dev \
+        libglvnd-dev \
+        libegl-dev \
+        libfreetype6-dev \
+        libglu1-mesa-dev \
+        libwayland-dev \
+        libxkbcommon-dev \
+        libclang-dev \
+        cmake
 ```
 
 ## Third-party licenses
@@ -550,3 +550,125 @@ until the user clicks. It does three things on click:
 moment the runtime initializes; the click handler drives it instead. The bundle
 URL defaults to `game.usagi` (relative to the page); set
 `window.USAGI_BUNDLE_URL` before loading `usagi.js` to override.
+
+### Side modules need PIC (`-fPIC`) — raylib's C too
+
+A cdylib on `wasm32-unknown-emscripten` is linked by rustc as an emscripten
+**side module** (`-sSIDE_MODULE=2` comes from rustc's emscripten target spec,
+`late_link_args_dynamic` — it is not in `.cargo/config.toml`). Everything
+linked into a side module must be position-independent. Upstream's
+fastcomp-era builds got this for free because `emcc -c` produced LLVM bitcode
+(`libraylib.bc`), which was compiled to machine code at *link* time with the
+final side-module flags. Modern emsdk emits real wasm objects from
+`emcc -c`, so the C side must now say PIC explicitly:
+
+- rlyrvra/sola-raylib fork `rlyrvra/sola-raylib/raylib-sys/build.rs` (v1.6): the Web arm defines
+  `CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS`/`CMAKE_ASM_FLAGS` =
+  `-fPIC -fwasm-exceptions -sSUPPORT_LONGJMP=wasm` on **every host** (it used
+  to be Windows-only). Without `-fPIC` the link dies with
+  `relocation R_WASM_MEMORY_ADDR_LEB cannot be used against symbol
+  '.L__const.ma_get_bytes_per_sample.sizes'; recompile with -fPIC`
+  against miniaudio's local data symbols in `raudio.c.o`; without the
+  exception flags on a host that doesn't export `EMCC_CFLAGS`, the C objects
+  use the legacy JS-EH ABI and the link fails on `__cxa_find_matching_catch_*`.
+- cc-rs compiles (vendored Lua etc.) pick `-fPIC` up from cc-rs defaults and
+  the exception ABI from `CFLAGS_wasm32_unknown_emscripten`.
+
+If wasm-ld ever complains about relocations against `.L*` symbols again, a
+newly-added C/C++ dependency was compiled without `-fPIC` — teach its build
+script the same flags.
+
+## Android Build Notes (aarch64-linux-android / armv7-linux-androideabi / x86_64-linux-android)
+
+The non-obvious bits of the `usagi export --target android` pipeline. For the
+player-facing side (installing, sideloading, troubleshooting) see `ANDROID.md`.
+
+### What ships
+
+One APK per game. The engine is a single cdylib per ABI (`libusagi.so`,
+NativeActivity, `lib_name=usagi`); the game ships as `assets/game.usagi` and
+is read back through `AAssetManager` (`core/platform/android.rs`). No Java,
+no Gradle, no `aapt2` — the manifest, binary XML, `resources.arsc`, icon
+mipmaps, and the v2 signature block are all written by the `apk` crate (0.4).
+
+Floors and sizes: minSdk 28 (bionic APIs the Rust std calls — `getrandom` et
+al. — only exist from 28; a cdylib referencing a newer bionic symbol than the
+device's API dies at `dlopen` with `UnsatisfiedLinkError`), targetSdk 30 when
+an icon is present (needs the icon's `resources.arsc`) else 29, and
+`-Wl,-z,max-page-size=16384` on every link for 16KB-page devices.
+
+### Two export modes
+
+1. **Template mode (default — no NDK, no SDK)**: fetches
+   `usagi-<version>-android[-luajit].tar.gz` + its mandatory `.sha256` from
+   the release page (`USAGI_TEMPLATE_BASE`), caches it, and checks the
+   template's version *and* Lua backend against the running CLI before
+   trusting it (a stale cache fused against a foreign runtime is the
+   "installs fine, crashes on launch" generator). `--template-path` uses a
+   local template instead. The template carries the per-ABI `libusagi.so`
+   (built with `-static-libstdc++`, so no `libc++_shared.so` NEEDED), and
+   `framework/android.jar` for the manifest compiler.
+2. **Engine mode (`--engine-path <checkout>`)**: cross-compiles the checkout
+   for all three ABIs (needs the rustup targets, NDK r27d via
+   `ANDROID_NDK_HOME`, and an SDK platform jar), then packs. C2 signing,
+   C3 versionCode/Name, A1 orientation and C1 icons work in both modes.
+
+### The framework-jar arsc trap
+
+The apk crate resolves `android:*` attribute IDs against the framework
+`resources.arsc` inside `android.jar`, and its parser only understands the
+classic table chunk set. API 35/36 framework jars (what current GitHub
+runner images and fresh Android Studio installs carry) fail that import —
+API 35 errors with `unrecognized chunk`, API 36 with `failed to fill whole
+buffer`, both mid-export at `Apk::add_res`.
+
+Defense in depth:
+
+- `find_android_platform_jar` (export.rs) probe-parses candidates
+  newest-first through `apk::res::Chunk::parse` (public API; `apk` re-exports
+  the same zip reader) and skips unreadable platforms. Templates bundle an
+  android-34 jar, so the zero-install path never touches the local SDK.
+- The CI template jobs blank **all three** of `ANDROID_HOME`,
+  `ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME` — runner images preinstall an
+  SDK and export `ANDROID_SDK_ROOT`, which discovery would otherwise pick.
+- When your own SDK has only new platforms, install a parseable one:
+  `sdkmanager "platforms;android-34"` (any N in 24..=34 works).
+
+### The load-time crash class
+
+Every dynamic import must resolve at `dlopen`, before any engine code runs —
+an unresolved symbol means "app has stopped" with zero logs (the engine's
+fault handler hasn't been installed yet, so `logcat -s usagi` and
+`files/error.txt` are both empty). Three guards:
+
+- sola input.rs (v1.1) keeps the desktop-GLFW joystick extern out of Android
+  builds.
+- The immersive-mode JNI bridge lives in the sola glue; the engine's build.rs
+  compiles a **weak** `sola_android_set_immersive` fallback into the cdylib
+  (target-gated `[target.'cfg(target_os = "android")'.build-dependencies] cc`
+  — target-gated so other targets don't warn about an unused build dep), so
+  a glue older than the bridge degrades to a logcat warning instead of an
+  unloadable cdylib. The script lives at `src/build.rs`, wired via
+  `build = "src/build.rs"` in Cargo.toml — without that key cargo never
+  runs it and the protection is silently dead.
+- The E3 audit in `android.yml` / `release-android.yml` diffs each cdylib's
+  UND symbols against the API-28 bionic exports per ABI and fails the build
+  on anything unsatisfied (plus a GLFW-leak check).
+
+### Signing and identity
+
+The APK ships signed with the bundled debug key (fine for sideloading);
+`usagi export --target android --android-keystore release.pem` signs for a
+Play upload. `android_version_code` / `android_version_name` in `usagi.conf`
+set the manifest identity (versionCode must strictly increase for Play
+updates; sideload updates only need the package name to match).
+
+### CI
+
+- `android.yml`: per-ABI cross-build matrix → bionic audit → host unit
+  tests → an `assemble-apk` job that downloads the three cdylibs, bundles an
+  android-34 framework jar into a local template, and exports a real APK
+  with every `ANDROID_*` variable blanked (the C4 zero-install proof).
+- `release-android.yml`: on release, publishes the lua55 and luajit runtime
+  templates (+ mandatory sha256 sidecars) and a demo APK. E3 runs here too,
+  on the exact cdylibs that go into the published template.

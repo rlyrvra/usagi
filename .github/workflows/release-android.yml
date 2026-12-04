@@ -155,7 +155,11 @@ jobs:
 
       - name: Build a demo APK through the template path (no NDK/SDK env)
         env:
+          # The template carries its own framework jar, so the export never
+          # needs an SDK; blank ANDROID_SDK_ROOT too, or runner-image SDK
+          # discovery could pick its (unparseable) android-36 jar.
           ANDROID_HOME: ""
+          ANDROID_SDK_ROOT: ""
           ANDROID_NDK_HOME: ""
         run: |
           sudo apt-get install -y --no-install-recommends \

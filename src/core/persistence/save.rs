@@ -24,7 +24,11 @@ use mlua::{Lua, LuaSerdeExt, Value};
 #[cfg(not(target_os = "emscripten"))]
 use std::path::PathBuf;
 
+/// Native save paths. Web persists through the localStorage JS library
+/// (`web/usagi_save.js`), so these constants are dead there.
+#[cfg(not(target_os = "emscripten"))]
 const SAVE_FILE: &str = "save.json";
+#[cfg(not(target_os = "emscripten"))]
 const SAVE_FILE_TMP: &str = "save.json.tmp";
 
 /// Pretty-prints a Lua value as JSON. Tables are shape-validated up front so
