@@ -239,8 +239,9 @@ pub fn run(
         );
     }
     if flags.luajit && (flags.template_path.is_some() || flags.template_url.is_some()) {
-        crate::msg::warn!(
-            "--luajit ignored: an explicit template supplies the runtime, so its backend is whatever you built"
+        crate::msg::info!(
+            "--luajit with an explicit template: the flag no longer picks the \
+             runtime (the template does) but must agree with the template's backend"
         );
     }
     let web_shell_override = resolve_web_shell_override(&script_path, flags.web_shell)?;

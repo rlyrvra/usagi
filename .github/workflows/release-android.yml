@@ -58,10 +58,16 @@ jobs:
             cargo_args: ""
             template_flag: "false"
             suffix: ""
+            export_args: ""
           - name: luajit
             cargo_args: --no-default-features --features luajit
             template_flag: "true"
             suffix: "-luajit"
+            # The exporter's flavor guard rail (export.rs) validates that the
+            # requested backend agrees with the template's backend, so the
+            # demo-APK export must declare this leg's flavor even though the
+            # host CLI binary is a plain lua55 build.
+            export_args: --luajit
     steps:
       - name: Check out the engine fork
         uses: actions/checkout@v4
@@ -192,7 +198,12 @@ jobs:
             libxfixes-dev libudev-dev libasound2-dev pkg-config
           cd usagi && cargo build --release && sudo cp target/release/usagi /usr/local/bin/usagi && cd ..
           usagi init demo-game
-          usagi export --target android --template-path tpl --output "demo-game-${{ steps.tpl.outputs.version }}-android${{ matrix.flavor.suffix }}.apk" demo-game
+          # export_args carries the leg's --luajit flag: the export validates
+          # that the requested backend agrees with template.toml's backend,
+          # and this leg's template is the luajit build. The host CLI itself
+          # stays a plain lua55 build — the android template path never
+          # consults the CLI binary's own backend, only the flag.
+          usagi export --target android --template-path tpl ${{ matrix.flavor.export_args }} --output "demo-game-${{ steps.tpl.outputs.version }}-android${{ matrix.flavor.suffix }}.apk" demo-game
 
       - name: Upload artifacts to the release
         env:
