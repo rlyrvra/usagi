@@ -143,8 +143,9 @@ jobs:
           [ -n "$VERSION" ] && [ "$VERSION" != "${GITHUB_REF_NAME}" ] || VERSION=$(cargo metadata --no-deps --format-version 1 --manifest-path usagi/Cargo.toml | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
           mkdir -p tpl/lib/arm64-v8a tpl/lib/armeabi-v7a tpl/lib/x86_64 tpl/framework
           cp libusagi-aarch64-linux-android.so  tpl/lib/arm64-v8a/libusagi.so
-          cp libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
-          cp libusagi-x86_64-linux-android.so    tpl/lib/x86_64/libusagi.so
+          cp usagi/libusagi-aarch64-linux-android.so  tpl/lib/arm64-v8a/libusagi.so
+          cp usagi/libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
+          cp usagi/libusagi-x86_64-linux-android.so    tpl/lib/x86_64/libusagi.so
           printf 'version = "%s"\nluajit = %s\n' "$VERSION" "${{ matrix.flavor.template_flag }}" > tpl/template.toml
           cp "$ANDROID_HOME/platforms/android-34/android.jar" tpl/framework/android.jar
           NAME="usagi-$VERSION-android${{ matrix.flavor.suffix }}.tar.gz"
