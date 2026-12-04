@@ -356,9 +356,13 @@ impl Session {
             {
                 (0, 0, screen_w, screen_h)
             } else {
-                let (fw, fh) =
-                    crate::core::platform::render::footprint(res, vt.scale(), rotation);
-                (vt.top_left_x as i32, vt.top_left_y as i32, fw as i32, fh as i32)
+                let (fw, fh) = crate::core::platform::render::footprint(res, vt.scale(), rotation);
+                (
+                    vt.top_left_x as i32,
+                    vt.top_left_y as i32,
+                    fw as i32,
+                    fh as i32,
+                )
             };
             d.draw_rectangle(rect_x, rect_y, foot_w, foot_h, color(self.last_clear.get()));
         }

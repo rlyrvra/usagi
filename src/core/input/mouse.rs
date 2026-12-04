@@ -28,7 +28,8 @@ pub fn screen_to_game(
     fit: crate::config::ScreenFit,
     rotation: u16,
 ) -> (i32, i32) {
-    let vt = crate::render::game_view_transform(screen_w, screen_h, res, pixel_perfect, fit, rotation);
+    let vt =
+        crate::render::game_view_transform(screen_w, screen_h, res, pixel_perfect, fit, rotation);
     // Undo the blit in reverse order: rotation about the screen center, then
     // per-axis scale, then re-center in game space. Mirrors `draw_render_target`.
     let cx = (screen_w / 2) as f32;

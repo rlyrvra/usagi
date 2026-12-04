@@ -30,4 +30,3 @@ pub mod pause;
 // android, as on web" is now true at both gates.
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 pub mod tools;
-

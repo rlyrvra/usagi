@@ -64,8 +64,18 @@ impl TouchOverlay {
     /// controls before supplying every PNG. `scale` and `opacity` come from
     /// the v4.3 `touch_scale` / `touch_opacity` config keys; `dormant` from
     /// the v4.4 `detect` policy (hidden until the first real touch).
-    pub fn new(actions: &[u32], images: &SpriteLibrary, scale: f32, opacity: f32, dormant: bool) -> Self {
-        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    pub fn new(
+        actions: &[u32],
+        images: &SpriteLibrary,
+        scale: f32,
+        opacity: f32,
+        dormant: bool,
+    ) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         let opacity = opacity.clamp(0.0, 1.0);
         let mut buttons = Vec::new();
         for &action in actions {

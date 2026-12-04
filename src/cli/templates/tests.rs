@@ -556,7 +556,12 @@ fn android_template_locates_all_three_abis_per_abi_dir() {
         std::fs::write(path, bytes).unwrap();
     }
     let runtime = locate(dir.path(), Target::Android).unwrap();
-    let Runtime::Android { libs, framework_jar, meta } = runtime else {
+    let Runtime::Android {
+        libs,
+        framework_jar,
+        meta,
+    } = runtime
+    else {
         panic!("expected android runtime");
     };
     assert_eq!(libs.len(), 3);
@@ -576,7 +581,10 @@ fn android_template_locates_all_three_abis_per_abi_dir() {
 fn android_template_archive_round_trips_through_extract() {
     let dir = tempdir().unwrap();
     let files = make_android_template("1.6.1", false);
-    let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
     let tar = make_tar_gz(&refs);
     let archive = write_archive(dir.path(), "usagi-1.6.1-android.tar.gz", &tar);
     let out = dir.path().join("tpl");
@@ -593,7 +601,10 @@ fn android_template_archive_round_trips_through_extract() {
 fn android_template_missing_an_abi_is_a_hard_error() {
     let dir = tempdir().unwrap();
     let files = make_android_template("1.6.1", false);
-    for (name, bytes) in files.iter().filter(|(n, _)| n.as_str() != "lib/armeabi-v7a/libusagi.so") {
+    for (name, bytes) in files
+        .iter()
+        .filter(|(n, _)| n.as_str() != "lib/armeabi-v7a/libusagi.so")
+    {
         let path = dir.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();

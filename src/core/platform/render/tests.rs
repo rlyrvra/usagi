@@ -182,15 +182,43 @@ fn letterbox_takes_the_min_fit_with_bars() {
 #[test]
 fn auto_floors_only_within_the_15_percent_budget() {
     // 2.3x continuous: flooring to 2x loses 13% -> keep the integer scale.
-    let vt = game_view_transform((320.0 * 2.3) as i32, (180.0 * 2.3) as i32, RES, PP::Auto, SF::Letterbox, 0);
+    let vt = game_view_transform(
+        (320.0 * 2.3) as i32,
+        (180.0 * 2.3) as i32,
+        RES,
+        PP::Auto,
+        SF::Letterbox,
+        0,
+    );
     assert_eq!(vt.scale_x, 2.0);
     // 2.6x continuous: flooring to 2x loses 23% -> keep the fractional fit.
-    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::Auto, SF::Letterbox, 0);
+    let vt = game_view_transform(
+        (320.0 * 2.6) as i32,
+        (180.0 * 2.6) as i32,
+        RES,
+        PP::Auto,
+        SF::Letterbox,
+        0,
+    );
     assert!((vt.scale_x - 2.6).abs() < 0.02, "got {}", vt.scale_x);
     // On always floors regardless of waste.
-    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::On, SF::Letterbox, 0);
+    let vt = game_view_transform(
+        (320.0 * 2.6) as i32,
+        (180.0 * 2.6) as i32,
+        RES,
+        PP::On,
+        SF::Letterbox,
+        0,
+    );
     assert_eq!(vt.scale_x, 2.0);
     // Off keeps the raw fraction.
-    let vt = game_view_transform((320.0 * 2.6) as i32, (180.0 * 2.6) as i32, RES, PP::Off, SF::Letterbox, 0);
+    let vt = game_view_transform(
+        (320.0 * 2.6) as i32,
+        (180.0 * 2.6) as i32,
+        RES,
+        PP::Off,
+        SF::Letterbox,
+        0,
+    );
     assert!((vt.scale_x - 2.6).abs() < 0.02);
 }

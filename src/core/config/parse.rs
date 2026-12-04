@@ -130,9 +130,7 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "game_id" => p.game_id = Some(value.to_string()),
         "pixel_perfect" => p.pixel_perfect = parse_pixel_perfect(value, key, warn),
         "screen_fit" => p.screen_fit = parse_screen_fit(value, key, warn),
-        "screen_orientation" => {
-            p.screen_orientation = parse_screen_orientation(value, key, warn)
-        }
+        "screen_orientation" => p.screen_orientation = parse_screen_orientation(value, key, warn),
         "pause_menu" => p.pause_menu = parse_bool(value, key, warn),
         "pause_on_focus_lost" => p.pause_on_focus_lost = parse_bool(value, key, warn),
         "initial_fullscreen" => p.initial_fullscreen = parse_bool(value, key, warn),

@@ -282,7 +282,10 @@ fn touch_overlay_keys_validate_ranges() {
 
 #[test]
 fn max_fps_and_android_version_keys_parse() {
-    let p = conf_partial("max_fps = 120\nandroid_version_code = 7\nandroid_version_name = 1.1.0\n", false);
+    let p = conf_partial(
+        "max_fps = 120\nandroid_version_code = 7\nandroid_version_name = 1.1.0\n",
+        false,
+    );
     assert_eq!(p.max_fps, Some(120));
     assert_eq!(p.android_version_code, Some(7));
     assert_eq!(p.android_version_name.as_deref(), Some("1.1.0"));

@@ -31,12 +31,42 @@ fn screen_to_game_at_clean_4x_scale() {
     let (sw, sh) = (1280, 720);
     let res = Resolution::DEFAULT;
     assert_eq!(
-        screen_to_game(640.0, 360.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0),
+        screen_to_game(
+            640.0,
+            360.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            0
+        ),
         (160, 90)
     );
-    assert_eq!(screen_to_game(0.0, 0.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0), (0, 0));
     assert_eq!(
-        screen_to_game(1280.0, 720.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0),
+        screen_to_game(
+            0.0,
+            0.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            0
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        screen_to_game(
+            1280.0,
+            720.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            0
+        ),
         (320, 180),
         "should return out-of-range, not clamp"
     );
@@ -48,9 +78,27 @@ fn screen_to_game_at_clean_4x_scale() {
 fn screen_to_game_letterbox_yields_out_of_range() {
     let (sw, sh) = (800, 600);
     let res = Resolution::DEFAULT;
-    let (cx, cy) = screen_to_game(400.0, 300.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0);
+    let (cx, cy) = screen_to_game(
+        400.0,
+        300.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::Off,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
     assert_eq!((cx, cy), (160, 90));
-    let (_, top_y) = screen_to_game(400.0, 10.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0);
+    let (_, top_y) = screen_to_game(
+        400.0,
+        10.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::Off,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
     assert!(top_y < 0, "expected negative y for top bar, got {top_y}");
 }
 
@@ -58,13 +106,49 @@ fn screen_to_game_letterbox_yields_out_of_range() {
 fn screen_to_game_pixel_perfect_floors_scale() {
     let (sw, sh) = (800, 600);
     let res = Resolution::DEFAULT;
-    let (free, _) = screen_to_game(400.0, 300.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0);
-    let (pp, _) = screen_to_game(400.0, 300.0, sw, sh, res, crate::config::PixelPerfect::On, crate::config::ScreenFit::Letterbox, 0);
+    let (free, _) = screen_to_game(
+        400.0,
+        300.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::Off,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
+    let (pp, _) = screen_to_game(
+        400.0,
+        300.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::On,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
     assert_eq!(free, 160);
     assert_eq!(pp, 160, "center stays mapped to game center either way");
     // Free scale 2.5 vs pp scale 2.0: a 100px window offset maps differently.
-    let (free_x, _) = screen_to_game(500.0, 300.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0);
-    let (pp_x, _) = screen_to_game(500.0, 300.0, sw, sh, res, crate::config::PixelPerfect::On, crate::config::ScreenFit::Letterbox, 0);
+    let (free_x, _) = screen_to_game(
+        500.0,
+        300.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::Off,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
+    let (pp_x, _) = screen_to_game(
+        500.0,
+        300.0,
+        sw,
+        sh,
+        res,
+        crate::config::PixelPerfect::On,
+        crate::config::ScreenFit::Letterbox,
+        0,
+    );
     assert_eq!(free_x, 200);
     assert_eq!(pp_x, 210);
 }
@@ -74,7 +158,16 @@ fn screen_to_game_at_custom_resolution() {
     let (sw, sh) = (1920, 1080);
     let res = Resolution { w: 480.0, h: 270.0 };
     assert_eq!(
-        screen_to_game(960.0, 540.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 0),
+        screen_to_game(
+            960.0,
+            540.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            0
+        ),
         (240, 135)
     );
 }
@@ -86,10 +179,31 @@ fn screen_to_game_inverts_90deg_rotation() {
     let (sw, sh) = (360, 640);
     let res = Resolution::DEFAULT;
     assert_eq!(
-        screen_to_game(180.0, 320.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 90),
+        screen_to_game(
+            180.0,
+            320.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            90
+        ),
         (160, 90)
     );
-    assert_eq!(screen_to_game(360.0, 0.0, sw, sh, res, crate::config::PixelPerfect::Off, crate::config::ScreenFit::Letterbox, 90), (0, 0));
+    assert_eq!(
+        screen_to_game(
+            360.0,
+            0.0,
+            sw,
+            sh,
+            res,
+            crate::config::PixelPerfect::Off,
+            crate::config::ScreenFit::Letterbox,
+            90
+        ),
+        (0, 0)
+    );
 }
 
 #[test]

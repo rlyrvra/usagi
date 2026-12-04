@@ -1648,12 +1648,8 @@ fn export_android(
         let android_jar = find_android_platform_jar(&find_android_sdk()?)?;
         (libs, android_jar, AndroidRuntimeSource::Engine)
     } else {
-        let runtime_dir = resolve_android_template_dir(
-            template_path,
-            template_url,
-            no_cache,
-            luajit,
-        )?;
+        let runtime_dir =
+            resolve_android_template_dir(template_path, template_url, no_cache, luajit)?;
         let runtime = templates::locate(&runtime_dir, templates::Target::Android)?;
         let templates::Runtime::Android {
             libs: template_libs,
@@ -1691,9 +1687,7 @@ fn export_android(
             let abi = ANDROID_ABIS
                 .iter()
                 .find(|a| a.target.android_abi() == *abi_name)
-                .ok_or_else(|| {
-                    Error::Cli(format!("template ships an unknown ABI: {abi_name}"))
-                })?;
+                .ok_or_else(|| Error::Cli(format!("template ships an unknown ABI: {abi_name}")))?;
             // Template mode has no sysroot to stage support libs from: the
             // template must have been linked with the C++ runtime static.
             require_system_only_needed(so)?;
@@ -1702,9 +1696,7 @@ fn export_android(
         let android_jar = match framework_jar {
             Some(jar) => jar,
             None => {
-                crate::msg::warn!(
-                    "template carries no framework/android.jar; using the local SDK"
-                );
+                crate::msg::warn!("template carries no framework/android.jar; using the local SDK");
                 find_android_platform_jar(&find_android_sdk()?)?
             }
         };
@@ -1787,14 +1779,12 @@ fn export_android(
     // `apk` crate's bundled debug key (deterministic across exports, so
     // `adb install -r` replaces the previous build).
     let signer = match keystore {
-        Some(pem) => Some(
-            apk::Signer::from_path(Path::new(pem)).map_err(|e| {
-                Error::Cli(format!(
-                    "loading --android-keystore {pem}: {e} (want a PEM file \
+        Some(pem) => Some(apk::Signer::from_path(Path::new(pem)).map_err(|e| {
+            Error::Cli(format!(
+                "loading --android-keystore {pem}: {e} (want a PEM file \
                      holding the certificate + unencrypted PKCS#8 private key)"
-                ))
-            })?,
-        ),
+            ))
+        })?),
         None => None,
     };
     apk.finish(signer)
@@ -1956,9 +1946,19 @@ fn elf_und_symbol_names(so: &Path) -> Result<Vec<String>> {
     let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
     let u64_at = |o: usize| u64::from_le_bytes(bytes[o..o + 8].try_into().unwrap());
     let (phoff, phentsize, phnum, dyn_entry) = if is64 {
-        (u64_at(32) as usize, u16_at(54) as usize, u16_at(56) as usize, 16usize)
+        (
+            u64_at(32) as usize,
+            u16_at(54) as usize,
+            u16_at(56) as usize,
+            16usize,
+        )
     } else {
-        (u32_at(28) as usize, u16_at(42) as usize, u16_at(44) as usize, 8usize)
+        (
+            u32_at(28) as usize,
+            u16_at(42) as usize,
+            u16_at(44) as usize,
+            8usize,
+        )
     };
 
     let mut loads: Vec<(u64, u64, u64)> = Vec::new();
@@ -2049,8 +2049,7 @@ fn elf_und_symbol_names(so: &Path) -> Result<Vec<String>> {
         }
         u32_at(ho + 4) as usize
     } else if let Some(ghv) = gnu_hash_vaddr {
-        let go = vaddr_to_offset(ghv)
-            .ok_or_else(|| err("DT_GNU_HASH points outside PT_LOAD"))?;
+        let go = vaddr_to_offset(ghv).ok_or_else(|| err("DT_GNU_HASH points outside PT_LOAD"))?;
         let word = if is64 { 8usize } else { 4 };
         if go + 16 > bytes.len() {
             return Err(err("DT_GNU_HASH header runs past EOF"));

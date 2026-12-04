@@ -305,8 +305,13 @@ fn android_manifest_orientation_lock_is_per_game() {
     let activity = &portrait.application.activities[0];
     assert_eq!(activity.orientation.as_deref(), Some("portrait"));
 
-    let landscape =
-        build_android_manifest(&name, Some("sensorLandscape"), None, None, ANDROID_TARGET_SDK);
+    let landscape = build_android_manifest(
+        &name,
+        Some("sensorLandscape"),
+        None,
+        None,
+        ANDROID_TARGET_SDK,
+    );
     assert_eq!(
         landscape.application.activities[0].orientation.as_deref(),
         Some("sensorLandscape")
@@ -811,8 +816,11 @@ fn template_guard_rejects_a_glue_und_import_gnu_hash() {
     // Same refusal through the DT_GNU_HASH path (NDK r27d ships no DT_HASH).
     let dir = tempdir().unwrap();
     let so = dir.path().join("libusagi.so");
-    std::fs::write(&so, build_minimal_elf64_with_und_gnu_hash(&["sola_android_set_immersive"]))
-        .unwrap();
+    std::fs::write(
+        &so,
+        build_minimal_elf64_with_und_gnu_hash(&["sola_android_set_immersive"]),
+    )
+    .unwrap();
     let err = require_system_only_needed(&so).unwrap_err();
     assert!(
         format!("{err}").contains("sola_android_set_immersive"),

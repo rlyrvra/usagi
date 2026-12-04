@@ -104,7 +104,8 @@ impl InputState {
         let mut touch_held = 0u32;
         for i in 0..touch_count_raw {
             let p = rl.get_touch_position(i);
-            let (gx, gy) = screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
+            let (gx, gy) =
+                screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
             touch_positions[i as usize] = (gx, gy);
             touch_held |= 1u32 << i;
         }
