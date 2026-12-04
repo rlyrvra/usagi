@@ -128,6 +128,8 @@ Documentation is written in Markdown. It's formatted with `deno fmt`, but it's
 not a huge deal if there's drift there, so CI doesn't enforce this.
 
 - `README.md` is the user-facing documentation.
+- `ANDROID.md` is the player/game-maker-facing Android guide (export,
+  sideload, Play Store, conf keys, troubleshooting — no engine internals).
 - `README_DEV.md` is the technical specification and architecture guide for engine developers.
 - `DEVELOPING.md` (this file) covers the build, test, and release workflows.
 - `CHANGELOG.md` contains a list of changes for each version. Pre-release notes
@@ -310,10 +312,29 @@ Then copy and paste the release notes and the artifacts (e.g.,
 | `usagi-<ver>-macos-aarch64.tar.gz` | Alias of the universal binary; kept so `usagi update` from <= v1.1.x arm Macs still resolves |
 | `usagi-<ver>-windows-x86_64.zip`   | Windows 10+                                                                                  |
 | `usagi-<ver>-wasm.tar.gz`          | Web runtime (`usagi.js` + `usagi.wasm` + shell.html)                                         |
+| `usagi-<ver>-android.tar.gz`       | Android runtime template, Lua 5.5 (`release-android.yml`)                                    |
+| `usagi-<ver>-android-luajit.tar.gz`| Android runtime template, LuaJIT (`release-android.yml`)                                     |
+| `demo-game-<ver>-android.apk`      | Installable demo APK built through the template path (`release-android.yml`)                 |
 
 Each artifact also publishes a `<file>.sha256` sidecar (sha256sum format).
 `usagi export` fetches the sidecar alongside the archive and verifies before
 extraction; mismatches fail loudly.
+
+### Android release artifacts (`release-android.yml`)
+
+Fires on `release: published` (and on `workflow_dispatch`, which uploads to
+the release matching the manifest version, `v<version>`). Per flavor
+(lua55 / luajit): three ABI cdylibs → E3 bionic audit → template tar.gz +
+sha256 → a demo APK exported through the template path with every `ANDROID_*`
+env var blanked. Two traps this workflow already stepped in:
+
+- The cdylibs are copied to `usagi/libusagi-<triple>.so` by the build step
+  (its `working-directory` is `usagi/`); the assembly step runs at the repo
+  root, so every `cp` there needs the `usagi/` prefix.
+- The **luajit flavor needs `gcc-multilib`** on the runner: LuaJIT's armv7
+  build compiles its host `minilua` tool with `cc -m32`, and the runner's
+  glibc lacks the 32-bit headers without it
+  (`bits/libc-header-start.h: No such file or directory`).
 
 Filenames carry the architecture so future arm/x86 splits drop in without
 renaming. `usagi export` resolves `--target linux` to the matching artifact via
@@ -598,6 +619,12 @@ an icon is present (needs the icon's `resources.arsc`) else 29, and
 `-Wl,-z,max-page-size=16384` on every link for 16KB-page devices.
 
 ### Two export modes
+
+Plain `usagi export` (`--target all`) includes the android leg since export
+v4.6, always in template mode: a template the release page doesn't carry for
+this version/backend skips android with a warning exactly like a missing
+desktop template, and `all` never cross-compiles (that stays an explicit
+`--target android` decision).
 
 1. **Template mode (default — no NDK, no SDK)**: fetches
    `usagi-<version>-android[-luajit].tar.gz` + its mandatory `.sha256` from

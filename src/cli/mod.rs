@@ -1,4 +1,4 @@
-//! cli/mod.rs (v3.3)
+//! cli/mod.rs (v3.4)
 //!
 //! CLI hub: argument types, dispatch, and the session/bundle entry points.
 //! `main.rs` delegates to `run()`. Script-argument resolution is shared by
@@ -132,14 +132,17 @@ enum Command {
         /// Path to a .lua file or a directory with main.lua. Defaults to ".".
         path: Option<String>,
         /// Output path. Defaults to `export/` for `all`,
-        /// `<name>.usagi` for `bundle`, `<name>-<target>.zip` otherwise.
+        /// `<name>.usagi` for `bundle`, `<name>-<target>.zip` otherwise
+        /// (`<name>-android.apk` for the android target).
         #[arg(short, long)]
         output: Option<String>,
-        /// What to produce. `all` (default) emits every platform zip plus
-        /// the portable `.usagi` bundle. `bundle` writes only the bundle.
+        /// What to produce. `all` (default) emits every platform zip, the
+        /// portable `.usagi` bundle, and the Android APK (template-mode;
+        /// skipped with a warning when the android runtime for this engine
+        /// version isn't published yet). `bundle` writes only the bundle.
         /// `linux` / `macos` / `windows` / `web` write one platform zip.
-        /// Templates auto-fetch by version on first use; override with
-        /// `--template-path` or `--template-url`.
+        /// `android` writes only the APK. Templates auto-fetch by version on
+        /// first use; override with `--template-path` or `--template-url`.
         #[arg(long, value_enum, default_value_t = ExportTarget::All)]
         target: ExportTarget,
         /// Android only: engine source checkout the Android runtime is
@@ -149,7 +152,8 @@ enum Command {
         /// page, auto-fetched like the desktop templates) — no NDK needed.
         /// Pass this when you want the runtime rebuilt from your own
         /// checkout (fork work, uncommitted changes, a different engine
-        /// version than the published template).
+        /// version than the published template). Not honored by
+        /// `--target all`, whose android leg is template-mode only.
         #[arg(long)]
         engine_path: Option<String>,
         /// Local template, either a release archive (`.tar.gz` for
@@ -183,8 +187,9 @@ enum Command {
         /// rsa:2048 -new -nodes -x509 -days 3650 -keyout key.pem -out
         /// cert.pem`). Without it, the APK is signed with the bundled debug
         /// key, which is perfect for `adb install -r` dev loops but not for
-        /// Play. Any explicit `--template-path` archive is trusted as-is;
-        /// network-fetched templates are sha256-verified.
+        /// Play. Applies to `--target android` and to the android leg of
+        /// `--target all`. Any explicit `--template-path` archive is
+        /// trusted as-is; network-fetched templates are sha256-verified.
         #[arg(long, value_name = "PEM_FILE")]
         android_keystore: Option<String>,
     },

@@ -453,31 +453,34 @@ format, one per line. Config is read once at startup, before the window opens.
 code and is easy for other tools to read. `usagi init` creates one for you.
 
 ```conf
-name = Snake
-game_id = com.example.snake
-pixel_perfect = true
-# game_width = 480     # optional; default 320
-# game_height = 270    # optional; default 180
-# sprite_size = 32     # optional; default 16
-# pause_menu = false   # optional; default true
-# pause_on_focus_lost  # optional; default true
-# initial_fullscreen = true  # optional; default false
-# icon                 # optional; default 1
-# gif_length = 10      # optional; default 5
-## show_touch_controls usage ##
-# show_touch_controls = android      # only in the Android app
-# show_touch_controls = web,android  # in the web build and the Android app
-# show_touch_controls = mobile       # android + web
-# show_touch_controls = detect       # hidden until someone actually touches the screen
-# show_touch_controls = never        # never (same as the old false)
-# show_touch_controls = always       # everywhere (same as the old true)
-# touch_buttons = LEFT, RIGHT, UP, DOWN, BTN1, START   # optional, only applies when show_touch_controls = true; default nil
-## Android Relevant ony ## (See ANDROID.md)
-# Lock to landscape so the game launches in landscape on phones.
-# screen_orientation = landscape
-# Manifest version fields straight from the project config.
-# android_version_code = 2
-# android_version_name = "1.1.0"
+# name = <string>                 // Project display name
+# game_id = <string>              // Reverse-DNS persistence namespace
+# pixel_perfect = <bool>          // false; integer-only upscale vs fill-with-aspect
+# screen_fit = <string>           // "letterbox" (default) | "stretch" | "cover"
+# screen_orientation = <string>   // unset (sensor) | "portrait" | "landscape" | "sensor"; exported to the APK manifest (A1)
+# pause_menu = <bool>             // true; enable pause overlay
+# pause_on_focus_lost = <bool>    // true; auto-pause when unfocused
+# initial_fullscreen = <bool>     // false; launch fullscreen on first run
+# game_width = <number>           // 320.0; render width (>= 1.0, finite)
+# game_height = <number>          // 180.0; render height (>= 1.0, finite)
+# sprite_size = <int>             // 16; sprites.png cell side (>= 1)
+# icon = <int>                    // 1-based sprites.png tile for window/launcher icon (>= 1)
+# gif_length = <number>           // 5.0; rolling GIF buffer seconds (finite)
+# max_fps = <int>                 // 60; native frame cap (>= 1; web keeps browser pacing)
+# show_touch_controls = <string>  // selection (see examples/android); legacy true/false still parse
+## `show_touch_controls` selection (all-or-nothing `true`/`false` still parse): ##
+# show_touch_controls = never            # historical false; no overlay anywhere
+# show_touch_controls = always           # historical true; overlay everywhere
+# show_touch_controls = android          # platform token: android only
+# show_touch_controls = web,android      # comma-separated platform tokens
+# show_touch_controls = mobile           # alias: android + web
+# show_touch_controls = detect           # hidden until the first real touch
+# show_touch_controls = android,detect   # always on android, detect elsewhere
+# touch_buttons = <string>        // ""; comma-separated ACTION_NAMES for the overlay (e.g. "LEFT, BTN1, START")
+# touch_scale = <number>          // 1.0; overlay button scale multiplier
+# touch_opacity = <number>        // 1.0; overlay button opacity (0.0..=1.0)
+# android_version_code = <int>    // 1; APK versionCode
+# android_version_name = <string> // "1.0"; APK versionName label
 ```
 
 Frontmatter comments must start on the very first line of `main.lua` (no blank

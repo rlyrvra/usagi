@@ -16,6 +16,12 @@
 # for sideloading). For a Play release, sign locally with
 # `usagi export --target android --android-keystore release.pem`.
 #
+# Trigger note: `workflow_dispatch` builds against the checked-out branch and
+# uploads to the release matching Cargo.toml's version (`v<version>`); the
+# `release: published` event uploads to the tagged release. Either way the
+# archive NAMES come from the version (`usagi-<version>-android[-luajit].tar.gz`),
+# which is exactly what the exporter's auto-fetch URL expects.
+#
 # E3: the bionic undefined-symbol audit from android.yml runs here too, on
 # the exact cdylibs that go into the published template.
 
@@ -60,7 +66,13 @@ jobs:
       - name: Install Android NDK + framework jar
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          # gcc-multilib: LuaJIT's armv7 build runs its HOST compiler as
+          # `cc -m32` for the host minilua tool (32-bit targets need a
+          # 32-bit host toolchain for the header-size probes), and the
+          # runner's glibc lacks the 32-bit headers without it —
+          # `bits/libc-header-start.h: No such file or directory` mid-build.
+          # Only the luajit flavor needs it; harmless for lua55.
+          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc-multilib
           ANDROID_ROOT="$HOME/Android/Sdk"
           mkdir -p "$ANDROID_ROOT/ndk" "$ANDROID_ROOT/platforms/android-34"
           curl -sS -o /tmp/ndk.zip \
@@ -142,7 +154,8 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           [ -n "$VERSION" ] && [ "$VERSION" != "${GITHUB_REF_NAME}" ] || VERSION=$(cargo metadata --no-deps --format-version 1 --manifest-path usagi/Cargo.toml | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
           mkdir -p tpl/lib/arm64-v8a tpl/lib/armeabi-v7a tpl/lib/x86_64 tpl/framework
-          cp libusagi-aarch64-linux-android.so  tpl/lib/arm64-v8a/libusagi.so
+          # The cdylibs were copied to usagi/libusagi-<triple>.so by the
+          # build step above (its working-directory is usagi/).
           cp usagi/libusagi-aarch64-linux-android.so  tpl/lib/arm64-v8a/libusagi.so
           cp usagi/libusagi-armv7-linux-androideabi.so tpl/lib/armeabi-v7a/libusagi.so
           cp usagi/libusagi-x86_64-linux-android.so    tpl/lib/x86_64/libusagi.so
@@ -175,7 +188,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          # release: published -> the tag that fired this workflow;
+          # workflow_dispatch -> the release matching the built version.
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) TAG="v${{ steps.tpl.outputs.version }}" ;;
+            *)                 TAG="${GITHUB_REF_NAME}" ;;
+          esac
           gh release upload "$TAG" \
             "${{ steps.tpl.outputs.name }}" \
             "${{ steps.tpl.outputs.name }}.sha256" \

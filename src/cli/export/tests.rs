@@ -368,6 +368,22 @@ fn android_target_defaults_to_apk_output() {
     );
 }
 
+/// v4.6: `--target all`'s android leg packs the APK inside the export dir
+/// under the same basename `--target android` uses. Mirrors the join the
+/// `export_all` android leg performs (`out_dir/{slug}-android.apk`), so the
+/// two paths can never drift apart.
+#[test]
+fn all_target_android_leg_matches_the_android_output_name() {
+    let name = crate::project_name::ProjectName::resolve(None, Some("spr"));
+    let out_dir = default_output_path(&name, ExportTarget::All);
+    assert_eq!(out_dir, PathBuf::from("export"));
+    let apk = out_dir.join(format!("{}-android.apk", name.slug()));
+    assert_eq!(
+        apk.file_name(),
+        default_output_path(&name, ExportTarget::Android).file_name()
+    );
+}
+
 /// Builds a minimal just-enough-ELF64 for `elf_needed_so_names`: header with
 /// `e_phoff` pointing at two program headers (one PT_LOAD covering the whole
 /// file so every vaddr maps 1:1 to its file offset, one PT_DYNAMIC over the

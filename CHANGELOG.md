@@ -3,6 +3,32 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.1.0 - December 4, 2026
+
+Features:
+
+- **Android joins the default export** — plain `usagi export` now also makes
+  the Android app. One command produces the desktop builds, the web build,
+  the portable game file, and the installable `.apk` (it lands as
+  `export/<game>-android.apk`). Nothing new to install: the prebuilt Android
+  runtime is fetched like every other runtime package, and `--luajit`
+  selects the LuaJIT flavor of it the same way. If the runtime package for
+  your engine version hasn't been published yet, the export still succeeds —
+  the Android app is skipped with a note and everything else is written.
+  `usagi export --target android` still works when you want just the app,
+  and `--android-keystore` now signs the app in both flavors of the command.
+- **A player-facing Android guide** — `ANDROID.md` explains, in plain
+  language, how to export a game to Android, install it on a phone, set the
+  on-screen buttons and version number in `usagi.conf`, publish to Google
+  Play, and what to do when something goes wrong.
+
+Fixes:
+
+- Fixed the Android release packages failing to build for the LuaJIT flavor
+  (a missing 32-bit host compiler on the build machine), which is why
+  `usagi export --target android --luajit` could previously report that the
+  runtime package doesn't exist yet for a version that was already released.
+
 ## v2.0.0 - v2.0.2 - December 04, 2026
 
 Features:

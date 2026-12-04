@@ -1,4 +1,4 @@
-//! cli/export.rs (v4.5)
+//! cli/export.rs (v4.6)
 //!
 //! `usagi export`: builds the bundle, resolves a runtime template (cache,
 //! `--template-path`, `--template-url`, or the host binary), fuses or stages,
@@ -7,6 +7,9 @@
 //! Invariants:
 //! - `--target all` logs per-target failures and keeps going; it only errors
 //!   when every target failed. The portable `.usagi` bundle needs no template.
+//!   Since v4.6 the `all` walk also packs the Android APK (template mode only,
+//!   engine cross-compilation stays exclusive to `--target android`); a
+//!   missing android template degrades to the same per-target warning.
 //! - Windows exports patch the PE subsystem from console (3) to GUI (2) after
 //!   fusing, so shipped games don't pop a console. The CLI binary itself stays
 //!   console-subsystem.
@@ -139,7 +142,10 @@ pub enum ExportTarget {
     /// (arm64-v8a, armeabi-v7a, x86_64) + the game bundle as an APK asset.
     /// Builds the runtime
     /// from an engine source checkout (`--engine-path`) with the Android
-    /// NDK; signs with a bundled debug key. Never part of `--target all`.
+    /// NDK; signs with a bundled debug key. Also part of `--target all`
+    /// (v4.6) as a template-mode leg: `all` never cross-compiles, so an
+    /// unpublished android template skips with a warning like any other
+    /// missing platform.
     Android,
     /// Fuse against the running binary regardless of host platform, for devs
     /// outside the published-template set. Named `<name>-<os>-<arch>.zip`.
@@ -220,9 +226,11 @@ pub fn run(
             "--engine-path only applies to --target android".into(),
         ));
     }
-    if target != ExportTarget::Android && flags.android_keystore.is_some() {
+    if !matches!(target, ExportTarget::Android | ExportTarget::All)
+        && flags.android_keystore.is_some()
+    {
         return Err(Error::Cli(
-            "--android-keystore only applies to --target android".into(),
+            "--android-keystore only applies to --target {android,all}".into(),
         ));
     }
     if flags.luajit && target_produces_web(target) {
@@ -269,12 +277,20 @@ pub fn run(
         icns_bytes: app_icns.as_deref(),
         resolution: project_config.resolution,
         luajit: flags.luajit,
+        android_keystore: flags.android_keystore,
     };
     let out_path = output
         .map(PathBuf::from)
         .unwrap_or_else(|| default_output_path(&project_name, target));
     match target {
-        ExportTarget::All => export_all(&bundle, &project_name, &out_path, &opts),
+        ExportTarget::All => export_all(
+            &bundle,
+            &project_name,
+            &project_config,
+            &script_path,
+            &out_path,
+            &opts,
+        ),
         ExportTarget::Bundle => write_bundle(&bundle, &out_path),
         ExportTarget::Linux
         | ExportTarget::LinuxAarch64
@@ -330,6 +346,9 @@ struct Opts<'a> {
     /// Pre-encoded ICNS for the macOS bundle. `None` ships without an icon;
     /// other targets ignore it.
     icns_bytes: Option<&'a [u8]>,
+    /// Android only (v4.6): release-signing PEM, applied by the android leg
+    /// of `all` and by `--target android`. Desktop targets ignore it.
+    android_keystore: Option<&'a str>,
     /// Game render dimensions. Only the web export reads this, to template the
     /// canvas backing-store; native runtimes resolve it at boot.
     resolution: crate::config::Resolution,
@@ -337,16 +356,20 @@ struct Opts<'a> {
     luajit: bool,
 }
 
-/// Builds every cross-platform zip plus the portable `.usagi` bundle. The host
-/// target fuses against the running binary (offline); the others come from the
-/// cache, downloading on first use.
+/// Builds every cross-platform zip plus the portable `.usagi` bundle, then
+/// packs the Android APK (v4.6). The host target fuses against the running
+/// binary (offline); the others come from the cache, downloading on first
+/// use; android packs the prebuilt runtime template.
 ///
 /// Per-target failures are logged and the loop keeps going: a dev checkout
-/// exporting an unpublished version 404s on the network templates, but the
-/// host-fuse zip and the bundle should still land. Only fails if all failed.
+/// exporting an unpublished version 404s on the network templates (android
+/// included), but the host-fuse zip and the bundle should still land. Only
+/// fails if all failed.
 fn export_all(
     bundle: &Bundle,
     project_name: &crate::project_name::ProjectName,
+    project_config: &crate::config::Config,
+    script_path: &Path,
     out_dir: &Path,
     opts: &Opts,
 ) -> Result<()> {
@@ -361,6 +384,7 @@ fn export_all(
         web_shell_override: opts.web_shell_override,
         bundle_id: opts.bundle_id,
         icns_bytes: opts.icns_bytes,
+        android_keystore: opts.android_keystore,
         resolution: opts.resolution,
         luajit: opts.luajit,
     };
@@ -399,6 +423,32 @@ fn export_all(
                 crate::core::lua::backend_name(),
                 if opts.luajit { "luajit" } else { "lua55" },
             );
+        }
+    }
+    // Android leg (v4.6): plain `usagi export` also packs the APK. Template
+    // mode only — `all` never cross-compiles (that stays `--target android
+    // --engine-path`, which needs the NDK and would make every default
+    // export crawl). A template the release page doesn't carry for this
+    // version/backend skips android with a warning, exactly like a missing
+    // desktop template: the bundle and every zip that worked still land.
+    let apk = out_dir.join(format!("{slug}-android.apk"));
+    match export_android(
+        bundle,
+        project_name,
+        None,
+        None,
+        None,
+        inner.no_cache,
+        inner.luajit,
+        inner.android_keystore,
+        project_config,
+        script_path,
+        &apk,
+    ) {
+        Ok(()) => succeeded += 1,
+        Err(e) => {
+            crate::msg::warn!("skipping android: {e}");
+            last_err = Some(e);
         }
     }
     // The portable bundle never depends on a runtime template, so it stands

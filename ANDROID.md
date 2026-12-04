@@ -12,17 +12,27 @@ the deep technical story, see `DEVELOPING.md` (Android Build Notes).
 One command turns your game into a single app file:
 
 ```
+usagi export
+```
+
+That's it — the plain export builds **everything** at once: the Android app,
+the desktop builds, the web build, and a portable game file. If all you want
+is the Android app and nothing else, add `--target android`:
+
+```
 usagi export --target android
 ```
 
-When it finishes, your game folder (or the folder you pointed at) contains a
-file ending in `.apk`. That file **is** your Android game. Anyone can copy
-it to an Android phone and install it, the same way you install any other
-app from outside the Play Store.
+Either way, when it finishes you'll find a file ending in `.apk` (the plain
+export puts it inside the `export/` folder). That file **is** your Android
+game. Anyone can copy it to an Android phone and install it, the same way
+you install any other app from outside the Play Store.
 
 You don't need to install Android Studio, the Android SDK/NDK, Java, or any
 other developer tooling. Usagi downloads a small prebuilt runtime package
-the first time you export and reuses it afterwards.
+the first time you export and reuses it afterwards. If that package isn't
+available for your engine version yet, the desktop and web exports still
+succeed — Usagi just skips Android with a note instead of failing.
 
 ## What you need
 
@@ -37,8 +47,12 @@ In the folder that holds your game (`main.lua`, sprites, sounds, and
 `usagi.conf` if you have one):
 
 ```
-usagi export --target android
+usagi export
 ```
+
+You'll find `<your-game>-android.apk` in the `export/` folder it creates
+(or the exact file `--target android` names when you run the targeted
+export).
 
 Useful extras (all optional):
 
@@ -186,10 +200,11 @@ publish through Play (see above).
 ## The short version
 
 ```
-usagi export --target android      # make the app
-# copy my-game.apk to the phone    # move it
-# tap it, install anyway           # install it
-# play                             # that's it
+usagi export                     # make everything, Android app included
+# export/my-game-android.apk is  # the app file
+# copy it to the phone           # move it
+# tap it, install anyway         # install it
+# play                           # that's it
 ```
 
 Tested on Android 14 and Android 13 (Go edition) devices.

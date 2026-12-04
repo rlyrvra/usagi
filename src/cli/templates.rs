@@ -47,8 +47,9 @@ pub enum Target {
     Windows,
     Wasm,
     /// The prebuilt Android runtime (wave-2 C4): three cdylibs + the
-    /// framework jar. Never part of `Target::ALL` — `--target all` never
-    /// produces an Android APK.
+    /// framework jar. Not part of `Target::ALL` — `export_all` drives the
+    /// android leg separately (template mode only) so a missing template
+    /// degrades to a per-target warning instead of a second loop.
     Android,
 }
 
