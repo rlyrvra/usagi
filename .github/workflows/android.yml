@@ -106,6 +106,7 @@ jobs:
           cp "target/${{ matrix.abi.rust }}/release/libusagi.so" "libusagi-${{ matrix.abi.rust }}.so"
 
       - name: Audit NEEDED symbols against bionic API 28
+        working-directory: usagi
         env:
           LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
         run: |
@@ -113,6 +114,15 @@ jobs:
           # (a desktop-only extern, an API-newer-than-minSdk std call) makes
           # dlopen fail with UnsatisfiedLinkError before any engine code
           # runs. Fail the build here instead of on a device.
+          #
+          # Strict mode + working-directory are what make this real: GitHub's
+          # default `bash -e` has NO pipefail, so a failing readelf inside a
+          # pipeline is masked by the awk/sed tail, and without the build
+          # step's working-directory the artifact path below would not even
+          # exist (the checkout lands in `usagi/`). Round 4 found the
+          # release workflow's twin of this audit passing VACUOUSLY through
+          # exactly that combination while a broken luajit cdylib shipped.
+          set -euo pipefail
           SO="libusagi-${{ matrix.abi.rust }}.so"
           SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
           case "${{ matrix.abi.rust }}" in
@@ -120,9 +130,18 @@ jobs:
             armv7-linux-androideabi) SYSABI=arm-linux-androideabi ;;
             x86_64-linux-android) SYSABI=x86_64-linux-android ;;
           esac
-          for lib in libc libm libdl liblog libandroid libEGL libGLESv2; do
-            readelf -sW --dyn-syms "$SYS/$SYSABI/28/lib$lib.so" | awk '{print $8}' | sed 's/@.*//'
+          test -f "$SO" || { echo "::error::$SO not found (audit would be vacuous)"; exit 1; }
+          # The names ARE the files (libc.so, libm.so, …) — do NOT build a
+          # "lib$lib.so" out of names that already carry the prefix.
+          # libOpenSLES / libaaudio: miniaudio's Android audio backends.
+          # libjnigraphics: NativeActivity glue surface.
+          for lib in libc libm libdl liblog libandroid libEGL libGLESv2 \
+                     libOpenSLES libaaudio libjnigraphics; do
+            test -f "$SYS/$SYSABI/28/$lib.so" \
+              || { echo "::error::stub lib $SYS/$SYSABI/28/$lib.so missing"; exit 1; }
+            readelf -sW --dyn-syms "$SYS/$SYSABI/28/$lib.so" | awk '{print $8}' | sed 's/@.*//'
           done | sort -u > /tmp/provided.txt
+          test -s /tmp/provided.txt || { echo "::error::provided.txt empty — stub audit broke"; exit 1; }
           readelf -sW --dyn-syms "$SO" | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/und.txt
           MISSING=$(comm -23 /tmp/und.txt /tmp/provided.txt)
           if [ -n "$MISSING" ]; then

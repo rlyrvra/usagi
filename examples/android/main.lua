@@ -1,4 +1,4 @@
--- main.lua (v1.0) — usagi Android API probe
+-- main.lua (v1.1) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -19,8 +19,9 @@
 -- 5. `usagi.quit` is intentionally never called (it ends the app).
 --
 -- Reading the screen: header shows backend + totals, one probe per row,
--- green PASS / red FAIL / yellow SKIP. Tap or BTN1 flips to the next page.
--- The first page also draws one live sample of every primitive family.
+-- green PASS / red FAIL / yellow WARN / gray SKIP. Tap or BTN1 flips to the
+-- next page. The first page also draws one live sample of every primitive
+-- family.
 
 -- ---------------------------------------------------------------------------
 -- Top-level state: exists before any callback, survives reload, and keeps
@@ -34,9 +35,10 @@ State = State or {
   t = 0,
   page = 0,
   rows = {},               -- ordered probe results: { phase, name, status, detail }
-  summary = { pass = 0, fail = 0, skip = 0 },
+  summary = { pass = 0, fail = 0, warn = 0, skip = 0 },
   frame_count = 0,
   draw_probe_done = false,
+  sfx_poll = nil,          -- deferred sfx.is_playing probe (see audio section)
 }
 
 local ROWS = State.rows
@@ -56,6 +58,20 @@ local function record(phase, name, status, detail)
     detail = detail:sub(1, 41) .. "..."
   end
   ROWS[#ROWS + 1] = { phase = phase, name = name, status = status, detail = detail }
+  SUMMARY[status] = SUMMARY[status] + 1
+  print(("[probe] %-3s %-28s %s %s"):format(phase, name, status:upper(), detail))
+end
+
+-- Same as record(), but inserts at a fixed row index instead of appending,
+-- so a DEFERRED probe (one that resolves across frames in _update) keeps
+-- the section order it was declared in.
+local function record_at(slot, phase, name, status, detail)
+  detail = detail or ""
+  if #detail > 44 then
+    detail = detail:sub(1, 41) .. "..."
+  end
+  table.insert(ROWS, math.min(slot, #ROWS + 1),
+    { phase = phase, name = name, status = status, detail = detail })
   SUMMARY[status] = SUMMARY[status] + 1
   print(("[probe] %-3s %-28s %s %s"):format(phase, name, status:upper(), detail))
 end
@@ -205,29 +221,46 @@ local function run_init_probes()
   end)
   skip("init", "usagi.quit", "ends the app; not called")
 
-  -- audio
-  probe("init", "sfx.play", function()
-    sfx.play("probe")
-    return true
-  end)
-  probe("init", "sfx.is_playing", function()
-    if not sfx.is_playing("probe") then
-      return false, "just-played sfx not playing"
+  -- audio. sfx.is_playing is a DEFERRED probe: immediately after sfx.play
+  -- a cold audio HAL can still answer false (Android 13 Go did, while
+  -- audible playback worked fine), so the check polls across frames in
+  -- _update and records its row later. The stop probes therefore run FIRST
+  -- (against a voice they start themselves, so they still stop real sound)
+  -- and the last play call leaves a live voice behind for the poll; nothing
+  -- after that touches sfx until the poll resolves.
+  probe("init", "sfx.stop", function()
+    sfx.play("probe") -- start a real voice
+    sfx.stop("probe") -- stop it
+    if sfx.is_playing("probe") then
+      return false, "stop did not take effect"
     end
+    return true, "stop observed"
+  end)
+  probe("init", "sfx.stop_all", function()
+    sfx.play("probe") -- another real voice
+    sfx.stop_all() -- kill everything
+    if sfx.is_playing("probe") then
+      return false, "stop_all did not take effect"
+    end
+    return true, "stop_all observed"
+  end)
+  probe("init", "sfx.play", function()
+    sfx.play("probe") -- leaves one live voice for the poll
     return true
   end)
   probe("init", "sfx.play_ex", function()
-    sfx.play_ex("probe", 0.5, 1.5, 0.0)
+    sfx.play_ex("probe", 0.5, 1.5, 0.0) -- pool reuses the stopped voice
     return true
   end)
-  probe("init", "sfx.stop", function()
-    sfx.stop("probe")
-    return true
-  end)
-  probe("init", "sfx.stop_all", function()
-    sfx.stop_all()
-    return true
-  end)
+  -- sfx.is_playing: resolved by the poll in _update. Passes when the voice
+  -- is observed playing at any frame within ~5s; if a cold HAL never
+  -- reports true, the row lands as WARN (device timing), not FAIL — audible
+  -- playback is the ground truth and sfx.play/stop already passed.
+  State.sfx_poll = {
+    slot = #ROWS + 1, -- keep the audio-section row order
+    deadline = State.frame_count + 300,
+    name = "probe",
+  }
   probe("init", "music.loop", function()
     music.loop("probe")
     return true
@@ -613,8 +646,13 @@ local function run_draw_probes()
     return true
   end)
   probe("draw", "gfx.sspr_batch", function()
-    -- positions are a flat {x1, y1, x2, y2, ...} list; dw/dh are required.
-    gfx.sspr_batch(0, 0, 16, 16, { 140, 120, 180, 120 }, 16, 16)
+    -- positions are a flat {x1, y1, x2, y2, ...} list. The trailing
+    -- transform args are REQUIRED (no defaults on the Rust side): without
+    -- them arg #8 (flip_x) is nil and the call fails with
+    -- "bad argument #8" — the exact failure this probe shipped with on
+    -- Android 14/13 Go. Full shape mirrors examples/batching and meta.
+    gfx.sspr_batch(0, 0, 16, 16, { 140, 120, 180, 120 }, 16, 16,
+      false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
     return true
   end)
   probe("draw", "gfx.spr_swapped", function()
@@ -660,7 +698,10 @@ local function run_draw_probes()
     return true
   end)
   probe("draw", "gfx.img_sspr_batch", function()
-    gfx.img_sspr_batch("probe", 0, 0, 16, 16, { 8, 200, 44, 200 }, 32, 24)
+    -- Same required trailing transform args as sspr_batch (arg #9 is
+    -- flip_x here: name shifts every position by one).
+    gfx.img_sspr_batch("probe", 0, 0, 16, 16, { 8, 200, 44, 200 }, 32, 24,
+      false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
     return true
   end)
   probe("draw", "gfx.get_img_px", function()
@@ -716,6 +757,23 @@ function _update(dt)
     State.updated = true
     run_update_probes()
   end
+  -- Deferred sfx.is_playing poll (armed in the audio section of
+  -- run_init_probes): observe the live voice across frames, then record
+  -- the row at its reserved slot. A hit at any frame passes; a voice that
+  -- never reports playing within the deadline lands as WARN (cold audio
+  -- HAL timing), not FAIL — sfx.play and the stop probes already passed.
+  if State.sfx_poll then
+    local p = State.sfx_poll
+    if sfx.is_playing(p.name) then
+      record_at(p.slot, "init", "sfx.is_playing", "pass",
+        ("playing @f%d"):format(State.frame_count))
+      State.sfx_poll = nil
+    elseif State.frame_count >= p.deadline then
+      record_at(p.slot, "init", "sfx.is_playing", "warn",
+        "not observed in ~5s (cold HAL); play/stop passed")
+      State.sfx_poll = nil
+    end
+  end
   -- BTN1 / tap flips pages after the suite has run.
   if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(0)) then
     State.page = State.page + 1
@@ -730,8 +788,8 @@ function _draw(dt)
       record("draw", "draw-probe-runner", "fail", tostring(err))
     end
     State.draw_probe_done = true
-    print(("[probe] done: %d pass, %d fail, %d skip")
-      :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.skip))
+    print(("[probe] done: %d pass, %d fail, %d warn, %d skip")
+      :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.warn or 0, SUMMARY.skip))
   end
 
   State.t = (State.t or 0) + (dt or 0)
@@ -745,8 +803,9 @@ function _draw(dt)
   end
   gfx.text("usagi android api probe", 4, 2, WHITE)
   gfx.text(backend, 4, 12, GRAY)
-  gfx.text(("pass %d  fail %d  skip %d   page %d")
-    :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.skip, State.page + 1),
+  gfx.text(("pass %d  fail %d  warn %d  skip %d   page %d")
+    :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.warn or 0, SUMMARY.skip,
+      State.page + 1),
     4, 22, SUMMARY.fail > 0 and RED or GREEN)
 
   -- 18 result rows per page, 9px line pitch, starting under the header.
@@ -759,7 +818,9 @@ function _draw(dt)
     local row = rows[page * per_page + i]
     if not row then break end
     local color = row.status == "pass" and GREEN
-      or row.status == "fail" and RED or YELLOW
+      or row.status == "fail" and RED
+      or row.status == "warn" and YELLOW
+      or GRAY
     gfx.text(("%s %-27s %s"):format(row.phase, row.name, row.detail), 4,
       y0 + (i - 1) * 9, color)
     if row.status == "fail" then

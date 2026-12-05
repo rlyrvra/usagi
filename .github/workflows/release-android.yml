@@ -160,9 +160,18 @@ jobs:
           done
 
       - name: E3 — audit NEEDED symbols against bionic API 28
+        working-directory: usagi
         env:
           LIBCLANG_PATH: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/musl/lib
         run: |
+          # Strict mode is REQUIRED here, not style: without `pipefail` a
+          # failing readelf inside the stub-library loop is masked by the
+          # awk/sed tail of the pipeline, and without `-u` a typo'd variable
+          # quietly expands empty. Round 4 found this audit passing VACUOUSLY
+          # in exactly that way (see the working-directory note below), so
+          # both the tool failures and the audited artifact are asserted
+          # explicitly before anything is trusted.
+          set -euo pipefail
           SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
           case "${{ matrix.flavor.name }}" in
             luajit) TRIPLE_SUFFIX="-luajit" ;;
@@ -174,6 +183,20 @@ jobs:
             set -- $pair
             RUST=$1; SYSABI=$2
             SO="libusagi-$RUST.so"
+            # The build step runs with `working-directory: usagi`, so the
+            # audited artifact lives there — and this step must audit THAT
+            # file. Round 4 shipped luajit APKs whose cdylib carried an
+            # unresolved `__clear_cache` (instant dlopen crash on every
+            # Android device) while CI stayed green: this step ran at the
+            # workspace root, readelf failed on a missing file, GitHub's
+            # default `bash -e` (no pipefail) masked the failure inside the
+            # pipeline, `und.txt` came out empty, and `comm` against the
+            # equally-empty provided list passed vacuously with
+            # "all 0 UND symbols resolve". working-directory +
+            # set -euo pipefail + the explicit test -f below close the
+            # hole; if any of the three ever regresses, this step now
+            # fails loudly instead of passing silently.
+            test -f "$SO" || { echo "::error::$SO not found (audit would be vacuous)"; exit 1; }
             # luajit flavor: prove LUAJIT_NO_UNWIND actually took effect. If
             # the CFLAGS export ever stops reaching the LuaJIT Makefile
             # probe (cc-rs env rename, luajit-src build change), the unwind
@@ -188,9 +211,20 @@ jobs:
               fi
               echo "$SO: LuaJIT error path is longjmp (no emutls) — LUAJIT_NO_UNWIND verified"
             fi
-            for lib in libc libm libdl liblog libandroid libEGL libGLESv2; do
-              readelf -sW --dyn-syms "$SYS/$SYSABI/28/lib$lib.so" | awk '{print $8}' | sed 's/@.*//'
+            # Stub libraries provide the ground-truth "bionic exports this"
+            # set. The names ARE the files (libc.so, libm.so, …): an earlier
+            # revision built "lib$lib.so" out of names that already carried
+            # the prefix, asked readelf for liblibc.so — a file that does
+            # not exist in any NDK — and collected an empty provided set
+            # every run. libOpenSLES / libaaudio: miniaudio's Android
+            # audio backends. libjnigraphics: NativeActivity glue surface.
+            for lib in libc libm libdl liblog libandroid libEGL libGLESv2 \
+                       libOpenSLES libaaudio libjnigraphics; do
+              test -f "$SYS/$SYSABI/28/$lib.so" \
+                || { echo "::error::stub lib $SYS/$SYSABI/28/$lib.so missing"; exit 1; }
+              readelf -sW --dyn-syms "$SYS/$SYSABI/28/$lib.so" | awk '{print $8}' | sed 's/@.*//'
             done | sort -u > /tmp/provided.txt
+            test -s /tmp/provided.txt || { echo "::error::provided.txt empty — stub audit broke"; exit 1; }
             readelf -sW --dyn-syms "$SO" | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/und.txt
             MISSING=$(comm -23 /tmp/und.txt /tmp/provided.txt)
             if [ -n "$MISSING" ]; then

@@ -1,7 +1,7 @@
-# Cargo.toml (v2.6)
+# Cargo.toml (v2.7)
 [package]
 name = "usagi"
-version = "2.1.2"
+version = "2.2.0"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -148,6 +148,26 @@ lto = "thin"
 # desktop-GLFW joystick extern out of Android builds (an unresolved
 # desktop-only symbol there fails `dlopen` on-device = launch crash).
 #
+# The LuaJIT flavor ships its own vendored `luajit-src` fork
+# (`vendor/luajit-src/`, snapshot 707c12b, same content as the crates.io
+# 210.6.6 package). Bionic — Android's libc — does not export
+# `__clear_cache`: the platform's i-cache sync lives in compiler-rt,
+# which C toolchains auto-link through the clang driver but Rust cdylibs
+# never see (rustc links with -nodefaultlibs and carries its own
+# compiler_builtins). Upstream lj_mcode.c calls `__clear_cache` on ARM,
+# so every luajit-flavor cdylib kept that symbol unresolved past the
+# static link; bionic's linker then refused the .so at dlopen with
+# "cannot locate symbol '__clear_cache'" — an instant launch crash
+# before any engine code ran (no error.txt, no logcat breadcrumbs, both
+# arm64-v8a and armeabi-v7a). The fork implements the AArch64 cache sync
+# inline (the exact compiler-rt protocol: DC CVAU pass, DSB ISH, IC IVAU
+# pass, DSB ISH, ISB — line strides from CTR_EL0) and routes ARM32
+# through bionic's exported `cacheflush()`. Every other target keeps the
+# upstream call unchanged. Only the luajit flavor builds luajit-src's C,
+# so lua55 builds are unchanged; desktop luajit builds pick the fork up
+# automatically and behave identically. Cargo.lock regenerates on the
+# first build after this lands (no --locked anywhere in CI).
 [patch.crates-io]
 sola-raylib = { git = "https://github.com/rlyrvra/sola-raylib", branch = "main" }
 sola-raylib-sys = { git = "https://github.com/rlyrvra/sola-raylib", branch = "main" }
+luajit-src = { path = "vendor/luajit-src" }

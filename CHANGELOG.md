@@ -3,7 +3,63 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v2.1.2 - December 4, 2026
+## v2.2.0 (Android round 4: LuaJIT launch crash fixed)
+
+Fixes:
+
+- **LuaJIT-flavor builds no longer crash on launch on Android** — every
+  luajit APK shipped so far (both flavors, both devices, desktop exports
+  unaffected) died inside `dlopen` before a single line of engine code:
+  LuaJIT's `lj_mcode.c` calls `__clear_cache()` to sync the instruction
+  cache after the JIT writes machine code, bionic (Android's libc) does
+  not export that symbol — the platform's implementation lives in
+  compiler-rt, which every C-built engine auto-links through the clang
+  driver but Rust cdylibs never see (rustc links with `-nodefaultlibs`
+  and carries its own `compiler_builtins`) — so the symbol stayed
+  unresolved past the static link and bionic's linker refused the `.so`
+  with `cannot locate symbol '__clear_cache'`. That is also why the crash
+  left no `error.txt` and no logcat breadcrumbs: the library never
+  finished loading. The engine now ships a vendored `luajit-src` fork
+  (`vendor/luajit-src/`, wired through `[patch.crates-io]`; same
+  210.6.6+707c12b snapshot) whose `lj_mcode.c` implements the AArch64
+  cache sync inline — the exact compiler-rt protocol (DC CVAU pass, DSB
+  ISH, IC IVAU pass, DSB ISH, ISB, line strides from `CTR_EL0`) — and
+  routes ARM32 through bionic's exported `cacheflush()`. Every non-
+  Android target keeps the upstream call; lua55 builds never touch
+  luajit-src's C and are unchanged.
+- **The bionic symbol audit actually audits now** — both Android
+  workflows' UND-symbol audit was green while broken: it ran at the
+  workspace root while the build step works in `usagi/` (so the artifact
+  it meant to audit did not exist where it looked), built stub-library
+  names as `liblibc.so` (no such file in any NDK) for the
+  `bionic-exports-this` list, and GitHub's default `bash -e` (no
+  pipefail) masked every failing `readelf` inside the pipeline. Net
+  effect: `und.txt` came out empty, `comm` against the equally empty
+  provided list passed, and the crash class the audit exists for shipped
+  through four rounds of green runs. The audit steps now run with
+  `working-directory: usagi`, `set -euo pipefail`, an explicit
+  `test -f` on the artifact and on every stub library, a non-empty
+  provided-set check, and the audio/GL surfaces (`libOpenSLES`,
+  `libaaudio`, `libjnigraphics`) added to the stub set.
+
+Examples:
+
+- **`examples/android` probe v1.1** — fixes the three failures the
+  devices reported: `gfx.sspr_batch` / `gfx.img_sspr_batch` were called
+  without the required trailing transform args (`flip_x, flip_y,
+  rotation, tint, alpha` — the Rust side has no defaults, hence
+  "bad argument #8/#9"; the working `examples/batching` calls them with
+  the full shape), and `sfx.is_playing` is now a DEFERRED probe: a cold
+  audio HAL answers false right after `sfx.play` (Android 13 Go did,
+  while audible playback worked), so the check polls across frames in
+  `_update`, passes on the first frame the voice is observed playing,
+  and lands as a yellow WARN (not a FAIL) if a slow HAL never reports
+  true within ~5s. The stop probes run first against voices they start
+  themselves and the last play leaves a live voice for the poll; the
+  probe framework gains the `warn` status (yellow) alongside
+  pass/fail/skip.
+
+## v2.1.2 - December 05, 2026
 
 Fixes:
 
@@ -47,7 +103,7 @@ Examples:
   failure can no longer leave `_draw` with a nil `State` (the notetris
   failure mode).
 
-## v2.0.3 - v2.1.1 - December 4, 2026
+## v2.0.3 - v2.1.1 - December 04, 2026
 
 Features:
 
