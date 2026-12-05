@@ -1,13 +1,16 @@
-//! core/persistence/save.rs (v3.0)
+//! core/persistence/save.rs (v4.0)
 //!
 //! Persistent save data: one Lua table round-tripped through JSON.
 //! `usagi.save(t)` / `usagi.load()` (nil on first run). JSON keeps saves
 //! human-editable and avoids the code-execution surface of Lua-source saves.
 //!
-//! Storage: native `<data_dir>/<game_id>/save.json` (OS data dir via
-//! `directories`); web localStorage under `usagi.save.<game_id>` through the
-//! shared JS shim. `game_id` is validated at the first save/load call, not at
-//! startup, so games that never persist don't need one.
+//! Storage: native `<data_dir>/<game_id>/save.json`. Desktop resolves the
+//! data dir through `directories`; Android keys off the NativeActivity
+//! internal data path captured by the runtime bridge
+//! (`core/platform/android.rs`); web uses localStorage under
+//! `usagi.save.<game_id>` through the shared JS shim. `game_id` is
+//! validated at the first save/load call, not at startup, so games that
+//! never persist don't need one.
 //!
 //! Invariants:
 //! - The shape validator rejects sparse integer keys and mixed string/int
@@ -128,12 +131,36 @@ pub fn validate_game_id(id: &str) -> Result<(), String> {
 
 #[cfg(not(target_os = "emscripten"))]
 pub fn save_dir(game_id: &GameId) -> std::io::Result<PathBuf> {
-    use directories::ProjectDirs;
-    // Empty qualifier/organization keep the macOS path short:
+    // Android: `directories` has no Android backend, and app processes have
+    // no $HOME or XDG vars, so it would return None for every call and every
+    // `usagi.save`/`usagi.load` would hard-error at `_init` ("could not
+    // resolve data dir for this OS"). The runtime bridge instead captures the
+    // NativeActivity internal data path (`/data/user/0/<pkg>/files`) into a
+    // process-wide slot before the session starts — see
+    // `core/platform/android.rs::install_data_path`, which `run_android`
+    // calls before any persistence call can run. A `None` here therefore
+    // means a boot-wiring bug, and the message says exactly that rather
+    // than a generic resolver failure.
+    #[cfg(target_os = "android")]
+    {
+        crate::core::platform::android::data_path()
+            .map(|root| root.join(game_id.as_str()))
+            .ok_or_else(|| {
+                std::io::Error::other(
+                    "android data dir unavailable (install_data_path must run before persistence)",
+                )
+            })
+    }
+    // Desktop: the `directories` crate resolves the per-OS data dir. Empty
+    // qualifier/organization keep the macOS path short:
     // `~/Library/Application Support/<game_id>` rather than `.../<org>.<game_id>`.
-    ProjectDirs::from("", "", game_id.as_str())
-        .map(|p| p.data_dir().to_path_buf())
-        .ok_or_else(|| std::io::Error::other("could not resolve data dir for this OS"))
+    #[cfg(not(target_os = "android"))]
+    {
+        use directories::ProjectDirs;
+        ProjectDirs::from("", "", game_id.as_str())
+            .map(|p| p.data_dir().to_path_buf())
+            .ok_or_else(|| std::io::Error::other("could not resolve data dir for this OS"))
+    }
 }
 
 /// Returns the path even when the file doesn't exist yet, so callers can

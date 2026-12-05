@@ -385,7 +385,13 @@ pub fn run(vfs: Rc<dyn VirtualFs>, dev: bool, force_fullscreen: bool) -> crate::
 /// (the Activity window IS the screen).
 #[cfg(target_os = "android")]
 pub fn run_android() -> crate::Result<()> {
-    crate::core::platform::android::install_data_path().map_err(crate::Error::Cli)?;
+    let data_root =
+        crate::core::platform::android::install_data_path().map_err(crate::Error::Cli)?;
+    // Breadcrumb: logcat shows the exact path every diagnostic and every
+    // save/settings/keymap/pad-map file lives under, so an on-device crash
+    // turns into a copy-pasteable `adb shell cat` command instead of a
+    // guessed package name.
+    crate::msg::info!("boot: data path = {}", data_root.display());
     // The data path is live: drop any error.txt left by a previous failed
     // boot so a successful launch doesn't keep reporting an old crash.
     crate::core::platform::android::clear_boot_error();
@@ -405,6 +411,10 @@ pub fn run_android() -> crate::Result<()> {
 
     let vfs: Rc<dyn VirtualFs> = Rc::new(BundleBacked::new(bundle));
     let session = Session::new(vfs, false, false)?;
+    // Breadcrumb: marks the point after window + Lua VM + conf/main.lua boot.
+    // A crash between the two `boot:` lines above and here happened during
+    // session creation; `error.txt` (signal logger) carries the fault class.
+    crate::msg::info!("boot: session ready, entering frame loop");
     session.emit_startup_snapshot();
 
     let mut session = session;

@@ -115,6 +115,16 @@ pub use features::tools;
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn main(_argc: i32, _argv: *mut *mut std::ffi::c_char) -> i32 {
+    // First breadcrumb, before anything that can fail: if this line is NOT
+    // in `adb logcat -s usagi`, the process died before `main` — i.e. the
+    // cdylib never finished loading (dlopen/linker failure), and the crash
+    // is in load-time symbol resolution, not engine code. If it IS there,
+    // every later crash is attributable to a boot stage.
+    crate::msg::info!(
+        "boot: usagi {} android, lua backend = {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::core::lua::backend_name()
+    );
     crate::core::platform::android::install_panic_hook();
     match session::run_android() {
         Ok(()) => 0,

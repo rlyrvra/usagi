@@ -20,6 +20,13 @@ pub(crate) fn new_lua() -> Lua {
     let lua = unsafe { Lua::unsafe_new() };
     #[cfg(not(feature = "luajit"))]
     lua.gc_inc(GC_PAUSE, GC_STEPMUL, GC_STEPSIZE);
+    // Android-only boot breadcrumb: the LuaJIT backend is a native (C + hand
+    // written asm) engine, so a fault in VM creation never reaches the Rust
+    // panic hook — it lands in `error.txt` via the signal logger instead.
+    // This line brackets that window in logcat: a crash before "VM ready"
+    // is inside LuaJIT/raylib init, after it is game boot.
+    #[cfg(target_os = "android")]
+    crate::msg::info!("boot: lua VM ready ({})", backend_name());
     lua
 }
 

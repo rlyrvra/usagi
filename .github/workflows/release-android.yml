@@ -120,6 +120,30 @@ jobs:
           export BINDGEN_EXTRA_CLANG_ARGS="-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/18/include"
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-static-libstdc++"
+          # luajit flavor only: pin LuaJIT's error path to setjmp/longjmp.
+          # With the NDK's clang the LuaJIT Makefile's unwind probe always
+          # answers "the toolchain emits unwind tables", so it adds
+          # -DLUAJIT_UNWIND_EXTERNAL and every Lua error is raised through
+          # the platform unwinder (_Unwind_RaiseException) with a
+          # __thread slot compiled as emulated TLS. That is the one backend
+          # path the glibc CI tests never exercise against a real device
+          # unwinder, and it is the prime suspect for the LuaJIT flavor's
+          # launch crash on Android 13/14. LUAJIT_NO_UNWIND makes lj_arch.h
+          # report LJ_NO_UNWIND, so the probe is skipped, the flag is never
+          # added, and errors take the classic longjmp path — the exact
+          # configuration iOS ships (lj_arch.h forces it there) and the one
+          # virtually every shipped Android LuaJIT game uses. The engine
+          # never unwinds Rust panics across Lua frames (panic = abort),
+          # so nothing in usagi loses functionality from this.
+          # cc-rs routes CFLAGS_<triple-underscored> into the compiler
+          # invocation for that target, which luajit-src forwards to the
+          # Makefile as STATIC_CC/TARGET_LD — so the define reaches both
+          # the arch probe and every LuaJIT object.
+          if [ "${{ matrix.flavor.name }}" = "luajit" ]; then
+            export CFLAGS_aarch64_linux_android="-DLUAJIT_NO_UNWIND"
+            export CFLAGS_armv7_linux_androideabi="-DLUAJIT_NO_UNWIND"
+            export CFLAGS_x86_64_linux_android="-DLUAJIT_NO_UNWIND"
+          fi
           for pair in "aarch64-linux-android aarch64-linux-android" \
                       "armv7-linux-androideabi armv7a-linux-androideabi" \
                       "x86_64-linux-android x86_64-linux-android"; do
@@ -150,6 +174,20 @@ jobs:
             set -- $pair
             RUST=$1; SYSABI=$2
             SO="libusagi-$RUST.so"
+            # luajit flavor: prove LUAJIT_NO_UNWIND actually took effect. If
+            # the CFLAGS export ever stops reaching the LuaJIT Makefile
+            # probe (cc-rs env rename, luajit-src build change), the unwind
+            # probe re-adds -DLUAJIT_UNWIND_EXTERNAL and __emutls machinery
+            # reappears in lj_err.o — the launch-crash configuration — while
+            # everything above still looks green. Fail here, before a
+            # device ever sees the template.
+            if [ "${{ matrix.flavor.name }}" = "luajit" ]; then
+              if readelf -sW "$SO" | grep -q "__emutls_v\.static_uex"; then
+                echo "::error::$SO: __emutls_v.static_uex present — LuaJIT was built with external unwinding (-DLUAJIT_NO_UNWIND did not reach the Makefile probe)"
+                exit 1
+              fi
+              echo "$SO: LuaJIT error path is longjmp (no emutls) — LUAJIT_NO_UNWIND verified"
+            fi
             for lib in libc libm libdl liblog libandroid libEGL libGLESv2; do
               readelf -sW --dyn-syms "$SYS/$SYSABI/28/lib$lib.so" | awk '{print $8}' | sed 's/@.*//'
             done | sort -u > /tmp/provided.txt

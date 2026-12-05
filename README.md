@@ -31,7 +31,7 @@ brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
 brew install usagi
 ```
 
-Latest release: **v2.1.1**.
+Latest release: **v2.1.2**.
 
 [View the changelog.](https://usagiengine.com/changelog)
 
@@ -1772,7 +1772,7 @@ automatically. Override per-build with `--web-shell PATH`.
 
 ## Porting to Love2D
 
-When a project outgrows Usagi (you want iOS / Android, four action buttons, the
+When a project outgrows Usagi (you want iOS, the
 full Love2D module surface), there's a one-shot port path to
 [Love2D](https://love2d.org) 11.5.
 

@@ -1,33 +1,772 @@
--- testgame: minimal boot animation for device verification.
+-- main.lua (v1.0) — usagi Android API probe
 --
--- Uses the engine's namespaced Lua API (gfx.*) — there are no PICO-8-style
--- globals like cls()/rectfill() in Usagi; everything lives under gfx/input/
--- sfx/music/usagi. Colors are palette indexes exposed as gfx.COLOR_*.
--- The game's fixed virtual resolution comes from usagi.conf (320x180).
-local t = 0
+-- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
+-- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
+-- the log. Purpose: when a flavor or device misbehaves, this example answers
+-- "exactly which API call went wrong" instead of "somewhere in _init".
+--
+-- Design rules (learned from the notetris failure mode, where an _init error
+-- left the global State unset and the next frame's _draw crashed):
+-- 1. The result state is built at TOP LEVEL, before _init can fail. _draw
+--    renders whatever exists, even if every probe below it died.
+-- 2. Every probe is pcall-wrapped by the runner. One broken API never
+--    aborts the suite; you get a FAIL row with the error text instead.
+-- 3. Probes are grouped by phase because the engine gates some calls:
+--    gfx drawing is only legal inside _draw (draw_context.rs), input reads
+--    and effect calls run in _update, everything else runs in _init.
+-- 4. Every result also goes through print(), so `adb logcat -s usagi`
+--    captures the full transcript even if drawing itself is what failed.
+-- 5. `usagi.quit` is intentionally never called (it ends the app).
+--
+-- Reading the screen: header shows backend + totals, one probe per row,
+-- green PASS / red FAIL / yellow SKIP. Tap or BTN1 flips to the next page.
+-- The first page also draws one live sample of every primitive family.
+
+-- ---------------------------------------------------------------------------
+-- Top-level state: exists before any callback, survives reload, and keeps
+-- _draw alive even if _init died at its first probe.
+-- ---------------------------------------------------------------------------
+State = State or {
+  booted = false,          -- _init ran to completion
+  updated = false,         -- _update ran at least once
+  drawn = false,           -- _draw ran at least once
+  last_dt = 0,
+  t = 0,
+  page = 0,
+  rows = {},               -- ordered probe results: { phase, name, status, detail }
+  summary = { pass = 0, fail = 0, skip = 0 },
+  frame_count = 0,
+  draw_probe_done = false,
+}
+
+local ROWS = State.rows
+local SUMMARY = State.summary
+
+local GREEN = gfx.COLOR_GREEN
+local RED = gfx.COLOR_RED
+local YELLOW = gfx.COLOR_YELLOW
+local GRAY = gfx.COLOR_LIGHT_GRAY
+local WHITE = gfx.COLOR_TRUE_WHITE
+
+-- Record one probe result. `detail` is optional; errors are truncated so a
+-- single row stays on one line of the 480px-wide screen.
+local function record(phase, name, status, detail)
+  detail = detail or ""
+  if #detail > 44 then
+    detail = detail:sub(1, 41) .. "..."
+  end
+  ROWS[#ROWS + 1] = { phase = phase, name = name, status = status, detail = detail }
+  SUMMARY[status] = SUMMARY[status] + 1
+  print(("[probe] %-3s %-28s %s %s"):format(phase, name, status:upper(), detail))
+end
+
+-- Run `fn` guarded; returns "pass"/"fail". `check(result, detail)` lets a
+-- probe turn a successful call into a FAIL (e.g. wrong return value).
+local function probe(phase, name, fn)
+  local ok, result_or_err, detail = pcall(fn)
+  if not ok then
+    record(phase, name, "fail", tostring(result_or_err))
+    return false
+  end
+  if result_or_err == false then
+    record(phase, name, "fail", detail or "returned false")
+    return false
+  end
+  record(phase, name, "pass", detail)
+  return true
+end
+
+local function skip(phase, name, reason)
+  record(phase, name, "skip", reason)
+end
+
+-- ---------------------------------------------------------------------------
+-- Phase: init — non-draw APIs (info, save/load, data files, audio, util).
+-- ---------------------------------------------------------------------------
+local function run_init_probes()
+  -- usagi info fields
+  probe("init", "usagi.GAME_W", function()
+    if type(usagi.GAME_W) ~= "number" or usagi.GAME_W <= 0 then
+      return false, "GAME_W=" .. tostring(usagi.GAME_W)
+    end
+    return true, tostring(usagi.GAME_W) .. "x" .. tostring(usagi.GAME_H)
+  end)
+  probe("init", "usagi.SPRITE_SIZE", function()
+    if usagi.SPRITE_SIZE ~= 16 then
+      return false, "got " .. tostring(usagi.SPRITE_SIZE)
+    end
+    return true, "16"
+  end)
+  probe("init", "usagi.PLATFORM", function()
+    return type(usagi.PLATFORM) == "string", tostring(usagi.PLATFORM)
+  end)
+  probe("init", "usagi.IS_DEV/IS_RELEASE", function()
+    if type(usagi.IS_DEV) ~= "boolean" or type(usagi.IS_RELEASE) ~= "boolean" then
+      return false, "not booleans"
+    end
+    if usagi.IS_DEV == usagi.IS_RELEASE then
+      return false, "both " .. tostring(usagi.IS_DEV)
+    end
+    return true, "dev=" .. tostring(usagi.IS_DEV)
+  end)
+  probe("init", "usagi.elapsed", function()
+    if type(usagi.elapsed) ~= "number" or usagi.elapsed < 0 then
+      return false, tostring(usagi.elapsed)
+    end
+    return true, ("%0.2fs"):format(usagi.elapsed)
+  end)
+
+  -- text measuring + dump
+  probe("init", "usagi.measure_text", function()
+    local w, h = usagi.measure_text("probe")
+    if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then
+      return false, ("got %s x %s"):format(tostring(w), tostring(h))
+    end
+    return true, ("%dx%d"):format(w, h)
+  end)
+  probe("init", "usagi.dump", function()
+    local s = usagi.dump({ 1, 2, a = "b", nested = { ok = true } })
+    return type(s) == "string" and #s > 0, ("%d chars"):format(#s)
+  end)
+
+  -- THE data-dir probe: save -> load -> verify round-trip. This is what
+  -- errored "could not resolve data dir for this OS" on Android before the
+  -- persistence fix.
+  probe("init", "usagi.save", function()
+    usagi.save({
+      probe = "android",
+      n = 42,
+      arr = { 1, 2, 3 },
+      nested = { ok = true },
+    })
+    return true
+  end)
+  probe("init", "usagi.load", function()
+    local saved = usagi.load()
+    if type(saved) ~= "table" then
+      return false, "load returned " .. type(saved)
+    end
+    if saved.n ~= 42 or saved.probe ~= "android" then
+      return false, "round-trip mismatch"
+    end
+    if saved.arr[3] ~= 3 or not saved.nested.ok then
+      return false, "nested data lost"
+    end
+    return true, "round-trip ok"
+  end)
+
+  probe("init", "usagi.to_json", function()
+    local s = usagi.to_json({ 1, 2, 3 })
+    if type(s) ~= "string" or not s:find("1") then
+      return false, tostring(s)
+    end
+    return true, ("%d chars"):format(#s)
+  end)
+  probe("init", "usagi.read_json", function()
+    local t = usagi.read_json("probe.json")
+    if type(t) ~= "table" or t.answer ~= 42 or t.list[2] ~= 2 or not t.nested.ok then
+      return false, "bad contents"
+    end
+    return true
+  end)
+  probe("init", "usagi.read_text", function()
+    local s = usagi.read_text("probe.txt")
+    if type(s) ~= "string" or not s:find("usagi android probe") then
+      return false, "bad contents"
+    end
+    return true, ("%d bytes"):format(#s)
+  end)
+
+  -- pause-menu registration (no cap reached: 1 of 3)
+  probe("init", "usagi.menu_item", function()
+    usagi.menu_item("Probe: toggle", function()
+      return true
+    end)
+    return true
+  end)
+  probe("init", "usagi.clear_menu_items", function()
+    usagi.clear_menu_items()
+    return true
+  end)
+
+  probe("init", "usagi.toggle_fullscreen", function()
+    local now = usagi.toggle_fullscreen()
+    if type(now) ~= "boolean" then
+      return false, "returned " .. type(now)
+    end
+    if usagi.is_fullscreen() ~= now then
+      return false, "is_fullscreen disagrees"
+    end
+    usagi.toggle_fullscreen() -- restore windowed
+    return true, tostring(now)
+  end)
+  probe("init", "usagi.is_fullscreen", function()
+    return type(usagi.is_fullscreen()) == "boolean"
+  end)
+  skip("init", "usagi.quit", "ends the app; not called")
+
+  -- audio
+  probe("init", "sfx.play", function()
+    sfx.play("probe")
+    return true
+  end)
+  probe("init", "sfx.is_playing", function()
+    if not sfx.is_playing("probe") then
+      return false, "just-played sfx not playing"
+    end
+    return true
+  end)
+  probe("init", "sfx.play_ex", function()
+    sfx.play_ex("probe", 0.5, 1.5, 0.0)
+    return true
+  end)
+  probe("init", "sfx.stop", function()
+    sfx.stop("probe")
+    return true
+  end)
+  probe("init", "sfx.stop_all", function()
+    sfx.stop_all()
+    return true
+  end)
+  probe("init", "music.loop", function()
+    music.loop("probe")
+    return true
+  end)
+  probe("init", "music.mutate", function()
+    music.mutate(0.4, 1.0, 0.0)
+    return true
+  end)
+  probe("init", "music.play_ex", function()
+    music.play_ex("probe", 0.5, 1.0, 0.0, true)
+    return true
+  end)
+  probe("init", "music.stop", function()
+    music.stop()
+    return true
+  end)
+
+  -- util math (meta/util.lua: every public helper)
+  probe("init", "util.clamp", function()
+    if util.clamp(5, 0, 3) ~= 3 or util.clamp(-1, 0, 3) ~= 0 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.sign", function()
+    if util.sign(-2) ~= -1 or util.sign(0) ~= 0 or util.sign(9) ~= 1 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.round", function()
+    if util.round(2.5) ~= 3 or util.round(2.4) ~= 2 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.approach", function()
+    if util.approach(0, 10, 4) ~= 4 or util.approach(9, 10, 4) ~= 10 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.lerp", function()
+    if math.abs(util.lerp(0, 10, 0.5) - 5) > 1e-9 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.wrap", function()
+    if util.wrap(12, 0, 10) ~= 2 or util.wrap(-2, 0, 10) ~= 8 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.flash", function()
+    local a = util.flash(0.0, 2)
+    local b = util.flash(0.3, 2)
+    if type(a) ~= "boolean" or type(b) ~= "boolean" then
+      return false
+    end
+    return true, ("%s/%s"):format(tostring(a), tostring(b))
+  end)
+  probe("init", "util.remap", function()
+    if math.abs(util.remap(5, 0, 10, 0, 100) - 50) > 1e-9 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.vec_normalize", function()
+    local v = util.vec_normalize({ x = 3, y = 4 })
+    if math.abs(v.x * v.x + v.y * v.y - 1) > 1e-6 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.vec_dist/dist_sq", function()
+    if util.vec_dist({ x = 0, y = 0 }, { x = 3, y = 4 }) ~= 5 then
+      return false
+    end
+    if util.vec_dist_sq({ x = 0, y = 0 }, { x = 3, y = 4 }) ~= 25 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.vec_from_angle", function()
+    local v = util.vec_from_angle(math.pi / 2, 2)
+    if math.abs(v.x) > 1e-6 or math.abs(v.y - 2) > 1e-6 then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.point_in_rect", function()
+    if not util.point_in_rect({ x = 1, y = 1 }, { x = 0, y = 0, w = 2, h = 2 }) then
+      return false
+    end
+    if util.point_in_rect({ x = 2, y = 2 }, { x = 0, y = 0, w = 2, h = 2 }) then
+      return false -- half-open: right/bottom edges are outside
+    end
+    return true
+  end)
+  probe("init", "util.point_in_circ", function()
+    if not util.point_in_circ({ x = 0, y = 0 }, { x = 0, y = 0, r = 1 }) then
+      return false
+    end
+    if util.point_in_circ({ x = 1, y = 0 }, { x = 0, y = 0, r = 1 }) then
+      return false -- strict interior
+    end
+    return true
+  end)
+  probe("init", "util.rect_overlap", function()
+    if not util.rect_overlap({ x = 0, y = 0, w = 2, h = 2 }, { x = 1, y = 1, w = 2, h = 2 }) then
+      return false
+    end
+    if util.rect_overlap({ x = 0, y = 0, w = 2, h = 2 }, { x = 2, y = 2, w = 2, h = 2 }) then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.circ_overlap", function()
+    if not util.circ_overlap({ x = 0, y = 0, r = 2 }, { x = 3, y = 0, r = 2 }) then
+      return false
+    end
+    if util.circ_overlap({ x = 0, y = 0, r = 1 }, { x = 3, y = 0, r = 1 }) then
+      return false
+    end
+    return true
+  end)
+  probe("init", "util.circ_rect_overlap", function()
+    if not util.circ_rect_overlap({ x = 0, y = 0, r = 2 }, { x = 1, y = 1, w = 2, h = 2 }) then
+      return false
+    end
+    if util.circ_rect_overlap({ x = -5, y = 0, r = 1 }, { x = 1, y = 1, w = 2, h = 2 }) then
+      return false
+    end
+    return true
+  end)
+  local eases = { "sine_in", "sine_out", "sine_in_out", "circ_in", "circ_out",
+    "circ_in_out", "expo_in", "expo_out", "expo_in_out" }
+  probe("init", "util.ease.*", function()
+    for _, name in ipairs(eases) do
+      local fn = util.ease[name]
+      if type(fn) ~= "function" then
+        return false, name .. " missing"
+      end
+      local v = fn(0, 10, 0.5)
+      if type(v) ~= "number" then
+        return false, name .. " returned " .. type(v)
+      end
+    end
+    return true, (#eases) .. " fns"
+  end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Phase: update — input reads and effect calls, first frame.
+-- ---------------------------------------------------------------------------
+local function run_update_probes()
+  probe("upd", "input constants", function()
+    local names = { "LEFT", "RIGHT", "UP", "DOWN", "BTN1", "BTN2", "BTN3",
+      "BTN4", "BTN5", "BTN6", "START", "MOUSE_LEFT", "MOUSE_RIGHT",
+      "MOUSE_MIDDLE", "SOURCE_KEYBOARD", "SOURCE_GAMEPAD", "KEY_A",
+      "KEY_SPACE", "MAX_TOUCHES" }
+    for _, n in ipairs(names) do
+      if input[n] == nil then
+        return false, "input." .. n .. " nil"
+      end
+    end
+    return true, (#names) .. " present"
+  end)
+  probe("upd", "input.pressed/held/released", function()
+    if input.pressed(input.BTN1) == nil then return false, "pressed nil" end
+    if input.held(input.BTN1) == nil then return false, "held nil" end
+    if input.released(input.BTN1) == nil then return false, "released nil" end
+    return true
+  end)
+  probe("upd", "input.mapping_for", function()
+    local m = input.mapping_for(input.BTN1)
+    return true, tostring(m)
+  end)
+  probe("upd", "input.last_source", function()
+    local s = input.last_source()
+    if s ~= input.SOURCE_KEYBOARD and s ~= input.SOURCE_GAMEPAD then
+      return false, tostring(s)
+    end
+    return true, tostring(s)
+  end)
+  probe("upd", "input.mouse", function()
+    local x, y = input.mouse()
+    if x == nil or y == nil then
+      return false, "nil coords"
+    end
+    return true, ("%d,%d"):format(x, y)
+  end)
+  probe("upd", "input.mouse_over", function()
+    return type(input.mouse_over()) == "boolean"
+  end)
+  probe("upd", "input.mouse_held/pressed/released", function()
+    if input.mouse_held(input.MOUSE_LEFT) == nil then return false end
+    if input.mouse_pressed(input.MOUSE_LEFT) == nil then return false end
+    if input.mouse_released(input.MOUSE_LEFT) == nil then return false end
+    return true
+  end)
+  probe("upd", "input.mouse_scroll", function()
+    if type(input.mouse_scroll()) ~= "number" then return false end
+    return true
+  end)
+  probe("upd", "input.key_held/pressed/released", function()
+    if input.key_held(input.KEY_SPACE) == nil then return false end
+    if input.key_pressed(input.KEY_SPACE) == nil then return false end
+    if input.key_released(input.KEY_SPACE) == nil then return false end
+    return true
+  end)
+  probe("upd", "input.set_mouse_visible", function()
+    input.set_mouse_visible(false)
+    local hidden = input.mouse_visible()
+    input.set_mouse_visible(true)
+    local shown = input.mouse_visible()
+    if hidden ~= false or shown ~= true then
+      return false, ("hidden=%s shown=%s"):format(tostring(hidden), tostring(shown))
+    end
+    return true
+  end)
+  probe("upd", "input.touch_count", function()
+    local n = input.touch_count()
+    if type(n) ~= "number" or n < 0 or n > input.MAX_TOUCHES then
+      return false, tostring(n)
+    end
+    return true, tostring(n)
+  end)
+  probe("upd", "input.touch(idx)", function()
+    local n = input.touch_count()
+    if n == 0 then
+      local x, y = input.touch(0)
+      if x ~= nil or y ~= nil then
+        return false, "touch(0) outside touch_count"
+      end
+      return true, "no touches (ok)"
+    end
+    local x, y = input.touch(0)
+    if x == nil or y == nil then
+      return false, "active touch returned nil"
+    end
+    return true, ("%d,%d"):format(x, y)
+  end)
+  probe("upd", "input.touch_held/pressed/released", function()
+    if input.touch_held(0) == nil then return false end
+    if input.touch_pressed(0) == nil then return false end
+    if input.touch_released(0) == nil then return false end
+    return true
+  end)
+
+  -- effects (timing calls; none may throw)
+  probe("upd", "effect.hitstop", function()
+    effect.hitstop(0.01)
+    return true
+  end)
+  probe("upd", "effect.screen_shake", function()
+    effect.screen_shake(0.1, 1)
+    return true
+  end)
+  probe("upd", "effect.flash", function()
+    effect.flash(0.1, gfx.COLOR_WHITE)
+    return true
+  end)
+  probe("upd", "effect.slow_mo", function()
+    effect.slow_mo(0.1, 0.5)
+    return true
+  end)
+  probe("upd", "effect.stop", function()
+    effect.stop()
+    return true
+  end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Phase: draw — gfx primitives, images, sprites, palette swaps, shader.
+-- Runs once on the first _draw; the HUD draws every frame after.
+-- ---------------------------------------------------------------------------
+local function run_draw_probes()
+  probe("draw", "gfx.clear", function()
+    gfx.clear(gfx.COLOR_DARK_BLUE)
+    return true
+  end)
+  probe("draw", "gfx.rect/rects", function()
+    gfx.rect(8, 8, 40, 12, WHITE)
+    gfx.rects({ { 8, 24, 40, 12, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.rect_fill/rects_fill", function()
+    gfx.rect_fill(8, 40, 40, 12, GREEN)
+    gfx.rects_fill({ { 8, 56, 40, 12, GREEN } })
+    return true
+  end)
+  probe("draw", "gfx.circ/circs", function()
+    gfx.circ(60, 14, 8, YELLOW)
+    gfx.circs({ { 60, 36, 8, YELLOW } })
+    return true
+  end)
+  probe("draw", "gfx.circ_fill/circs_fill", function()
+    gfx.circ_fill(60, 58, 8, gfx.COLOR_ORANGE)
+    gfx.circs_fill({ { 60, 80, 8, gfx.COLOR_ORANGE } })
+    return true
+  end)
+  probe("draw", "gfx.line/lines", function()
+    gfx.line(80, 8, 130, 20, WHITE)
+    gfx.lines({ { 80, 24, 130, 36, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.rect_ex/rects_ex", function()
+    gfx.rect_ex(140, 8, 40, 12, 2, WHITE)
+    gfx.rects_ex({ { 140, 24, 40, 12, 2, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.circ_ex/circs_ex", function()
+    gfx.circ_ex(200, 14, 8, 2, YELLOW)
+    gfx.circs_ex({ { 200, 36, 8, 2, YELLOW } })
+    return true
+  end)
+  probe("draw", "gfx.line_ex/lines_ex", function()
+    gfx.line_ex(230, 8, 290, 20, 3, WHITE)
+    gfx.lines_ex({ { 230, 24, 290, 36, 3, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.tri/tris", function()
+    gfx.tri(300, 8, 330, 20, 300, 32, WHITE)
+    gfx.tris({ { 340, 8, 370, 20, 340, 32, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.tri_fill/tris_fill", function()
+    gfx.tri_fill(380, 8, 410, 20, 380, 32, GREEN)
+    gfx.tris_fill({ { 420, 8, 450, 20, 420, 32, GREEN } })
+    return true
+  end)
+  probe("draw", "gfx.px/pxs", function()
+    gfx.px(8, 76, WHITE)
+    gfx.pxs({ { 12, 76, WHITE }, { 16, 76, WHITE } })
+    return true
+  end)
+  probe("draw", "gfx.get_px", function()
+    gfx.px(20, 76, gfx.COLOR_RED)
+    -- get_px reads the PREVIOUS frame's image; nil means transparent or
+    -- outside the frame — a valid response, not a failure. The probe
+    -- asserts the call itself works.
+    local r, g, b = gfx.get_px(20, 76)
+    if r ~= nil and g == nil then
+      return false, "partial color"
+    end
+    return true, r and ("%d,%d,%d"):format(r, g, b) or "prev-frame transparent"
+  end)
+  probe("draw", "gfx.text/texts", function()
+    gfx.text("text ok", 8, 84, WHITE)
+    gfx.texts({ { "texts ok", 8, 96, GRAY } })
+    return true
+  end)
+  probe("draw", "gfx.text_ex", function()
+    gfx.text_ex("scaled", 8, 108, 2, 0, WHITE, 1, 0)
+    return true
+  end)
+  probe("draw", "gfx.spr", function()
+    gfx.spr(1, 8, 120, 1)
+    return true
+  end)
+  probe("draw", "gfx.spr_ex", function()
+    gfx.spr_ex(1, 40, 120, true, false, 0.5, gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
+  probe("draw", "gfx.get_spr_px", function()
+    -- Scan the tile for any opaque pixel; a fully transparent tile is a
+    -- valid asset, so nil-everywhere still passes the call probe.
+    for x = 0, 15 do
+      for y = 0, 15 do
+        local r, g, b = gfx.get_spr_px(1, x, y)
+        if r then
+          return true, ("%d,%d,%d @%d,%d"):format(r, g, b, x, y)
+        end
+      end
+    end
+    return true, "tile fully transparent"
+  end)
+  probe("draw", "gfx.sspr/sspr_ex", function()
+    gfx.sspr(0, 0, 16, 16, 70, 120)
+    gfx.sspr_ex(0, 0, 8, 8, 100, 120, 32, 32, false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
+  probe("draw", "gfx.sspr_batch", function()
+    -- positions are a flat {x1, y1, x2, y2, ...} list; dw/dh are required.
+    gfx.sspr_batch(0, 0, 16, 16, { 140, 120, 180, 120 }, 16, 16)
+    return true
+  end)
+  probe("draw", "gfx.spr_swapped", function()
+    -- swaps map source palette slot -> target slot ({[9] = 12} shape).
+    gfx.spr_swapped(1, 220, 120, { [1] = gfx.COLOR_RED }, 1)
+    return true
+  end)
+  probe("draw", "gfx.spr_swapped_ex", function()
+    gfx.spr_swapped_ex(1, 260, 120, false, true, 0, gfx.COLOR_TRUE_WHITE, 1,
+      { [1] = gfx.COLOR_BLUE })
+    return true
+  end)
+  probe("draw", "gfx.sspr_swapped", function()
+    gfx.sspr_swapped(0, 0, 16, 16, 300, 120, { [1] = gfx.COLOR_GREEN }, 1)
+    return true
+  end)
+  probe("draw", "gfx.sspr_swapped_ex", function()
+    gfx.sspr_swapped_ex(0, 0, 16, 16, 340, 120, 32, 32, false, false, 0,
+      gfx.COLOR_TRUE_WHITE, 1, { [1] = gfx.COLOR_PINK })
+    return true
+  end)
+
+  -- named images (sprites/probe.png)
+  probe("draw", "gfx.has_img/img_size", function()
+    if not gfx.has_img("probe") then
+      return false, "sprites/probe.png not found"
+    end
+    local w, h = gfx.img_size("probe")
+    if w ~= 32 or h ~= 24 then
+      return false, ("got %sx%s"):format(tostring(w), tostring(h))
+    end
+    return true, "32x24"
+  end)
+  probe("draw", "gfx.img/img_ex", function()
+    gfx.img("probe", 8, 160, 1)
+    gfx.img_ex("probe", 60, 160, true, false, 0.25, gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
+  probe("draw", "gfx.img_sspr/img_sspr_ex", function()
+    gfx.img_sspr("probe", 0, 0, 16, 16, 120, 160, 1)
+    gfx.img_sspr_ex("probe", 0, 0, 16, 16, 32, 32, 160, 160, false, false, 0,
+      gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
+  probe("draw", "gfx.img_sspr_batch", function()
+    gfx.img_sspr_batch("probe", 0, 0, 16, 16, { 8, 200, 44, 200 }, 32, 24)
+    return true
+  end)
+  probe("draw", "gfx.get_img_px", function()
+    -- probe.png is fully opaque at (0,0); still tolerate nil for assets
+    -- with transparent corners.
+    local r, g, b = gfx.get_img_px("probe", 0, 0)
+    if r then
+      return true, ("%d,%d,%d"):format(r, g, b)
+    end
+    return true, "transparent corner"
+  end)
+  probe("draw", "gfx.img_swapped/img_sspr_swapped", function()
+    gfx.img_swapped("probe", 90, 200, { [1] = gfx.COLOR_RED }, 1)
+    gfx.img_sspr_swapped("probe", 0, 0, 16, 16, 130, 200, { [1] = gfx.COLOR_BLUE }, 1)
+    return true
+  end)
+  probe("draw", "gfx.img_swapped_ex/img_sspr_swapped_ex", function()
+    gfx.img_swapped_ex("probe", 170, 200, false, false, 0, gfx.COLOR_TRUE_WHITE, 1,
+      { [1] = gfx.COLOR_YELLOW })
+    gfx.img_sspr_swapped_ex("probe", 0, 0, 16, 16, 210, 200, 32, 24, false, false, 0,
+      gfx.COLOR_TRUE_WHITE, 1, { [1] = gfx.COLOR_GREEN })
+    return true
+  end)
+
+  -- post-process shader: set, uniform, one cleared frame under it, unset.
+  probe("draw", "gfx.shader_set", function()
+    gfx.shader_set("probe")
+    return true
+  end)
+  probe("draw", "gfx.shader_uniform", function()
+    gfx.shader_uniform("u_time", 0.5)
+    return true
+  end)
+  probe("draw", "gfx.shader_set(nil)", function()
+    gfx.shader_set(nil)
+    return true
+  end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Engine callbacks.
+-- ---------------------------------------------------------------------------
 
 function _init()
-  t = 0
-  print("testgame booted")
+  run_init_probes()
+  State.booted = true
 end
 
 function _update(dt)
-  t = t + dt
+  State.last_dt = dt
+  State.frame_count = State.frame_count + 1
+  if not State.updated then
+    State.updated = true
+    run_update_probes()
+  end
+  -- BTN1 / tap flips pages after the suite has run.
+  if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(0)) then
+    State.page = State.page + 1
+  end
 end
 
 function _draw(dt)
-  gfx.clear(gfx.COLOR_DARK_BLUE)
+  if not State.drawn then
+    State.drawn = true
+    local ok, err = pcall(run_draw_probes)
+    if not ok then
+      record("draw", "draw-probe-runner", "fail", tostring(err))
+    end
+    State.draw_probe_done = true
+    print(("[probe] done: %d pass, %d fail, %d skip")
+      :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.skip))
+  end
 
-  -- Bouncing square: proves the game loop, RNG-free math, and the batched
-  -- filled-rect blit. Entries are {x, y, w, h, color_index[, alpha]}.
-  local x = (math.sin(t * 2) * 0.5 + 0.5) * (320 - 16)
-  local y = (math.cos(t * 3) * 0.5 + 0.5) * (180 - 16)
-  gfx.rects_fill({ { x, y, 16, 16, gfx.COLOR_YELLOW } })
+  State.t = (State.t or 0) + (dt or 0)
 
-  -- Outline ring: proves the stroked-rect path (draw_rectangle_lines_ex).
-  gfx.rects({ { x - 4, y - 4, 24, 24, gfx.COLOR_WHITE } })
+  -- HUD
+  gfx.clear(gfx.COLOR_BLACK)
 
-  -- Text: proves the bundled font path. gfx.text(str, x, y, color_index).
-  gfx.text("android boot ok", 8, 8, gfx.COLOR_WHITE)
-  gfx.text("letterbox fit is by design", 8, 164, gfx.COLOR_LIGHT_GRAY)
+  local backend = _VERSION or "lua"
+  if jit then
+    backend = backend .. " / " .. tostring(jit.version)
+  end
+  gfx.text("usagi android api probe", 4, 2, WHITE)
+  gfx.text(backend, 4, 12, GRAY)
+  gfx.text(("pass %d  fail %d  skip %d   page %d")
+    :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.skip, State.page + 1),
+    4, 22, SUMMARY.fail > 0 and RED or GREEN)
+
+  -- 18 result rows per page, 9px line pitch, starting under the header.
+  local per_page = 27
+  local y0 = 34
+  local rows = ROWS
+  local pages = math.max(1, math.ceil(#rows / per_page))
+  local page = State.page % pages
+  for i = 1, per_page do
+    local row = rows[page * per_page + i]
+    if not row then break end
+    local color = row.status == "pass" and GREEN
+      or row.status == "fail" and RED or YELLOW
+    gfx.text(("%s %-27s %s"):format(row.phase, row.name, row.detail), 4,
+      y0 + (i - 1) * 9, color)
+    if row.status == "fail" then
+      gfx.text("X", 470, y0 + (i - 1) * 9, RED)
+    end
+  end
+  gfx.text(("tap / BTN1: next page (%d)  frame %d  dt %.4f")
+    :format(pages, State.frame_count, State.last_dt),
+    4, y0 + per_page * 9 + 4, GRAY)
 end

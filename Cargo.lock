@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "usagi"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "apk",
  "cc",

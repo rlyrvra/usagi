@@ -3,6 +3,50 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.1.2 - December 4, 2026
+
+Fixes:
+
+- **`usagi.load` / `usagi.save` no longer error on Android** — the Android
+  runtime captured the app's private data path at boot but the persistence
+  layer never read it: `save_dir` went straight to the `directories` crate,
+  which has no Android backend and returns nothing there (no `$HOME`, no
+  XDG vars in app processes). Every game that called `usagi.load` in
+  `_init` died with `usagi.load: read: could not resolve data dir for this
+  OS` (and examples like notetris then cascaded into a nil-global error in
+  `_draw`). `save_dir` now keys off the captured NativeActivity data path
+  (`<files>/<game_id>/`), which settings, keymap, and pad-map files share.
+- **LuaJIT flavor builds use the longjmp error path on Android** — with the
+  NDK's clang, LuaJIT's Makefile unwind probe always concludes the toolchain
+  emits unwind tables and compiles LuaJIT with
+  `-DLUAJIT_UNWIND_EXTERNAL`: every Lua error becomes a
+  `_Unwind_RaiseException` walk with a `__thread` slot behind emulated TLS.
+  The release-android workflow now builds the luajit flavor with
+  `-DLUAJIT_NO_UNWIND` so errors take the classic setjmp/longjmp path (the
+  configuration iOS ships and virtually every shipped Android LuaJIT game
+  uses); the E3 audit step fails the build if the emutls machinery ever
+  reappears in a shipped cdylib. The glibc CI tests and desktop builds are
+  unaffected.
+- **Boot breadcrumbs on Android** — `main`, `run_android`, and Lua VM
+  creation now emit logcat lines (`boot: usagi <version> android, lua
+  backend = …`, `boot: data path = …`, `boot: lua VM ready (…)`), so an
+  `adb logcat -s usagi` brackets any launch failure to a stage: no first
+  line means the cdylib never finished loading; a gap between lines locates
+  the fault inside session/VM creation, where the signal logger's
+  `<data>/error.txt` carries the fault class.
+
+Examples:
+
+- **`examples/android` is now a full API probe** — it touches every public
+  API declared in `meta/*.lua` (usagi info/save/load/data files/menu items,
+  every gfx primitive, batch, palette-swap, image, and shader call, the
+  complete input surface including touch, audio playback, effects, and the
+  whole util math kit) and reports PASS/FAIL per call on screen and through
+  `print` (`adb logcat -s usagi`), pcall-wrapped so one broken API can't
+  abort the suite. Results are rendered from top-level state, so an `_init`
+  failure can no longer leave `_draw` with a nil `State` (the notetris
+  failure mode).
+
 ## v2.0.3 - v2.1.1 - December 4, 2026
 
 Features:
