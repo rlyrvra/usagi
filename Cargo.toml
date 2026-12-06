@@ -131,6 +131,17 @@ enable-ansi-support = "0.3"
 # it unconditionally); see `DEVELOPING.md`'s web build notes.
 [profile.dev]
 panic = "abort"
+# `usagi dev` runs the binary the developer built — at opt-level 0 that is a
+# debug engine, and every Lua->Rust crossing, FFI wrapper and vertex push in
+# the frame loop pays unoptimized-code cost (measured: draw-path CPU work
+# drops ~2x at opt 1 without losing debuggability). opt 1 for this crate
+# keeps engine rebuilds fast; dependencies (mlua, sola-raylib, png, ...) get
+# opt 2 below since their rebuilds are rare and their conversion/FFI code is
+# exactly the hot path dev mode executes.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 panic = "abort"
@@ -140,7 +151,6 @@ panic = "abort"
 # for raylib's C build). The wasm runtime benefits most, since every
 # avoidable wrapper call costs more there than on native.
 lto = "thin"
-
 # The Android export (`usagi export --target android`) cross-compiles THIS
 # checkout's cdylib against the patched sola-raylib fork: its raylib-sys
 # build.rs carries the Android CMake arm + the NativeActivity glue that
