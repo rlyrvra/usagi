@@ -317,34 +317,44 @@ function _draw(_dt)
 
   effects.draw_popups(State.fx)
 
-  local title_w = usagi.measure_text("notetris")
-  local title_x = usagi.GAME_W - title_w - 10
-  gfx.spr(1, title_x - 20, 8)
-  gfx.text("notetris", title_x, 10, gfx.COLOR_WHITE)
+    effects.draw_popups(State.fx)
 
-  local hold_x = 56
-  gfx.text("hold", hold_x, 10, gfx.COLOR_LIGHT_GRAY)
+  -- Title, centered at top.
+  local title = "notetris"
+  local title_w = usagi.measure_text(title)
+  gfx.text(title, (usagi.GAME_W - title_w) / 2, 2, gfx.COLOR_WHITE)
+
+  -- Left column: stats, aligned with board top.
+  local lx, ly = cfg.UI_X_LEFT, by
+  local new_high = State.score > State.prev_high and State.score > 0
+
+  gfx.text("score", lx, ly, gfx.COLOR_LIGHT_GRAY)
+  gfx.text(tostring(State.score), lx, ly + 9,
+    new_high and gfx.COLOR_GREEN or gfx.COLOR_WHITE)
+
+  gfx.text("high", lx, ly + 26, gfx.COLOR_LIGHT_GRAY)
+  gfx.text(tostring(State.high_score), lx, ly + 35, gfx.COLOR_PEACH)
+
+  gfx.text("level", lx, ly + 52, gfx.COLOR_LIGHT_GRAY)
+  gfx.text(tostring(State.level), lx, ly + 61, gfx.COLOR_WHITE)
+
+  gfx.text("lines", lx, ly + 78, gfx.COLOR_LIGHT_GRAY)
+  gfx.text(tostring(State.lines), lx, ly + 87, gfx.COLOR_WHITE)
+
+  -- Right column: hold + next, aligned with board top.
+  local rx = cfg.UI_X_RIGHT
+
+  gfx.text("hold", rx, ly, gfx.COLOR_LIGHT_GRAY)
   if State.hold then
     local p = pieces.DEFS[State.hold]
     local color = State.hold_used and gfx.COLOR_DARK_GRAY or p.color
-    draw.piece(p.grid, color, hold_x, 24)
+    draw.piece(p.grid, color, rx, ly + 10)
   end
 
-  -- Right-side stats.
-  local new_high = State.score > State.prev_high and State.score > 0
-  gfx.text("score", cfg.UI_X, 10, gfx.COLOR_LIGHT_GRAY)
-  gfx.text(tostring(State.score), cfg.UI_X, 22, new_high and gfx.COLOR_GREEN or gfx.COLOR_WHITE)
-  gfx.text("high", cfg.UI_X, 38, gfx.COLOR_LIGHT_GRAY)
-  gfx.text(tostring(State.high_score), cfg.UI_X, 50, gfx.COLOR_PEACH)
-  gfx.text("level", cfg.UI_X, 66, gfx.COLOR_LIGHT_GRAY)
-  gfx.text(tostring(State.level), cfg.UI_X, 78, gfx.COLOR_WHITE)
-  gfx.text("lines", cfg.UI_X, 94, gfx.COLOR_LIGHT_GRAY)
-  gfx.text(tostring(State.lines), cfg.UI_X, 106, gfx.COLOR_WHITE)
-
-  gfx.text("next", cfg.UI_X, 128, gfx.COLOR_LIGHT_GRAY)
+  gfx.text("next", rx, ly + 46, gfx.COLOR_LIGHT_GRAY)
   if State.next then
     local p = pieces.DEFS[State.next]
-    draw.piece(p.grid, p.color, cfg.UI_X, 142)
+    draw.piece(p.grid, p.color, rx, ly + 56)
   end
 
   if not State.alive then

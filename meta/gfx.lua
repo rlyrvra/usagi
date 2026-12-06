@@ -250,13 +250,6 @@ function gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha) end
 --- Draw a source rect of an individual sprite with full control.
 function gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha) end
 
---- Query an individual sprite's native dimensions. Returns (nil, nil)
---- if the name is not present.
---- @param name string
---- @return number|nil w
---- @return number|nil h
-function gfx.img_size(name) end
-
 --- True if `sprites/<name>.png` exists.
 --- @param name string
 --- @return boolean
@@ -641,3 +634,4 @@ function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
 ---@param count     number    sprite count (pairs consumed: `2*count`)
 function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
                                 flip_x, flip_y, rotation, tint, alpha) end
+

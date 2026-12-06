@@ -42,6 +42,8 @@ unsafe extern "C" {
     fn rlSetTexture(id: u32);
     fn rlEnableTexture(id: u32);
     fn rlEnableShader(id: u32);
+    fn rlActiveTextureSlot(slot: i32);
+    fn rlDrawRenderBatchActive();
     fn rlEnableVertexArray(id: u32) -> bool;
     fn rlDisableVertexArray();
     fn rlLoadVertexArray() -> u32;
@@ -66,7 +68,7 @@ unsafe extern "C" {
 }
 
 // GL type enums used by rlSetVertexAttribute (values shared with GL/GLES).
-const RL_FLOAT: i32 = 0x2606;
+const RL_FLOAT: i32 = 0x1406;
 const RL_UNSIGNED_BYTE: i32 = 0x1401;
 
 // rlgl.h `RL_SHADER_LOC_*` indices. position=0, texcoord01=1, ... color=5,
@@ -306,6 +308,12 @@ pub(super) unsafe fn draw_batch(
 /// Uploads and draws the accumulated quads with one draw call, then resets
 /// the accumulation. Texture/shader bookkeeping mirrors DrawTexturePro.
 unsafe fn flush(tex_id: u32) {
+    // Painter's order: our draw lands on the GPU immediately while raylib's
+    // own batch may still hold unsubmitted vertices from earlier calls this
+    // frame (e.g. `gfx.spr` before `sspr_batch`). Submit those first, exactly
+    // like DrawTexturePro's texture-change flush would, so draw order matches
+    // the medium path and every other raylib draw.
+    unsafe { rlDrawRenderBatchActive() };
     VB.with(|c| {
         let mut st = c.borrow_mut();
         let st = st.as_mut().expect("initialized");
@@ -320,6 +328,9 @@ unsafe fn flush(tex_id: u32) {
             // before the run, reset to 0 after; the shader bookkeeping
             // mirrors it through rlSetShader.
             rlSetTexture(tex_id);
+            // The default shader samples unit 0; bind there explicitly like
+            // raylib's own flush does, in case other code moved the unit.
+            rlActiveTextureSlot(0);
             rlEnableTexture(tex_id);
             rlUpdateVertexBuffer(
                 st.vbo,
