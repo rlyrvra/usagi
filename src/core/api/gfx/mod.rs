@@ -25,8 +25,11 @@ use sola_raylib::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+#[cfg(feature = "luajit")]
+mod buffer;
 mod draw;
 mod query;
+mod rlgl;
 mod shape;
 mod swap;
 mod text;
@@ -51,6 +54,9 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     shape::register(lua, gfx_tbl, ctx)?;
     text::register(lua, gfx_tbl, ctx)?;
     draw::register(lua, gfx_tbl, ctx)?;
+    // LuaJIT-only FFI draw buffers (see buffer.rs for the safety model).
+    #[cfg(feature = "luajit")]
+    buffer::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
     Ok(())
 }

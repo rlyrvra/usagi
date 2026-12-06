@@ -608,3 +608,36 @@ function gfx.shader_set(name) end
 ---@param name  string                                    uniform name as declared in the shader source
 ---@param value number|number[]                           float, or {x, y} / {x, y, z} / {x, y, z, w}
 function gfx.shader_uniform(name, value) end
+
+---LuaJIT only. Allocates an engine-owned flat `f32` draw buffer of
+---`capacity` slots (two slots per sprite: x, y). The capacity is fixed
+---for the buffer's lifetime, so the address handed out by
+---`gfx.buffer_addr` (or `buf:addr()`) never dangles — cache it once and
+---cast it with LuaJIT FFI: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`.
+---Writing `p[k] = v` from LuaJIT is a plain JIT-compiled store with zero
+---engine crossings; feed the buffer to `gfx.sspr_batch_buf` to draw it.
+---@param capacity integer  f32 slot count (2 per sprite)
+function gfx.buffer(capacity) end
+
+---LuaJIT only. Returns the raw address of a `gfx.buffer` allocation as a
+---number, for `ffi.cast("float*", addr)`. Same as calling `buf:addr()`.
+---@param buf userdata  a buffer from `gfx.buffer`
+---@return number
+function gfx.buffer_addr(buf) end
+
+---LuaJIT only. Draws `count` sprites from a `gfx.buffer` (x, y pairs
+---starting at slot 0) with one shared source rect — the FFI-pointer
+---sibling of `gfx.sspr_batch`, with the same flip/rotation/tint
+---semantics. `count` sprites consume `2*count` slots and must fit the
+---buffer capacity. Rotation 0 draws through the direct rlgl quad path.
+---@param buf       userdata  buffer from `gfx.buffer`
+---@param count     number    sprite count (pairs consumed: `2*count`)
+function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
+                            flip_x, flip_y, rotation, tint, alpha) end
+
+---LuaJIT only. `gfx.img_sspr_batch` + `gfx.sspr_batch_buf`: draws
+---`count` sprites from a `gfx.buffer` using a named image's texture.
+---@param buf       userdata  buffer from `gfx.buffer`
+---@param count     number    sprite count (pairs consumed: `2*count`)
+function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
+                                flip_x, flip_y, rotation, tint, alpha) end

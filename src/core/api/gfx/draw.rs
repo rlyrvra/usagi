@@ -10,12 +10,22 @@
 //! rotation 0.
 #![allow(clippy::unused_unit, clippy::type_complexity)]
 
+use super::rlgl::emit_sprites;
 use super::{GfxCtx, SprExArgs, SsprExArgs, cell_for, shape_color, tinted};
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
+use std::cell::RefCell;
 use std::rc::Rc;
+
+// Reused flat read buffer for the table-backed sprite batches. Positions go
+// through one `raw_get` crossing per number either way; staging them here
+// lets the table path and the FFI-buffer path share `emit_sprites` without
+// a per-frame allocation.
+thread_local! {
+    static BATCH_POSITIONS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
 
 pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
     let sprite_size = ctx.sprite_size;
@@ -413,43 +423,29 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         )| {
             let tint = tinted(tint_idx, alpha);
             let len = positions.raw_len();
-            with_draw(|d| -> LuaResult<()> {
-                let sprites = spr_rc.borrow();
-                if let Some(tex) = sprites.texture() {
-                    let src_w = if flip_x { -sw } else { sw };
-                    let src_h = if flip_y { -sh } else { sh };
-                    let source = Rectangle {
-                        x: sx,
-                        y: sy,
-                        width: src_w,
-                        height: src_h,
-                    };
-                    let half_w = dw / 2.0;
-                    let half_h = dh / 2.0;
-                    let rot_deg = rotation.to_degrees();
-                    let mut i = 1;
-                    while i < len {
-                        let x: f32 = positions.raw_get(i)?;
-                        let y: f32 = positions.raw_get(i + 1)?;
-                        let dest = Rectangle {
-                            x: x.round() + half_w,
-                            y: y.round() + half_h,
-                            width: dw,
-                            height: dh,
-                        };
-                        d.draw_texture_pro(
-                            tex,
-                            source,
-                            dest,
-                            Vector2::new(half_w, half_h),
-                            rot_deg,
-                            tint,
-                        );
-                        i += 2;
-                    }
+            BATCH_POSITIONS.with(|cell| -> LuaResult<()> {
+                let mut buf = cell.borrow_mut();
+                buf.clear();
+                buf.reserve(len);
+                let mut i = 1;
+                while i < len {
+                    let x: f32 = positions.raw_get(i)?;
+                    let y: f32 = positions.raw_get(i + 1)?;
+                    buf.push(x);
+                    buf.push(y);
+                    i += 2;
                 }
+                with_draw(|d| {
+                    let sprites = spr_rc.borrow();
+                    if let Some(tex) = sprites.texture() {
+                        let src_w = if flip_x { -sw } else { sw };
+                        let src_h = if flip_y { -sh } else { sh };
+                        emit_sprites(tex, sx, sy, src_w, src_h, dw, dh, rotation, tint, &buf, d);
+                    }
+                    ()
+                })?;
                 Ok(())
-            })??;
+            })?;
             Ok(())
         },
     )?;
@@ -501,43 +497,41 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             let name = name.to_string_lossy();
             let tint = tinted(tint_idx, alpha);
             let len = positions.raw_len();
-            with_draw(|d| -> LuaResult<()> {
-                let images = img_rc.borrow();
-                if let Some(asset) = images.get(&name) {
-                    let src_w = if flip_x { -sw } else { sw };
-                    let src_h = if flip_y { -sh } else { sh };
-                    let source = Rectangle {
-                        x: sx,
-                        y: sy,
-                        width: src_w,
-                        height: src_h,
-                    };
-                    let half_w = dw / 2.0;
-                    let half_h = dh / 2.0;
-                    let rot_deg = rotation.to_degrees();
-                    let mut i = 1;
-                    while i < len {
-                        let x: f32 = positions.raw_get(i)?;
-                        let y: f32 = positions.raw_get(i + 1)?;
-                        let dest = Rectangle {
-                            x: x.round() + half_w,
-                            y: y.round() + half_h,
-                            width: dw,
-                            height: dh,
-                        };
-                        d.draw_texture_pro(
-                            &asset.texture,
-                            source,
-                            dest,
-                            Vector2::new(half_w, half_h),
-                            rot_deg,
-                            tint,
-                        );
-                        i += 2;
-                    }
+            BATCH_POSITIONS.with(|cell| -> LuaResult<()> {
+                let mut buf = cell.borrow_mut();
+                buf.clear();
+                buf.reserve(len);
+                let mut i = 1;
+                while i < len {
+                    let x: f32 = positions.raw_get(i)?;
+                    let y: f32 = positions.raw_get(i + 1)?;
+                    buf.push(x);
+                    buf.push(y);
+                    i += 2;
                 }
+                with_draw(|d| {
+                    let images = img_rc.borrow();
+                    if let Some(asset) = images.get(&name) {
+                        let src_w = if flip_x { -sw } else { sw };
+                        let src_h = if flip_y { -sh } else { sh };
+                        emit_sprites(
+                            &asset.texture,
+                            sx,
+                            sy,
+                            src_w,
+                            src_h,
+                            dw,
+                            dh,
+                            rotation,
+                            tint,
+                            &buf,
+                            d,
+                        );
+                    }
+                    ()
+                })?;
                 Ok(())
-            })??;
+            })?;
             Ok(())
         },
     )?;
