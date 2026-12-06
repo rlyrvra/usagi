@@ -23,6 +23,7 @@
 //!   `batch_uv`/`quad_corners` are pure and unit-tested against a verbatim
 //!   port of the C math — see the tests below.
 
+use super::vb;
 use sola_raylib::prelude::*;
 
 // rlgl.h primitives, resolved from the statically linked raylib library.
@@ -40,7 +41,7 @@ unsafe extern "C" {
 const RL_QUADS: i32 = 0x0007;
 
 /// One corner of a sprite quad: position + uv, in raylib's emission order.
-type Corner = (f32, f32, f32, f32);
+pub(super) type Corner = (f32, f32, f32, f32);
 
 /// The per-batch UV precompute: `(u_left, u_right, v_top, v_bottom)` for a
 /// source rect against a texture, with flips resolved exactly like
@@ -49,7 +50,14 @@ type Corner = (f32, f32, f32, f32);
 /// with sh < 0 moves sy UP by |sh|) and keeps the negative height in the
 /// v math, so the v edges come back REVERSED — sampling the band
 /// [sy, sy+|sh|] bottom-to-top = vertical flip.
-fn batch_uv(tex_w: f32, tex_h: f32, sx: f32, sy: f32, sw: f32, sh: f32) -> (f32, f32, f32, f32) {
+pub(super) fn batch_uv(
+    tex_w: f32,
+    tex_h: f32,
+    sx: f32,
+    sy: f32,
+    sw: f32,
+    sh: f32,
+) -> (f32, f32, f32, f32) {
     let flip_x = sw < 0.0;
     let sw = sw.abs();
     let sy = if sh < 0.0 { sy - sh } else { sy };
@@ -67,7 +75,7 @@ fn batch_uv(tex_w: f32, tex_h: f32, sx: f32, sy: f32, sw: f32, sh: f32) -> (f32,
 /// `(dst.x + origin) - origin` reconstruction so floating-point behavior is
 /// bit-identical even for dest sizes with inexact halves.
 #[allow(clippy::too_many_arguments)]
-fn quad_corners(
+pub(super) fn quad_corners(
     dw: f32,
     dh: f32,
     half_w: f32,
@@ -196,6 +204,14 @@ pub(super) fn emit_sprites(
     d: &mut RaylibTextureMode<'static, RaylibHandle>,
 ) {
     if rotation == 0.0 {
+        // Fastest path: one persistent vertex buffer, one draw call per
+        // batch. Unavailable on VAO-less targets (GLES2) — fall back to the
+        // rlgl immediate quad run below; DrawTexturePro covers rotation.
+        if vb::available() {
+            // SAFETY: inside the render pass held by `d`.
+            unsafe { vb::draw_batch(tex, sx, sy, sw, sh, dw, dh, tint, positions) };
+            return;
+        }
         // SAFETY: inside the render pass held by `d`.
         let batch = unsafe { QuadBatch::begin(tex, sx, sy, sw, sh, dw, dh, tint) };
         let mut i = 0;

@@ -33,6 +33,7 @@ mod rlgl;
 mod shape;
 mod swap;
 mod text;
+mod vb;
 
 /// Shared handles the gfx registrations close over. Bundled so the registration
 /// signatures stay under clippy's arity threshold.
