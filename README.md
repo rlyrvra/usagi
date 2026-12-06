@@ -31,7 +31,7 @@ brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
 brew install usagi
 ```
 
-Latest release: **v2.2.0**.
+Latest release: **v2.2.1**.
 
 [View the changelog.](https://usagiengine.com/changelog)
 
@@ -42,14 +42,14 @@ Latest release: **v2.2.0**.
 - **Live reload.** `usagi dev` watches your code and assets; saves apply without
   losing game state. Tweak a sprite in your editor and see it update instantly.
 - **One-command export.** `usagi export` packages your game for Linux, macOS,
-  Windows, and the web.
+  Windows, Android and the web.
 - **Pause menu, free.** Built-in pause menu with sfx and music volume,
   fullscreen toggle, and per-game keyboard + gamepad remapping.
 - **Easy save data.** One function to save and load your game state as a Lua
   table.
 - **Small, fixed API.** You can't do everything, but you've got what you need to
   make a great 2D game.
-- **Constraints to inspire creativity.** 320x180 default resolution, 16x16
+- **Scoped-focused, not constraint-focused.** 320x180 default resolution, 16x16
   default sprite grid, a single `sprites.png` for textures.
 
 Bring your own sound effects, sprite editor, and music tools.
@@ -235,44 +235,32 @@ _draw(dt)
 
 -- Graphics
 
+--- 1 draw per call
+
 gfx.clear(color)
 gfx.text(text, x, y, color, alpha?);
-gfx.texts(entries)
 gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing?)
 gfx.rect(x, y, w, h, color, alpha?)
-gfx.rects(entries)
 gfx.rect_fill(x, y, w, h, color, alpha?)
-gfx.rects_fill(entries)
 gfx.rect_ex(x, y, w, h, thickness, color, alpha?)
-gfx.rects_ex(entries)
 gfx.circ(x, y, r, color, alpha?) 
-gfx.circs(entries)
 gfx.circ_fill(x, y, r, color, alpha?) 
-gfx.circs_fill(entries)
 gfx.circ_ex(x, y, r, thickness, color, alpha?)
-gfx.circs_ex(entries)
 gfx.line(x1, y1, x2, y2, color, alpha?)
-gfx.lines(entries)
 gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha?)
-gfx.lines_ex(entries)
 gfx.tri(x1, y1, x2, y2, x3, y3, color, alpha?)
-gfx.tris(entries)
 gfx.tri_fill(x1, y1, x2, y2, x3, y3, color, alpha?)
-gfx.tris_fill(entries)
 gfx.px(x, y, color, alpha?)
-gfx.pxs(entries)
 gfx.get_px(x, y) -- read screen pixel: r, g, b, palette_index; expensive on web
 gfx.spr(index, x, y, alpha?)
 gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha)
 gfx.get_spr_px(index, x, y) -- read sprite-sheet pixel: r, g, b, palette_index
 gfx.sspr(sx, sy, sw, sh, dx, dy, alpha?)
-gfx.sspr_batch(sx, sy, sw, sh positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.sspr_ex(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img(name, x, y, alpha)
 gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha)
 gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha)
-gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_size(name)
 gfx.has_img(name)
 gfx.spr_swapped(index, x, y, swaps, alpha?)
@@ -285,6 +273,28 @@ gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha?)
 gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)
 gfx.shader_set(name)
 gfx.shader_uniform(name, value)
+
+--- batching draws (both backends - lua55 & luajit)
+gfx.texts(entries)
+gfx.rects(entries)
+gfx.rects_fill(entries)
+gfx.rects_ex(entries)
+gfx.circs(entries)
+gfx.circs_fill(entries)
+gfx.circs_ex(entries)
+gfx.lines(entries)
+gfx.lines_ex(entries)
+gfx.tris(entries)
+gfx.tris_fill(entries)
+gfx.pxs(entries)
+gfx.sspr_batch(sx, sy, sw, sh positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
+gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
+
+-- batching draws (much more efficient - luajit)
+gfx.buffer(capacity)
+gfx.buffer_addr(buf)
+gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
+gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 
 -- Palette (PICO-8, 16 colors)
 
