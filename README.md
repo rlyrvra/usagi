@@ -31,7 +31,7 @@ brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
 brew install usagi
 ```
 
-Latest release: **v2.2.1**.
+Latest release: **v2.2.2**.
 
 [View the changelog.](https://usagiengine.com/changelog)
 

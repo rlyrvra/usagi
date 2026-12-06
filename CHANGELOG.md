@@ -3,7 +3,42 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v2.2.0 (Android round 4: LuaJIT launch crash fixed)
+## v2.2.2 - December 07, 2026
+
+Fixes:
+
+- **The Windows `usagi.pdb` output-filename collision is now documented as
+  accepted, not "fixed"** — the bin target and the lib target's cdylib both
+  emit `usagi.pdb` on Windows and cargo notes it "may become a hard error in
+  the future" (cargo#6313). Renaming the lib is not a warning fix:
+  `libusagi.so` is a published contract — the android template ships
+  `lib/<abi>/libusagi.so` under SHA-verified sidecars, the NativeActivity
+  manifest points at `android.app.lib_name = "usagi"` (`src/cli/export.rs`),
+  and the release-android workflow copies `libusagi-<triple>.so` by name.
+  The decision, plus the exact rename checklist should cargo#6313 ever land,
+  now lives in `Cargo.toml` above `[lib]`.
+
+Examples:
+
+- **`examples/android` probe v1.2** — covers the LuaJIT FFI draw-buffer
+  family: `gfx.buffer` / `gfx.buffer_addr` (capacity in f32 slots, address
+  stability asserted), `gfx.sspr_batch_buf` and `gfx.img_sspr_batch_buf`
+  (a real `ffi.cast("float*", ...)` fill plus a draw, mirroring
+  `examples/bunnymark`). On the lua55 flavor the four rows SKIP (the
+  buffered API is registered only under the `luajit` feature), keeping the
+  row list identical across flavors for side-by-side device screenshots.
+- **`examples/loveify/usagi_shim.lua` v2.7** — implements the same FFI
+  draw-buffer family for games running under LOVE2D: buffers are LuaJIT FFI
+  float arrays with the engine's contract (2 slots per sprite, capacity
+  fixed for the buffer's lifetime, over-capacity errors before any draw,
+  `buf:addr()` / `buf:cap()` methods), and the `*_batch_buf` draws route
+  through one reused `love.graphics.SpriteBatch` per texture — Love's
+  closest equivalent of the engine's single-`glDrawArrays` batch. Games
+  written against the buffer API now run under both runtimes unchanged, and
+  LOVE-side throughput gets the batched path instead of per-sprite
+  `love.graphics.draw` calls.
+
+## v2.2.0 - December 05, 2026
 
 Fixes:
 

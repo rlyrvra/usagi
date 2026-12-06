@@ -280,7 +280,9 @@ impl Build {
         msvcbuild.arg("static");
 
         let cl = cc::windows_registry::find_tool(target, "cl.exe").expect("failed to find cl");
-        for (k, v) in cl.env() {
+        // get_envs() is the non-deprecated accessor for the same pairs
+        // env() materialized (cc 1.x); each entry is (&OsStr, &OsStr).
+        for (k, v) in cl.get_envs() {
             msvcbuild.env(k, v);
         }
 

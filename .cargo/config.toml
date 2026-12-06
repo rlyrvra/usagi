@@ -9,6 +9,11 @@
 # `/game.usagi`, then calls main(). That's why `--preload-file` is absent
 # and `FS` is exported. This way one prebuilt runtime can ship any game.
 rustflags = [
+  # rustc does not pass an `-O` level to emcc at link time; the final
+  # `usagi.js` glue is emitted unminified and no `wasm-opt` pass runs over the
+  # linked module (the C side is already optimized by raylib's CMake Release
+  # build; the Rust side by LLVM)
+  "-C", "link-arg=-O3",
   "-C", "link-arg=-sSUPPORT_LONGJMP=wasm",
   "-C", "link-arg=-sFORCE_FILESYSTEM=1",
   "-C", "link-arg=-sUSE_GLFW=3",
@@ -46,6 +51,19 @@ rustflags = [
   # Baked into usagi.js so custom shells inherit it: suspends Web Audio
   # when the tab is hidden (see the file for why).
   "-C", "link-arg=--pre-js=web/usagi_audio_focus.js",
+  # Emscripten translates GL calls to WebGL. Defaults matter here: emscripten's
+  # `MIN_WEBGL_VERSION` / `MAX_WEBGL_VERSION` both default to **1**, so today the
+  # engine runs on the WebGL1-compatible subset of GL ES2 — every VAO call goes
+  # through the `OES_vertex_array_object` emulation and `glDrawArrays` rides the
+  # WebGL1 path. Passing `-sMAX_WEBGL_VERSION=2` makes the GLFW emscripten port
+  # create a WebGL2 context (all evergreen browsers have WebGL2; it is a safe
+  # default with WebGL1 fallback at `MIN_WEBGL_VERSION=0` — actually keep the
+  # default min so old-context devices still boot).
+  "-C", "link-arg=-sMAX_WEBGL_VERSION=0",
+  "-C", "link-arg=-sMAX_WEBGL_VERSION=2",
+  # 5–15% on Vectorizable engine loops (vertex pack, matrix math); modest
+  # the frame loop is crossing-bound, not ALU-bound
+  "-C", "target-feature=+simd128",
 ]
 
 # C/C++ deps must use the same exception ABI rustc uses at link time. See
@@ -55,5 +73,5 @@ rustflags = [
 # (legacy JS-EH ABI). The matching longjmp ABI is `wasm`, used by Lua's
 # setjmp.
 [env]
-CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
-CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
+CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128"
+CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128"

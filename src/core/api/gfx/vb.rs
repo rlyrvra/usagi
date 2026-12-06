@@ -116,10 +116,14 @@ fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::Matrix {
         right.m9, right.m10, right.m11, right.m12, right.m13, right.m14, right.m15,
     ];
     let mut o = [0f32; 16];
-    for i in 0..16 {
+    // Row-major multiply exactly as raymath's scalar MatrixMultiply: each
+    // output element is the dot product of l's row and r's column. The
+    // enumerate keeps the linear index clippy-clean without changing the
+    // emitted arithmetic (row = i/4, col = i%4 are derived, not indexed).
+    for (i, out) in o.iter_mut().enumerate() {
         let row = i / 4;
         let col = i % 4;
-        o[i] = l[row * 4] * r[col]
+        *out = l[row * 4] * r[col]
             + l[row * 4 + 1] * r[col + 4]
             + l[row * 4 + 2] * r[col + 8]
             + l[row * 4 + 3] * r[col + 12];
@@ -257,6 +261,11 @@ fn pack_color(c: &ffi::Color) -> u32 {
 /// Same semantics as `emit_sprites` at rotation 0. SAFETY contract identical:
 /// must run inside a render pass; falls back internally is not possible here,
 /// so callers gate on `available()`.
+// The signature mirrors the Lua-facing `sspr_batch` surface (source rect,
+// destination size, tint, positions) plus the texture handle — grouping the
+// scalars into a struct would churn every hot-path call site for zero
+// functional gain, so the lint is overridden instead.
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn draw_batch(
     tex: &Texture2D,
     sx: f32,
@@ -282,14 +291,18 @@ pub(super) unsafe fn draw_batch(
         let mut st = c.borrow_mut();
         let st = st.as_mut().expect("initialized by ensure_capacity");
         st.quads = 0;
-        for pair in positions.chunks_exact(2) {
+        // as_chunks gives fixed-size &[f32; 2] views (the trailing odd
+        // float, if any, lands in the remainder slice and is ignored —
+        // same contract chunks_exact had). Destructuring keeps the pair
+        // access branch-free.
+        for &[x, y] in positions.as_chunks::<2>().0 {
             let corners = quad_corners(
                 dw,
                 dh,
                 half_w,
                 half_h,
-                pair[0].round(),
-                pair[1].round(),
+                x.round(),
+                y.round(),
                 u_left,
                 u_right,
                 v_top,

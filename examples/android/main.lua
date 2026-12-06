@@ -1,9 +1,14 @@
--- main.lua (v1.1) — usagi Android API probe
+-- main.lua (v1.2) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
 -- the log. Purpose: when a flavor or device misbehaves, this example answers
 -- "exactly which API call went wrong" instead of "somewhere in _init".
+--
+-- v1.2 adds the LuaJIT FFI draw-buffer family (gfx.buffer / gfx.buffer_addr /
+-- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf): PASS with a real FFI fill
+-- under the luajit flavor, SKIP rows on lua55 so the row list stays
+-- identical across flavors.
 --
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
@@ -704,6 +709,58 @@ local function run_draw_probes()
       false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
     return true
   end)
+
+  -- LuaJIT-flavor FFI draw buffers (v2.2 meta/gfx.lua). Registered only
+  -- under the luajit feature (buffer.rs), so on lua55 these four rows
+  -- SKIP instead of FAILing — keeps the row list identical across
+  -- flavors for side-by-side device screenshots.
+  if gfx.buffer == nil then
+    skip("draw", "gfx.buffer/buffer_addr", "LuaJIT-only FFI API; absent on lua55")
+    skip("draw", "gfx.sspr_batch_buf", "LuaJIT-only FFI API; absent on lua55")
+    skip("draw", "gfx.img_sspr_batch_buf", "LuaJIT-only FFI API; absent on lua55")
+  else
+    probe("draw", "gfx.buffer/buffer_addr", function()
+      -- Capacity is in f32 slots (2 per sprite) and fixed for the
+      -- buffer's lifetime — that is the contract the FFI pointer cache
+      -- in games relies on, so assert address stability here.
+      local buf = gfx.buffer(16)
+      if type(buf) ~= "userdata" then
+        return false, "not userdata"
+      end
+      local addr = gfx.buffer_addr(buf)
+      if type(addr) ~= "number" or addr <= 0 then
+        return false, "addr " .. tostring(addr)
+      end
+      if gfx.buffer_addr(buf) ~= addr then
+        return false, "addr not stable"
+      end
+      return true, ("%d slots @0x%x"):format(buf:cap(), addr)
+    end)
+    probe("draw", "gfx.sspr_batch_buf", function()
+      -- Fill x, y pairs through the FFI exactly like examples/bunnymark,
+      -- then draw through the zero-crossing path.
+      if ffi == nil then
+        return false, "gfx.buffer exists but ffi missing"
+      end
+      local buf = gfx.buffer(8)
+      local p = ffi.cast("float*", gfx.buffer_addr(buf))
+      p[0], p[1] = 140, 140
+      p[2], p[3] = 180, 140
+      gfx.sspr_batch_buf(buf, 2, 0, 0, 16, 16, 16, 16,
+        false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
+      return true
+    end)
+    probe("draw", "gfx.img_sspr_batch_buf", function()
+      -- Same buffer reused at a fresh slot: count=1 consumes 2 slots,
+      -- trailing transform args required (same shift as img_sspr_batch).
+      local buf = gfx.buffer(8)
+      local p = ffi.cast("float*", gfx.buffer_addr(buf))
+      p[0], p[1] = 8, 240
+      gfx.img_sspr_batch_buf("probe", buf, 1, 0, 0, 16, 16, 32, 24,
+        false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
+      return true
+    end)
+  end
   probe("draw", "gfx.get_img_px", function()
     -- probe.png is fully opaque at (0,0); still tolerate nil for assets
     -- with transparent corners.

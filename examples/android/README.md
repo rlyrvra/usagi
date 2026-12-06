@@ -11,7 +11,7 @@ which API call is broken on this device/flavor" with one install, instead of
 | --- | --- |
 | init | `usagi.GAME_W/GAME_H/SPRITE_SIZE/PLATFORM/IS_DEV/IS_RELEASE/elapsed`, `usagi.measure_text`, `usagi.dump`, **`usagi.save` → `usagi.load` round-trip** (the Android data-dir probe), `usagi.to_json`, `usagi.read_json`, `usagi.read_text`, `usagi.menu_item`, `usagi.clear_menu_items`, `usagi.toggle_fullscreen`, `usagi.is_fullscreen`, `sfx.play/play_ex/stop/stop_all/is_playing`, `music.loop/mutate/play_ex/stop`, the whole `util` math kit incl. `util.ease.*` |
 | update | every `input.*` read (actions, mouse, keys, touch, mapping/source, cursor visibility), `effect.hitstop/screen_shake/flash/slow_mo/stop` |
-| draw | every `gfx.*` primitive, batch, extended, image, palette-swap variant, pixel reads, and `gfx.shader_set("probe")` + `gfx.shader_uniform` |
+| draw | every `gfx.*` primitive, batch, extended, image, palette-swap variant, pixel reads, the **LuaJIT FFI draw-buffer family** (`gfx.buffer` / `gfx.buffer_addr` / `gfx.sspr_batch_buf` / `gfx.img_sspr_batch_buf` — SKIP rows on the lua55 flavor), and `gfx.shader_set("probe")` + `gfx.shader_uniform` |
 
 `usagi.quit` is intentionally never called (it ends the app).
 

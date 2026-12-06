@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.6)
+-- usagi_shim.lua (v2.7)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -37,6 +37,7 @@ end
 --   gfx text
 --   gfx sprites
 --   gfx named images
+--   gfx LuaJIT FFI draw buffers
 --   gfx pixel readback
 --   gfx shaders
 -- input .................. (see "input" section)
@@ -934,6 +935,139 @@ function gfx.img_swapped(name, x, y, swaps, alpha)
   if not img then return end
   love.graphics.setColor(1, 1, 1, alpha or 1.0)
   love.graphics.draw(img, snap(x), snap(y))
+end
+
+-- --- LuaJIT FFI draw buffers (v2.7) ---
+
+-- The engine's LuaJIT flavor registers gfx.buffer / gfx.buffer_addr /
+-- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf (core/api/gfx/buffer.rs): the
+-- engine owns a pinned f32 buffer, hands its address to Lua once, and game
+-- code fills it via ffi.cast("float*", gfx.buffer_addr(buf)) with plain
+-- JIT-compiled stores — zero engine crossings per sprite. This section
+-- mirrors that family so the same game code runs under Love unchanged:
+-- buffers are LuaJIT FFI float arrays and the *_batch_buf calls draw
+-- through one reused love.graphics.SpriteBatch per texture (Love's
+-- closest equivalent of the engine's single-glDrawArrays batch).
+--
+-- Contract parity with the engine:
+-- - gfx.buffer(n) reserves n f32 slots (2 per sprite); capacity is fixed
+--   for the buffer's lifetime, so a cached float* never dangles.
+-- - count sprites consume 2*count slots starting at slot 0; a count that
+--   exceeds capacity errors before any draw, like buffer.rs does.
+-- - flip/rotation/tint/alpha semantics match gfx.sspr_batch above.
+
+local ffi_available = ffi ~= nil
+
+if ffi_available then
+  local buf_meta = {}
+
+  function buf_meta.addr(buf)
+    return tonumber(ffi.cast("intptr_t", buf._data))
+  end
+
+  function buf_meta.cap(buf)
+    return buf._cap
+  end
+
+  function gfx.buffer(capacity)
+    capacity = math.floor(capacity or 0)
+    if capacity < 0 then
+      error("gfx.buffer: capacity must be >= 0", 2)
+    end
+    return setmetatable({ _data = ffi.new("float[?]", capacity), _cap = capacity }, buf_meta)
+  end
+
+  function gfx.buffer_addr(buf)
+    if type(buf) ~= "table" or buf._data == nil then
+      error("gfx.buffer_addr: expected a buffer from gfx.buffer", 2)
+    end
+    return tonumber(ffi.cast("intptr_t", buf._data))
+  end
+
+  -- One SpriteBatch per texture, sized to the largest fill seen so far and
+  -- reused across frames (batch:clear() per frame; a bigger fill than the
+  -- cached capacity recreates it once). This keeps the steady state
+  -- allocation-free, matching the engine's persistent vertex buffer.
+  local buffer_batch_cache = {}
+
+  local function batch_for(img, max_sprites)
+    local entry = buffer_batch_cache[img]
+    if entry == nil or entry.cap < max_sprites then
+      entry = {
+        batch = love.graphics.newSpriteBatch(img, max_sprites, "dynamic"),
+        cap = max_sprites,
+      }
+      buffer_batch_cache[img] = entry
+    end
+    return entry.batch
+  end
+
+  local function validate_buf(fn_name, buf, count)
+    if type(buf) ~= "table" or buf._data == nil then
+      error(fn_name .. ": expected a buffer from gfx.buffer", 3)
+    end
+    count = math.floor(count or 0)
+    if count < 0 then
+      error(fn_name .. ": count must be a finite number >= 0", 3)
+    end
+    if count * 2 > buf._cap then
+      error(("%s: %d sprites exceed the buffer capacity of %d sprites")
+        :format(fn_name, count, buf._cap / 2), 3)
+    end
+    return count
+  end
+
+  function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
+                              flip_x, flip_y, rotation, tint, alpha)
+    local img = load_sprites()
+    if not img then return end
+    count = validate_buf("gfx.sspr_batch_buf", buf, count)
+    if count == 0 then return end
+    local q = love.graphics.newQuad(sx, sy, sw, sh,
+      img:getWidth(), img:getHeight())
+    set_color(tint, alpha)
+    local scale_x = (dw / sw) * (flip_x and -1 or 1)
+    local scale_y = (dh / sh) * (flip_y and -1 or 1)
+    local ox, oy = sw / 2, sh / 2
+    local half_w, half_h = dw / 2, dh / 2
+    local rot = rotation or 0
+    local p = ffi.cast("const float*", buf._data)
+    local batch = batch_for(img, count)
+    batch:clear()
+    for i = 0, count - 1 do
+      local x, y = p[2 * i], p[2 * i + 1]
+      batch:add(q, snap(x + half_w), snap(y + half_h),
+        rot, scale_x, scale_y, ox, oy)
+    end
+    batch:flush()
+    love.graphics.draw(batch)
+  end
+
+  function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
+                                  flip_x, flip_y, rotation, tint, alpha)
+    local img = load_img(name)
+    if not img then return end
+    count = validate_buf("gfx.img_sspr_batch_buf", buf, count)
+    if count == 0 then return end
+    local q = love.graphics.newQuad(sx, sy, sw, sh,
+      img:getWidth(), img:getHeight())
+    set_color(tint, alpha)
+    local scale_x = (dw / sw) * (flip_x and -1 or 1)
+    local scale_y = (dh / sh) * (flip_y and -1 or 1)
+    local ox, oy = sw / 2, sh / 2
+    local half_w, half_h = dw / 2, dh / 2
+    local rot = rotation or 0
+    local p = ffi.cast("const float*", buf._data)
+    local batch = batch_for(img, count)
+    batch:clear()
+    for i = 0, count - 1 do
+      local x, y = p[2 * i], p[2 * i + 1]
+      batch:add(q, snap(x + half_w), snap(y + half_h),
+        rot, scale_x, scale_y, ox, oy)
+    end
+    batch:flush()
+    love.graphics.draw(batch)
+  end
 end
 
 function gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
