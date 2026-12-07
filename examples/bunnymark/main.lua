@@ -4,16 +4,21 @@
 -- bunnymark: stress test for sprite throughput. Spawn batches of bunnies
 -- (sprite 1 from sprites.png) that fall and bounce, watch the framerate
 -- dive. Adapted from the Playdate SDK bunnymark. Doubles as a subjective
--- testing ground for batched draw paths: on LuaJIT the field is fed
--- through the FFI draw buffer (gfx.buffer + gfx.sspr_batch_buf); on lua55
--- or when USE_FFI is false it goes through the table-backed gfx.sspr_batch.
+-- testing ground for batched draw paths:
+--   LuaJIT  -> FFI stores into gfx.buffer, gfx.sspr_batch_buf
+--   lua55   -> string.pack blob into gfx.buffer via buf:pack,
+--              gfx.sspr_batch_buf
+--   no buf  -> flat positions table, gfx.sspr_batch
+-- buf:put (one crossing per sprite) turned out slower than the table path
+-- on lua55; buf:pack is the bulk analog. Set USE_FFI = false on LuaJIT to
+-- compare against the pack fill.
 --
 -- Controls:
 --   left/right       move the spawner crosshair
 --   btn1 (Z / pad-A) spawn a batch  (held)
 --   btn2 (X / pad-B) remove a batch (held)
 
--- Set false to force the table path on LuaJIT and compare.
+-- Set false to force the pack fill on LuaJIT and compare.
 local USE_FFI = true
 
 local SPAWN_Y = 16
@@ -21,6 +26,12 @@ local SPAWNER_SPEED = 240 -- px/s, dpad slide rate
 local BATCH_SIZE = 15000
 local MAX_BUNNIES = 600000 -- FFI buffer capacity bound (40 batches)
 local BTN_COOLDOWN = 0.13 -- seconds between spawn ticks while held
+
+-- string.pack takes its values as varargs; a chunk keeps the arg count well
+-- under the Lua stack limit (~1M slots) while still collapsing the field
+-- into ~60 crossings' worth of calls per frame instead of 600k.
+local PACK_CHUNK = 10000
+local PACK_FMT = "<" .. ("f"):rep(PACK_CHUNK * 2)
 
 -- Physics: per-second units; original Playdate code was per-frame at 60fps.
 local GRAVITY = 1800
@@ -70,23 +81,34 @@ function _init()
     cooldown = 0,
     bound_r = usagi.GAME_W - usagi.SPRITE_SIZE,
     bound_b = usagi.GAME_H - usagi.SPRITE_SIZE,
+    fps = 0, -- EMA of 1/dt, updated in _update
   }
   -- Probe here, not at file scope: gfx is populated by the engine before
   -- _init runs, and LuaJIT-ness is gated on `ffi`. The old file-scope
   -- `gfx.buffer ~= nil` check never flipped on for either reason.
-  State.use_ffi = USE_FFI and ffi ~= nil and gfx.buffer ~= nil
-  if State.use_ffi then
+  State.use_buf = gfx.buffer ~= nil
+  if State.use_buf then
     -- Capacity is fixed for the buffer's lifetime, so the pointer caches.
     State.buf = gfx.buffer(MAX_BUNNIES * 2)
-    State.ptr = ffi.cast("float*", gfx.buffer_addr(State.buf))
+    if USE_FFI and ffi ~= nil then
+      State.ptr = ffi.cast("float*", gfx.buffer_addr(State.buf))
+      State.mode = "FFI"
+    else
+      State.positions = {} -- flat f32-pair build table for buf:pack
+      State.chunks = {}    -- reused per-frame string.pack chunk list
+      State.mode = "pack"
+    end
   else
     -- Persistent flat {x1, y1, x2, y2, ...} for gfx.sspr_batch.
     State.positions = {}
+    State.mode = "table"
   end
   spawn_batch()
 end
 
 function _update(dt)
+  if dt > 0 then State.fps = State.fps + (1 / dt - State.fps) * 0.1 end
+
   -- Slide spawner with left/right.
   local dx = 0
   if input.held(input.LEFT) then dx = dx - SPAWNER_SPEED * dt end
@@ -158,15 +180,38 @@ function _draw(_)
   local n = State.count
   local floor = math.floor
 
-  if State.use_ffi then
-    -- Zero-crossing path: JIT-compiled stores into engine memory, one
-    -- gfx.sspr_batch_buf crossing for the whole field.
-    local p = State.ptr
-    for i = 1, n do
-      local b = bs[i]
-      local k = (i - 1) * 2
-      p[k] = floor(b.x)
-      p[k + 1] = floor(b.y)
+  if State.use_buf then
+    if State.mode == "FFI" then
+      -- FFI path: JIT-compiled stores straight into engine memory.
+      local p = State.ptr
+      for i = 1, n do
+        local b = bs[i]
+        local k = (i - 1) * 2
+        p[k] = floor(b.x)
+        p[k + 1] = floor(b.y)
+      end
+    else -- "pack"
+      -- buf:pack path: build f32 pairs in the flat table, string.pack in
+      -- chunks, concat, one buf:pack crossing for the whole field. No
+      -- per-sprite engine crossings, no stale-tail clear (explicit bounds).
+      local parts = State.positions
+      for i = 1, n do
+        local b = bs[i]
+        local k = i * 2 - 1
+        parts[k] = floor(b.x)
+        parts[k + 1] = floor(b.y)
+      end
+      local chunks, ci = State.chunks, 0
+      for i = 1, n, PACK_CHUNK do
+        local j = i + PACK_CHUNK - 1
+        if j > n then j = n end
+        local cnt = j - i + 1
+        ci = ci + 1
+        chunks[ci] = string.pack(
+          cnt == PACK_CHUNK and PACK_FMT or "<" .. ("f"):rep(cnt * 2),
+          table.unpack(parts, (i - 1) * 2 + 1, j * 2))
+      end
+      State.buf:put(table.concat(chunks, "", 1, ci))
     end
     if n > 0 then
       gfx.sspr_batch_buf(State.buf, n, SPRITE_SX, SPRITE_SY, S, S, S, S,
@@ -174,7 +219,7 @@ function _draw(_)
     end
   else
     -- Table path: refill the first n pairs, clear any stale tail left
-    -- over from a previous, larger frame.
+    -- over from a previous, larger frame (sspr_batch reads by #positions).
     local positions = State.positions
     for i = 1, n do
       local b = bs[i]
@@ -204,7 +249,8 @@ function _draw(_)
     { 0, usagi.GAME_H - 14, 100, 14, gfx.COLOR_WHITE },
   })
   gfx.texts({
-    { "Bunnies: " .. n .. (State.use_ffi and " (FFI)" or " (table)"),
+    { "Bunnies: " .. n .. " (" .. State.mode .. ") | "
+        .. floor(State.fps) .. " fps",
       4, usagi.GAME_H - 12, gfx.COLOR_BLACK },
   })
 end
