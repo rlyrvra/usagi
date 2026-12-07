@@ -604,18 +604,22 @@ function gfx.shader_uniform(name, value) end
 
 ---LuaJIT only. Allocates an engine-owned flat `f32` draw buffer of
 ---`capacity` slots (two slots per sprite: x, y). The capacity is fixed
----for the buffer's lifetime, so the address handed out by
----`gfx.buffer_addr` (or `buf:addr()`) never dangles — cache it once and
----cast it with LuaJIT FFI: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`.
+---and the buffer is pinned for the session (v2.2.3), so the pointer
+---handed out by `gfx.buffer_addr` (or `buf:addr()`) never dangles — even
+---if the game drops its Lua reference. Cache it once and cast it with
+---LuaJIT FFI: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`.
 ---Writing `p[k] = v` from LuaJIT is a plain JIT-compiled store with zero
 ---engine crossings; feed the buffer to `gfx.sspr_batch_buf` to draw it.
 ---@param capacity integer  f32 slot count (2 per sprite)
 function gfx.buffer(capacity) end
 
----LuaJIT only. Returns the raw address of a `gfx.buffer` allocation as a
----number, for `ffi.cast("float*", addr)`. Same as calling `buf:addr()`.
+---LuaJIT only. Returns a pointer handle to a `gfx.buffer` allocation, for
+---`ffi.cast("float*", addr)`. Same as calling `buf:addr()`. v2.2.3: this is
+---a lightuserdata (type "userdata"), not a number — the pointer travels in
+---LuaJIT's full 64-bit slot and `ffi.cast` moves it verbatim, so it can
+---never be truncated the way a Lua number (double) would above 2^53.
 ---@param buf userdata  a buffer from `gfx.buffer`
----@return number
+---@return userdata
 function gfx.buffer_addr(buf) end
 
 ---LuaJIT only. Draws `count` sprites from a `gfx.buffer` (x, y pairs

@@ -1,4 +1,4 @@
--- main.lua (v1.2) — usagi Android API probe
+-- main.lua (v1.3) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -9,6 +9,11 @@
 -- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf): PASS with a real FFI fill
 -- under the luajit flavor, SKIP rows on lua55 so the row list stays
 -- identical across flavors.
+--
+-- v1.3 tracks the v2.2.3 buffer_addr change: it now returns a
+-- lightuserdata (type "userdata"), not a number — the pointer never
+-- round-trips through a Lua number, and buffers are pinned for the
+-- session so a cached float* can never dangle.
 --
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
@@ -710,10 +715,15 @@ local function run_draw_probes()
     return true
   end)
 
-  -- LuaJIT-flavor FFI draw buffers (v2.2 meta/gfx.lua). Registered only
+  -- LuaJIT-flavor FFI draw buffers (v2.3 meta/gfx.lua). Registered only
   -- under the luajit feature (buffer.rs), so on lua55 these four rows
   -- SKIP instead of FAILing — keeps the row list identical across
   -- flavors for side-by-side device screenshots.
+  --
+  -- v2.2.3: buffer_addr returns a lightuserdata (the pointer travels in
+  -- LuaJIT's full 64-bit slot; ffi.cast moves it verbatim — no double
+  -- round-trip), and buffers are pinned for the session, so a cached
+  -- float* can never dangle.
   if gfx.buffer == nil then
     skip("draw", "gfx.buffer/buffer_addr", "LuaJIT-only FFI API; absent on lua55")
     skip("draw", "gfx.sspr_batch_buf", "LuaJIT-only FFI API; absent on lua55")
@@ -728,17 +738,22 @@ local function run_draw_probes()
         return false, "not userdata"
       end
       local addr = gfx.buffer_addr(buf)
-      if type(addr) ~= "number" or addr <= 0 then
-        return false, "addr " .. tostring(addr)
+      -- lightuserdata: type() reads "userdata" (not cdata), so the type
+      -- check also catches a regression back to a plain number.
+      if type(addr) ~= "userdata" then
+        return false, "addr type " .. type(addr)
       end
       if gfx.buffer_addr(buf) ~= addr then
         return false, "addr not stable"
       end
-      return true, ("%d slots @0x%x"):format(buf:cap(), addr)
+      -- tostring(lightuserdata) embeds the pointer, e.g.
+      -- "userdata: 0x00007b2a..." — good crash-diagnostic detail.
+      return true, ("%d slots @ %s"):format(buf:cap(), tostring(addr))
     end)
     probe("draw", "gfx.sspr_batch_buf", function()
       -- Fill x, y pairs through the FFI exactly like examples/bunnymark,
-      -- then draw through the zero-crossing path.
+      -- then draw through the zero-crossing path. ffi.cast accepts the
+      -- lightuserdata directly.
       if ffi == nil then
         return false, "gfx.buffer exists but ffi missing"
       end

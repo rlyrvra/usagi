@@ -128,14 +128,14 @@ static LJ_NORET LJ_NOINLINE void mcode_protfail(jit_State *J)
 
 #if LJ_TARGET_WINDOWS
 
-#define MCPROT_RW	PAGE_READWRITE
-#define MCPROT_RX	PAGE_EXECUTE_READ
-#define MCPROT_RWX	PAGE_EXECUTE_READWRITE
+#define MCPROT_RW       PAGE_READWRITE
+#define MCPROT_RX       PAGE_EXECUTE_READ
+#define MCPROT_RWX      PAGE_EXECUTE_READWRITE
 
 static void *mcode_alloc_at(uintptr_t hint, size_t sz, DWORD prot)
 {
   return LJ_WIN_VALLOC((void *)hint, sz,
-		       MEM_RESERVE|MEM_COMMIT|MEM_TOP_DOWN, prot);
+                       MEM_RESERVE|MEM_COMMIT|MEM_TOP_DOWN, prot);
 }
 
 static void mcode_free(void *p, size_t sz)
@@ -159,26 +159,26 @@ static void mcode_setprot(jit_State *J, void *p, size_t sz, DWORD prot)
 #include <sys/mman.h>
 
 #ifndef MAP_ANONYMOUS
-#define MAP_ANONYMOUS	MAP_ANON
+#define MAP_ANONYMOUS   MAP_ANON
 #endif
 
 /* Check for macOS hardened runtime. */
 #if defined(LUAJIT_ENABLE_OSX_HRT) && LUAJIT_SECURITY_MCODE != 0 && defined(MAP_JIT) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 110000
 #include <pthread.h>
-#define MCMAP_CREATE	MAP_JIT
+#define MCMAP_CREATE    MAP_JIT
 #else
-#define MCMAP_CREATE	0
+#define MCMAP_CREATE    0
 #endif
 
-#define MCPROT_RW	(PROT_READ|PROT_WRITE)
-#define MCPROT_RX	(PROT_READ|PROT_EXEC)
-#define MCPROT_RWX	(PROT_READ|PROT_WRITE|PROT_EXEC)
+#define MCPROT_RW       (PROT_READ|PROT_WRITE)
+#define MCPROT_RX       (PROT_READ|PROT_EXEC)
+#define MCPROT_RWX      (PROT_READ|PROT_WRITE|PROT_EXEC)
 #ifdef PROT_MPROTECT
-#define MCPROT_CREATE	(PROT_MPROTECT(MCPROT_RWX))
+#define MCPROT_CREATE   (PROT_MPROTECT(MCPROT_RWX))
 #elif MCMAP_CREATE
-#define MCPROT_CREATE	PROT_EXEC
+#define MCPROT_CREATE   PROT_EXEC
 #else
-#define MCPROT_CREATE	0
+#define MCPROT_CREATE   0
 #endif
 
 static void *mcode_alloc_at(uintptr_t hint, size_t sz, int prot)
@@ -257,7 +257,7 @@ static void *mcode_alloc_at_TEST(jit_State *J, uintptr_t hint, size_t sz, int pr
   }
   return mcode_alloc_at(hint, sz, prot);
 }
-#define mcode_alloc_at(hint, sz, prot)	mcode_alloc_at_TEST(J, hint, sz, prot)
+#define mcode_alloc_at(hint, sz, prot)  mcode_alloc_at_TEST(J, hint, sz, prot)
 #endif
 
 /* -- MCode area protection ----------------------------------------------- */
@@ -276,8 +276,8 @@ static void *mcode_alloc_at_TEST(jit_State *J, uintptr_t hint, size_t sz, int pr
 ** any *other* flaw in your C application logic, then any RWX memory pages
 ** simplify writing an exploit considerably.
 */
-#define MCPROT_GEN	MCPROT_RWX
-#define MCPROT_RUN	MCPROT_RWX
+#define MCPROT_GEN      MCPROT_RWX
+#define MCPROT_RUN      MCPROT_RWX
 
 static void mcode_protect(jit_State *J, int prot)
 {
@@ -294,8 +294,8 @@ static void mcode_protect(jit_State *J, int prot)
 ** The current memory area is marked read-write (but NOT executable) only
 ** during the short time window while the assembler generates machine code.
 */
-#define MCPROT_GEN	MCPROT_RW
-#define MCPROT_RUN	MCPROT_RX
+#define MCPROT_GEN      MCPROT_RW
+#define MCPROT_RUN      MCPROT_RX
 
 /* Change protection of MCode area. */
 static void mcode_protect(jit_State *J, int prot)
@@ -312,7 +312,7 @@ static void mcode_protect(jit_State *J, int prot)
 
 #ifdef LJ_TARGET_JUMPRANGE
 
-#define MCODE_RANGE64	((1u << LJ_TARGET_JUMPRANGE) - 0x10000u)
+#define MCODE_RANGE64   ((1u << LJ_TARGET_JUMPRANGE) - 0x10000u)
 
 /* Set a memory range for mcode allocation with addr in the middle. */
 static void mcode_setrange(jit_State *J, uintptr_t addr)
@@ -346,7 +346,11 @@ static void *mcode_alloc(jit_State *J, size_t sz)
   uintptr_t hint;
   int i = 0, j;
   if (!J->mcmin)  /* Place initial range near the interpreter code. */
+#if LJ_TARGET_OSX
+    goto newrange;  /* But macOS doesn't give us enough space there. */
+#else
     mcode_setrange(J, (uintptr_t)(void *)lj_vm_exit_handler);
+#endif
   else if (!J->mcmax)  /* Switch to a new range (already flushed). */
     goto newrange;
   /* First try a contiguous area below the last one (if in range). */
@@ -371,6 +375,14 @@ fail:
   if (!J->mcarea) {  /* Switch to a new range now. */
     void *p;
   newrange:
+#if LJ_TARGET_OSX
+    /* Start at a random address guaranteed to be elsewhere. */
+    hint = ((uintptr_t)(void *)lj_vm_exit_handler & U64x(00000fff,ffff0000)) ^
+           (lj_prng_u64(&J2G(J)->prng) & U64x(000000ff,ffff0000)) ^
+           U64x(00004c4a,00000000);
+    p = mcode_alloc_at(hint, sz, MCPROT_GEN);
+    if (!p)  /* If this fails, then anywhere. */
+#endif
     p = mcode_alloc_at(0, sz, MCPROT_GEN);
     if (p) {
       mcode_setrange(J, (uintptr_t)p + (sz >> 1));
@@ -482,8 +494,8 @@ MCode *lj_mcode_patch(jit_State *J, MCode *ptr, int finish)
       base = (uintptr_t)(((MCLink *)base)->next);
       lj_assertJ(base != 0, "broken MCode area chain");
       if (addr >= base && addr < base + ((MCLink *)base)->size) {
-	mcode_setprot(J, (MCode *)base, ((MCLink *)base)->size, MCPROT_GEN);
-	return (MCode *)base;
+        mcode_setprot(J, (MCode *)base, ((MCLink *)base)->size, MCPROT_GEN);
+        return (MCode *)base;
       }
     }
   }

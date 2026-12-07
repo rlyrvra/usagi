@@ -322,12 +322,9 @@ pub fn clear_boot_error() {
     }
 }
 
-// ---- v1.3: native-fault logging (signal layer) ----------------------------
+// ---- v1.4: native-fault logging (signal layer) ----------------------------
 
 /// Linux open(2) flag values (identical on bionic) for the pre-opened fd.
-/// O_APPEND keeps a later signal write from clobbering a message the panic
-/// hook already put in the file (the SIGABRT that follows a panic lands in
-/// this handler too).
 /// O_APPEND keeps a later signal write from clobbering a message the panic
 /// hook already put in the file (the SIGABRT that follows a panic lands in
 /// this handler too).
@@ -336,15 +333,11 @@ const O_CREAT: i32 = 0o100;
 const O_TRUNC: i32 = 0o1000;
 const O_APPEND: i32 = 0o2000;
 
-/// SIG_DFL — restore the default disposition after logging.
-const SIG_DFL: usize = 0;
-
 unsafe extern "C" {
     /// libc. Only the async-signal-safe subset is called from the handler:
-    /// `write` and `raise`. `open`/`signal` run during installation only.
+    /// `write` and `raise`. `open`/`sigaction` run during installation only.
     fn open(path: *const std::ffi::c_char, flags: i32, ...) -> i32;
     fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
-    fn signal(sig: i32, handler: usize) -> usize;
     fn raise(sig: i32) -> i32;
 }
 
@@ -360,11 +353,12 @@ fn signal_name(sig: i32) -> &'static str {
     }
 }
 
-/// Installs the native-fault logger (v1.3).
+/// Installs the native-fault logger (v1.4).
 ///
 /// Pre-opens `<data>/error.txt` and hooks SIGSEGV/SIGBUS/SIGILL/SIGFPE/
-/// SIGABRT. The handler writes `signal <n> (<name>)` through the pre-opened
-/// fd with async-signal-safe `write(2)` — no allocation, no locks, no
+/// SIGABRT through `sigaction(SA_SIGINFO)`. The handler writes
+/// `signal <n> (<name>) pc=0x... fault=0x...` through the pre-opened fd
+/// with async-signal-safe `write(2)` — no allocation, no locks, no
 /// unwinding — then restores SIG_DFL and re-raises so the system's
 /// tombstone flow still reports the crash normally. Called from
 /// `run_android` right after the data path is captured; the fd is closed
@@ -376,6 +370,12 @@ fn signal_name(sig: i32) -> &'static str {
 /// other diagnostic layers write — SIGSEGV there means "native, not
 /// engine"; SIGABRT there means a Rust panic aborted (whose message the
 /// hook wrote to the same file just before).
+///
+/// v1.4 adds `pc` (faulting instruction) and `fault` (the address the
+/// kernel reports in `siginfo.si_addr`) — the two numbers that turn
+/// "signal 11 SIGSEGV" into "SIGSEGV reading 0x0 from a JIT'd Lua store"
+/// vs "SIGSEGV at pc near the VM entry" — without needing a debugger or
+/// the OEM tombstone pipeline.
 pub fn install_signal_logger() {
     let Some(root) = data_path() else {
         return;
@@ -398,17 +398,97 @@ pub fn install_signal_logger() {
     }
     SIGNAL_FD.store(fd, Ordering::Relaxed);
     for sig in [4, 6, 7, 8, 11] {
-        unsafe { signal(sig, native_signal_handler as *const () as usize) };
+        // bionic's sigaction: sa_flags first, then the handler union, mask,
+        // restorer. libc models that layout; zeroed = empty mask, so the
+        // blocking semantics match the signal() call this replaces.
+        let act = libc::sigaction {
+            sa_flags: libc::SA_SIGINFO,
+            // Function pointers must go through *const () before usize on
+            // newer rustc (function_casts_as_integer lint).
+            sa_sigaction: native_signal_handler as *const () as usize,
+            sa_mask: unsafe { std::mem::zeroed() },
+            sa_restorer: None,
+        };
+        unsafe { libc::sigaction(sig, &act, std::ptr::null_mut()) };
     }
+}
+
+/// `(pc, fault address)` out of the SA_SIGINFO ucontext, per arch. Plain
+/// field loads off the kernel-provided frame — safe inside a handler.
+/// - aarch64 / arm: `mcontext_t.pc` (or `arm_pc`) + `mcontext_t.fault_address`
+///   (bionic models the kernel's sigcontext 1:1; glibc names match).
+/// - x86_64 (emulator): `gregs[REG_RIP]` + `gregs[REG_CR2]`.
+#[inline]
+fn fault_regs(uctx: *mut std::ffi::c_void) -> (usize, usize) {
+    if uctx.is_null() {
+        return (0, 0);
+    }
+    let uc = unsafe { &*(uctx as *const libc::ucontext_t) };
+    #[cfg(target_arch = "aarch64")]
+    {
+        (
+            uc.uc_mcontext.pc as usize,
+            uc.uc_mcontext.fault_address as usize,
+        )
+    }
+    #[cfg(target_arch = "arm")]
+    {
+        (
+            uc.uc_mcontext.arm_pc as usize,
+            uc.uc_mcontext.fault_address as usize,
+        )
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        (
+            uc.uc_mcontext.gregs[libc::REG_RIP as usize] as usize,
+            uc.uc_mcontext.gregs[libc::REG_CR2 as usize] as usize,
+        )
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "x86_64")))]
+    {
+        let _ = uc;
+        (0, 0)
+    }
+}
+
+/// Appends `0x...` for `v` into `buf` at `used`; returns the new offset.
+fn append_hex(buf: &mut [u8], mut used: usize, mut v: usize) -> usize {
+    buf[used] = b'0';
+    buf[used + 1] = b'x';
+    used += 2;
+    let mut digits = [0u8; 16];
+    let mut n = 0;
+    loop {
+        digits[n] = b"0123456789abcdef"[v & 0xf];
+        v >>= 4;
+        n += 1;
+        if v == 0 || n == digits.len() {
+            break;
+        }
+    }
+    for d in digits[..n].iter().rev() {
+        if used >= buf.len() {
+            break;
+        }
+        buf[used] = *d;
+        used += 1;
+    }
+    used
 }
 
 /// The handler itself. Signal-safe by construction: it calls only `write`
 /// and `raise`, touches only the pre-opened fd, a stack buffer, and the
-/// `SIGNAL_FD` atomic, and never allocates.
-extern "C" fn native_signal_handler(sig: i32) {
+/// `SIGNAL_FD` atomic, and never allocates. The SA_SIGINFO ucontext is read
+/// synchronously (register fields of the kernel frame, no libc calls).
+extern "C" fn native_signal_handler(
+    sig: std::os::raw::c_int,
+    _info: *mut libc::siginfo_t,
+    uctx: *mut std::ffi::c_void,
+) {
     // Format by hand: no fmt machinery in a signal handler.
     const PREFIX: &[u8] = b"usagi crash: signal ";
-    let mut buf = [0u8; 96];
+    let mut buf = [0u8; 192];
     buf[..PREFIX.len()].copy_from_slice(PREFIX);
     let mut used = PREFIX.len();
     let mut n = sig;
@@ -438,8 +518,34 @@ extern "C" fn native_signal_handler(sig: i32) {
         buf[used] = *b;
         used += 1;
     }
-    buf[used] = b'\n';
-    used += 1;
+    // v1.4: pc + fault address. For SIGABRT (panic aborts) pc still points
+    // into the aborting code path; the kernel supplies si_addr via ucontext
+    // on the faulting signals.
+    if uctx != std::ptr::null_mut() {
+        const PC_TAG: &[u8] = b" pc=";
+        for b in PC_TAG {
+            if used >= buf.len() - 1 {
+                break;
+            }
+            buf[used] = *b;
+            used += 1;
+        }
+        let (pc, fault) = fault_regs(uctx);
+        used = append_hex(&mut buf, used, pc);
+        const FAULT_TAG: &[u8] = b" fault=";
+        for b in FAULT_TAG {
+            if used >= buf.len() - 1 {
+                break;
+            }
+            buf[used] = *b;
+            used += 1;
+        }
+        used = append_hex(&mut buf, used, fault);
+    }
+    if used < buf.len() {
+        buf[used] = b'\n';
+        used += 1;
+    }
 
     let fd = SIGNAL_FD.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -450,7 +556,7 @@ extern "C" fn native_signal_handler(sig: i32) {
     // Restore the default disposition and re-raise so the crash keeps its
     // normal system-level reporting (tombstone, launcher dialog).
     unsafe {
-        signal(sig, SIG_DFL);
+        libc::signal(sig, libc::SIG_DFL);
         raise(sig);
     }
 }

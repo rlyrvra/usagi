@@ -3,6 +3,67 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.2.3 - December 07, 2026
+
+Fixes:
+
+- **Android 14 LuaJIT SIGSEGV when a game touches the FFI draw-buffer family**
+  (`examples/android` was the only repro: `usagi crash: signal 11 SIGSEGV`
+  in `error.txt`, lua55 clean, Android 13 Go clean, Windows clean, every
+  game that does not use `gfx.buffer*` clean). Three independent layers,
+  because the crash reproduces only on-device and each layer closes one
+  fault class outright:
+
+  1. **The vendored LuaJIT fork moves from snapshot `707c12b` (2026-01-09)
+     to upstream v2.1 head `b82d612f` (2026-11-28)** — ~58 upstream commits
+     the engine was pinned behind, including the fix for the exact commit we
+     were pinned at (`DUALNUM: Improve/fix edge cases of unary minus` was
+     followed five weeks later by `DUALNUM: Fix recording of loops broken by
+     previous change`), plus `ARM64: Fix BC_JFORI on empty FP range`,
+     `x64/ARM64/MIPS64: Fix constant bit shift code generation`, `Fix
+     G->jit_base relocation on stack resize`, and the FFI JIT fixes
+     (`constructor index resolution`, `unsinking of constant-sized VLA/VLS
+     allocation`, `sign-extend negative integers cast to 64 bit pointers`,
+     `widening semantics for 64 bit arithmetic`). The device split matches
+     DUALNUM exactly: x64 Windows ships with DUALNUM off, ARM64 Android
+     with DUALNUM on — the one architecture where the pinned snapshot's
+     known-broken loop recording is live. The fork's `__clear_cache` patch
+     (v2.2.0) is re-applied on the new `lj_mcode.c`; its build script is
+     unchanged. Performance work does not shift: the LuaJIT FFI buffer path
+     still runs the same `lj_ffi` store recording.
+
+  2. **`gfx.buffer_addr` (and `buf:addr()`) return a lightuserdata, not a
+     number** (breaking change — the API is two releases old with no
+     external users). A Lua number is a double: any pointer bit above 2^53
+     silently truncates, MTE/TBI-tagged heap pointers lose their tag byte,
+     and the value rides through LuaJIT's number-handling paths — exactly
+     the code upstream spent 2026 patching. A lightuserdata lives in
+     GC64's full 64-bit slot and `ffi.cast("float*", addr)` moves it
+     verbatim, interpreter and JIT alike. The documented game pattern is
+     unchanged: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`.
+  3. **Buffers are pinned for the session** — `gfx.buffer` anchors the
+     userdata in the Lua registry, so a cached `float*` cannot dangle even
+     if the game drops its last Lua reference mid-frame. Previously the
+     contract ("address valid for the buffer's lifetime") relied on the
+     game keeping the buffer referenced; now the engine enforces it.
+
+  The probe (`examples/android` v1.3), the LuaLS stubs (`meta/gfx.lua`) and
+  the LOVE2D shim (`usagi_shim.lua` v2.8, which returns the `float*` cdata
+  itself instead of `tonumber(ffi.cast("intptr_t", ...))` — same fault
+  class) all track the new return type.
+
+Diagnostics:
+
+- **`error.txt` native-fault lines now carry `pc=` and `fault=`** — the
+  signal logger moved from `signal()` to `sigaction(SA_SIGINFO)` and reads
+  the kernel's ucontext (aarch64 `pc`/`fault_address`, arm `arm_pc`/
+  `fault_address`, x86_64 `gregs[REG_RIP]`/`gregs[REG_CR2]`), hand-formatted
+  into the same async-signal-safe write. "usagi crash: signal 11 SIGSEGV"
+  becomes, for example, `usagi crash: signal 11 SIGSEGV (segmentation
+  fault) pc=0x7b2a1c3d40 fault=0x14` — fault=0x14 is an off-by-20 from nil,
+  fault=0x7b... a wild pointer, and either way the next on-device report
+  self-locates without a tombstone.
+
 ## v2.2.2 - December 07, 2026
 
 Fixes:

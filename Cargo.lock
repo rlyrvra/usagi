@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "luajit-src"
-version = "210.6.6+707c12b"
+version = "210.6.7+b82d612f"
 dependencies = [
  "cc",
  "which",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "usagi"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "apk",
  "cc",
@@ -1980,6 +1980,7 @@ dependencies = [
  "freetype-rs",
  "gif",
  "icns",
+ "libc",
  "mlua",
  "notify-debouncer-mini",
  "png 0.17.16",

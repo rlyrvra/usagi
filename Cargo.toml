@@ -1,7 +1,7 @@
 # Cargo.toml (v2.8)
 [package]
 name = "usagi"
-version = "2.2.2"
+version = "2.2.3"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]
@@ -57,6 +57,14 @@ sola-raylib = { version = "6.4", features = ["noscreenshot"] }
 # target (including wasm). The bake-side encode path is only used by
 # the native `usagi font bake` subcommand.
 png = "0.17"
+
+# Android-only: the native-fault logger (android.rs) reads the kernel's
+# SA_SIGINFO ucontext (mcontext pc / fault_address per arch) through the
+# libc crate's repr-C types — hand-declaring bionic's sigaction (whose
+# field order differs from glibc) is exactly the kind of struct bug this
+# avoids. Already in the tree transitively (mlua); this makes it direct.
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
 
 # Export-only / CLI deps. The wasm runtime never reaches `usagi export`
 # (there's no CLI on web), and `ureq`'s rustls dep transitively pulls in
@@ -159,9 +167,10 @@ lto = "thin"
 # desktop-only symbol there fails `dlopen` on-device = launch crash).
 #
 # The LuaJIT flavor ships its own vendored `luajit-src` fork
-# (`vendor/luajit-src/`, snapshot 707c12b, same content as the crates.io
-# 210.6.6 package). Bionic — Android's libc — does not export
-# `__clear_cache`: the platform's i-cache sync lives in compiler-rt,
+# (`vendor/luajit-src/`, snapshot b82d612f, upstream v2.1 as of 2026-11-28;
+# v2.2.3 moved it up from 707c12b/2026-01-09 — see CHANGELOG v2.2.3 for
+# the fix list that motivated the move). Bionic — Android's libc — does not
+# export `__clear_cache`: the platform's i-cache sync lives in compiler-rt,
 # which C toolchains auto-link through the clang driver but Rust cdylibs
 # never see (rustc links with -nodefaultlibs and carries its own
 # compiler_builtins). Upstream lj_mcode.c calls `__clear_cache` on ARM,

@@ -1,4 +1,4 @@
-//! core/api/gfx/buffer.rs (v1.0) — LuaJIT-only FFI draw buffers.
+//! core/api/gfx/buffer.rs (v1.1) — LuaJIT-only FFI draw buffers.
 //!
 //! The table-backed batch functions pay one `lua_rawget` crossing per
 //! position number. At 100k sprites that is ~200k crossings per frame —
@@ -12,10 +12,18 @@
 //! Availability: registered only under the `luajit` feature. Lua 5.x games
 //! have no FFI and keep the (already batched) table path.
 //!
-//! Safety model:
-//! - The buffer is engine-owned userdata; its address stays valid for the
-//!   lifetime of the userdata. The engine never grows it — capacity is
-//!   fixed at creation, so a cached `float*` in Lua never dangles.
+//! Safety model (v1.1 — Android 14 SIGSEGV fix):
+//! - `gfx.buffer_addr` returns a **lightuserdata**, not a number. On GC64
+//!   LuaJIT stores lightuserdata in a full 64-bit slot, so `ffi.cast` moves
+//!   the pointer verbatim. Round-tripping an address through a Lua number
+//!   (double) is a fault class, not a style choice: every bit above 2^53
+//!   silently truncates, MTE/TBI-tagged heap pointers lose their tag byte,
+//!   and the DUALNUM number-handling paths were exactly what upstream
+//!   LuaJIT kept patching. The cast in Lua is the one ABI-stable channel.
+//! - The buffer is engine-owned userdata, **pinned for the session** in the
+//!   Lua registry: its address stays valid even if the game drops its last
+//!   Lua reference, so a cached `float*` in Lua can never dangle mid-frame.
+//! - The engine never grows a buffer — capacity is fixed at creation.
 //! - `count` is validated against capacity on every call.
 //! - Writes race nothing: Lua and the draw loop are the same thread; the
 //!   draw borrows the buffer immutably only while emitting.
@@ -36,11 +44,25 @@ pub(crate) struct DrawBuffer {
 
 impl LuaUserData for DrawBuffer {
     fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
+        // v1.1: a lightuserdata, matching `gfx.buffer_addr` (see the module
+        // header — the address must never travel through a Lua number).
         methods.add_method("addr", |_, this, ()| {
-            Ok(this.data.borrow().as_ptr() as usize)
+            Ok(LuaLightUserData(
+                this.data.borrow().as_ptr() as *mut std::ffi::c_void,
+            ))
         });
         methods.add_method("cap", |_, this, ()| Ok(this.data.borrow().len()));
     }
+}
+
+// Session-pinned buffers. `create_registry_value` anchors the userdata in
+// the Lua registry; holding the key alive keeps the entry, so a created
+// buffer outlives every Lua reference to it and a cached `float*` can never
+// point at freed memory. Keys are kept for the process lifetime: buffers are
+// created O(few) per game, and F5 hard resets replace the whole VM (the
+// stale keys keep only the dead VM's tiny registry alive until exit).
+thread_local! {
+    static PINNED_BUFFERS: RefCell<Vec<mlua::RegistryKey>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Validates a `(buf, count)` pair and runs `f` with the position slice.
@@ -79,15 +101,23 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
         if cap < 0 {
             return Err(mlua::Error::external("gfx.buffer: capacity must be >= 0"));
         }
-        lua_.create_userdata(DrawBuffer {
+        let ud = lua_.create_userdata(DrawBuffer {
             data: RefCell::new(vec![0.0; cap as usize]),
-        })
+        })?;
+        // Pin for the session (see PINNED_BUFFERS): the FFI pointer games
+        // cache must stay valid for the whole run, not just until GC.
+        let key = lua_.create_registry_value(ud.clone())?;
+        PINNED_BUFFERS.with(|p| p.borrow_mut().push(key));
+        Ok(ud)
     })?;
     gfx_tbl.set("buffer", wrap(lua, buffer, "gfx.buffer", &["number"])?)?;
 
     let buffer_addr = lua.create_function(|_, buf: LuaAnyUserData| {
         let db = buf.borrow::<DrawBuffer>()?;
-        Ok(db.data.borrow().as_ptr() as usize)
+        // Lightuserdata, not a number — see the module header.
+        Ok(LuaLightUserData(
+            db.data.borrow().as_ptr() as *mut std::ffi::c_void,
+        ))
     })?;
     gfx_tbl.set(
         "buffer_addr",
@@ -263,8 +293,11 @@ mod tests {
         // Userdata surface.
         let cap: usize = ud.call_method("cap", ()).unwrap();
         assert_eq!(cap, 8);
-        let a1: usize = ud.call_method("addr", ()).unwrap();
-        let a2: usize = ud.call_method("addr", ()).unwrap();
-        assert_eq!(a1, a2, "buffer address must be stable");
+        // The address travels as a lightuserdata (v1.1) and must be stable:
+        // compare the raw pointers, exactly what `ffi.cast` receives in Lua.
+        let a1: LuaLightUserData = ud.call_method("addr", ()).unwrap();
+        let a2: LuaLightUserData = ud.call_method("addr", ()).unwrap();
+        assert_eq!(a1.0, a2.0, "buffer address must be stable");
+        assert!(!a1.0.is_null(), "addr must never be null");
     }
 }

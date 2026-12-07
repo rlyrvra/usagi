@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "luajit-src"
-version = "210.6.6+707c12b"
+version = "210.6.7+b82d612f"
 authors = ["Aleksandr Orlenko <zxteam@protonmail.com>"]
 build = false
 exclude = [

@@ -937,7 +937,7 @@ function gfx.img_swapped(name, x, y, swaps, alpha)
   love.graphics.draw(img, snap(x), snap(y))
 end
 
--- --- LuaJIT FFI draw buffers (v2.7) ---
+-- --- LuaJIT FFI draw buffers (v2.8) ---
 
 -- The engine's LuaJIT flavor registers gfx.buffer / gfx.buffer_addr /
 -- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf (core/api/gfx/buffer.rs): the
@@ -949,9 +949,13 @@ end
 -- through one reused love.graphics.SpriteBatch per texture (Love's
 -- closest equivalent of the engine's single-glDrawArrays batch).
 --
--- Contract parity with the engine:
+-- Contract parity with the engine (v2.2.3): buffer_addr returns a pointer
+-- handle — lightuserdata on the engine, the float* cdata here — never a
+-- number. ffi.cast("float*", ...) accepts both, and the pointer never
+-- round-trips through a Lua number (double), which truncates above 2^53.
 -- - gfx.buffer(n) reserves n f32 slots (2 per sprite); capacity is fixed
---   for the buffer's lifetime, so a cached float* never dangles.
+--   for the buffer's lifetime (engine-side buffers are pinned for the
+--   session), so a cached float* never dangles.
 -- - count sprites consume 2*count slots starting at slot 0; a count that
 --   exceeds capacity errors before any draw, like buffer.rs does.
 -- - flip/rotation/tint/alpha semantics match gfx.sspr_batch above.
@@ -962,7 +966,9 @@ if ffi_available then
   local buf_meta = {}
 
   function buf_meta.addr(buf)
-    return tonumber(ffi.cast("intptr_t", buf._data))
+    -- v2.2.3 parity: the float* cdata itself (never tonumber() — a Lua
+    -- number is a double and silently truncates the pointer above 2^53).
+    return buf._data
   end
 
   function buf_meta.cap(buf)
@@ -981,7 +987,9 @@ if ffi_available then
     if type(buf) ~= "table" or buf._data == nil then
       error("gfx.buffer_addr: expected a buffer from gfx.buffer", 2)
     end
-    return tonumber(ffi.cast("intptr_t", buf._data))
+    -- v2.2.3 parity: return the float* cdata (the engine returns a
+    -- lightuserdata) — ffi.cast("float*", ...) consumes both verbatim.
+    return buf._data
   end
 
   -- One SpriteBatch per texture, sized to the largest fill seen so far and
