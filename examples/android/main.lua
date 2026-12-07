@@ -1,4 +1,4 @@
--- main.lua (v1.3) — usagi Android API probe
+-- main.lua (v1.4) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -14,6 +14,11 @@
 -- lightuserdata (type "userdata"), not a number — the pointer never
 -- round-trips through a Lua number, and buffers are pinned for the
 -- session so a cached float* can never dangle.
+--
+-- v1.4 tracks the v2.2.4 buffer API: the family is registered on both
+-- flavors now — lua55 fills via buf:put / buf:pack, luajit keeps the
+-- FFI stores — so the buffer rows run on every device and a
+-- buf:put/buf:pack row joins them.
 --
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
@@ -715,67 +720,85 @@ local function run_draw_probes()
     return true
   end)
 
-  -- LuaJIT-flavor FFI draw buffers (v2.3 meta/gfx.lua). Registered only
-  -- under the luajit feature (buffer.rs), so on lua55 these four rows
-  -- SKIP instead of FAILing — keeps the row list identical across
-  -- flavors for side-by-side device screenshots.
+  -- Engine draw buffers (v1.4 probe). The family is registered on BOTH
+  -- flavors now (v2.2.4): gfx.buffer / gfx.buffer_addr /
+  -- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf share one API shape, and
+  -- only the fill mechanism differs — LuaJIT fills through the FFI
+  -- pointer, lua55 through buf:put / buf:pack. So these rows no longer
+  -- SKIP on lua55: they run everywhere and stay identical across flavors
+  -- for side-by-side device screenshots.
   --
-  -- v2.2.3: buffer_addr returns a lightuserdata (the pointer travels in
-  -- LuaJIT's full 64-bit slot; ffi.cast moves it verbatim — no double
-  -- round-trip), and buffers are pinned for the session, so a cached
-  -- float* can never dangle.
-  if gfx.buffer == nil then
-    skip("draw", "gfx.buffer/buffer_addr", "LuaJIT-only FFI API; absent on lua55")
-    skip("draw", "gfx.sspr_batch_buf", "LuaJIT-only FFI API; absent on lua55")
-    skip("draw", "gfx.img_sspr_batch_buf", "LuaJIT-only FFI API; absent on lua55")
-  else
-    probe("draw", "gfx.buffer/buffer_addr", function()
-      -- Capacity is in f32 slots (2 per sprite) and fixed for the
-      -- buffer's lifetime — that is the contract the FFI pointer cache
-      -- in games relies on, so assert address stability here.
-      local buf = gfx.buffer(16)
-      if type(buf) ~= "userdata" then
-        return false, "not userdata"
-      end
-      local addr = gfx.buffer_addr(buf)
-      -- lightuserdata: type() reads "userdata" (not cdata), so the type
-      -- check also catches a regression back to a plain number.
-      if type(addr) ~= "userdata" then
-        return false, "addr type " .. type(addr)
-      end
-      if gfx.buffer_addr(buf) ~= addr then
-        return false, "addr not stable"
-      end
-      -- tostring(lightuserdata) embeds the pointer, e.g.
-      -- "userdata: 0x00007b2a..." — good crash-diagnostic detail.
-      return true, ("%d slots @ %s"):format(buf:cap(), tostring(addr))
-    end)
-    probe("draw", "gfx.sspr_batch_buf", function()
-      -- Fill x, y pairs through the FFI exactly like examples/bunnymark,
-      -- then draw through the zero-crossing path. ffi.cast accepts the
-      -- lightuserdata directly.
-      if ffi == nil then
-        return false, "gfx.buffer exists but ffi missing"
-      end
-      local buf = gfx.buffer(8)
+  -- v2.2.3 contract, unchanged: buffer_addr returns a lightuserdata (the
+  -- pointer travels in LuaJIT's full 64-bit slot; ffi.cast moves it
+  -- verbatim — no double round-trip), and buffers are pinned for the
+  -- session, so a cached float* can never dangle.
+  probe("draw", "gfx.buffer/buffer_addr", function()
+    -- Capacity is in f32 slots (2 per sprite) and fixed for the
+    -- buffer's lifetime — that is the contract the FFI pointer cache
+    -- in games relies on, so assert address stability here.
+    local buf = gfx.buffer(16)
+    if type(buf) ~= "userdata" then
+      return false, "not userdata"
+    end
+    local addr = gfx.buffer_addr(buf)
+    -- lightuserdata: type() reads "userdata" (not cdata), so the type
+    -- check also catches a regression back to a plain number.
+    if type(addr) ~= "userdata" then
+      return false, "addr type " .. type(addr)
+    end
+    if gfx.buffer_addr(buf) ~= addr then
+      return false, "addr not stable"
+    end
+    -- tostring(lightuserdata) embeds the pointer, e.g.
+    -- "userdata: 0x00007b2a..." — good crash-diagnostic detail.
+    return true, ("%d slots @ %s"):format(buf:cap(), tostring(addr))
+  end)
+  probe("draw", "buf:put/buf:pack", function()
+    -- The fill methods exist on every flavor (v2.2.4). Content checks
+    -- live in the engine's Rust tests; here we verify the surface:
+    -- valid fills succeed, bad fills error before any draw work.
+    local buf = gfx.buffer(8)
+    buf:put(0, 1, 2)
+    buf:put(3, 7, 8)
+    local ok = pcall(function() buf:put(4, 0, 0) end)
+    if ok then return false, "put past capacity did not error" end
+    buf:pack(string.pack("<ffff", 1, 2, 3, 4))
+    ok = pcall(function() buf:pack("\1\2\3\4\5\6") end) -- 6 bytes, not /4
+    if ok then return false, "pack of 6 bytes did not error" end
+    ok = pcall(function() buf:pack(string.pack(("<f"):rep(5), 0, 0, 0, 0, 0)) end)
+    if ok then return false, "pack over capacity did not error" end
+    return true, (ffi and "luajit: also fills via ffi stores" or "lua55: put/pack is the fill path")
+  end)
+  probe("draw", "gfx.sspr_batch_buf", function()
+    -- Fill x, y pairs through the flavor's fill path (FFI stores under
+    -- LuaJIT, buf:pack under lua55), then draw through the
+    -- zero-crossing path. ffi.cast accepts the lightuserdata directly.
+    local buf = gfx.buffer(8)
+    if ffi then
       local p = ffi.cast("float*", gfx.buffer_addr(buf))
       p[0], p[1] = 140, 140
       p[2], p[3] = 180, 140
-      gfx.sspr_batch_buf(buf, 2, 0, 0, 16, 16, 16, 16,
-        false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
-      return true
-    end)
-    probe("draw", "gfx.img_sspr_batch_buf", function()
-      -- Same buffer reused at a fresh slot: count=1 consumes 2 slots,
-      -- trailing transform args required (same shift as img_sspr_batch).
-      local buf = gfx.buffer(8)
+    else
+      buf:pack(string.pack("<ffff", 140, 140, 180, 140))
+    end
+    gfx.sspr_batch_buf(buf, 2, 0, 0, 16, 16, 16, 16,
+      false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
+  probe("draw", "gfx.img_sspr_batch_buf", function()
+    -- Same buffer reused at a fresh slot: count=1 consumes 2 slots,
+    -- trailing transform args required (same shift as img_sspr_batch).
+    local buf = gfx.buffer(8)
+    if ffi then
       local p = ffi.cast("float*", gfx.buffer_addr(buf))
       p[0], p[1] = 8, 240
-      gfx.img_sspr_batch_buf("probe", buf, 1, 0, 0, 16, 16, 32, 24,
-        false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
-      return true
-    end)
-  end
+    else
+      buf:pack(string.pack("<ff", 8, 240))
+    end
+    gfx.img_sspr_batch_buf("probe", buf, 1, 0, 0, 16, 16, 32, 24,
+      false, false, 0, gfx.COLOR_TRUE_WHITE, 1)
+    return true
+  end)
   probe("draw", "gfx.get_img_px", function()
     -- probe.png is fully opaque at (0,0); still tolerate nil for assets
     -- with transparent corners.

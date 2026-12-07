@@ -172,9 +172,13 @@ jobs:
 
       - uses: mymindstorm/setup-emsdk@v14
         with:
-          # Pinned: `latest` started shipping a wasm-opt whose --asyncify pass
-          # fails ("__asyncify_get_call_index does not exist") on wasm built
-          # with -fwasm-exceptions. We need both. 5.0.6 is the version
+          # Pinned for determinism, not because a newer emsdk is broken for
+          # this build. The historical reason — a `latest` wasm-opt whose
+          # --asyncify pass fails on wasm built with -fwasm-exceptions —
+          # stopped applying when the engine dropped ASYNCIFY (no
+          # suspension points on the web path), but the pin stays: a
+          # known-good emsdk is one less variable in a build whose failure
+          # modes live at the C/ABI boundary. 5.0.6 is the version
           # documented as verified in DEVELOPING.md.
           version: 5.0.6
           actions-cache-folder: emsdk-cache

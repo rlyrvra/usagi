@@ -13,6 +13,7 @@ pub mod font;
 mod audio;
 mod script;
 mod sprite;
+mod threading;
 
 pub use audio::VoicePool;
 pub use script::{clear_user_modules, install_require, load_script};

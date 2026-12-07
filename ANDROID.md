@@ -7,6 +7,18 @@ the deep technical story, see `DEVELOPING.md` (Android Build Notes).
 
 ---
 
+## Contents
+
+- [What you can do](#what-you-can-do)
+- [What you need](#what-you-need)
+- [Making the APK](#making-the-apk)
+- [Putting it on a phone](#putting-it-on-a-phone)
+- [Updating a game that's already installed](#updating-a-game-thats-already-installed)
+- [Before you ship: things worth setting](#before-you-ship-things-worth-setting)
+- [Publishing on Google Play](#publishing-on-google-play)
+- [If something goes wrong](#if-something-goes-wrong)
+- [The short version](#the-short-version)
+
 ## What you can do
 
 One command turns your game into a single app file:
@@ -174,10 +186,10 @@ If an older copy is installed with a *different* signature, uninstall it
 first.
 
 **"The app opens and immediately closes."**
-Update to the latest Usagi and re-export — a fix for a whole class of
-launch crashes is included, and the exporter now refuses to ship packages
-that would have this problem. If it still happens, run this from your
-computer with the phone plugged in and send us the output:
+Update to the latest Usagi and re-export. Current exports refuse to ship
+packages that would have the launch-crash problem (the exporter audits
+every runtime package before packing it). If it still happens, run this
+from your computer with the phone plugged in and send us the output:
 
 ```
 adb logcat -s usagi

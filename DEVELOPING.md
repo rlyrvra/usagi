@@ -1,6 +1,47 @@
 # Developing Usagi
 
-Guide to how to work on the engine.
+Guide to how to work on the engine. For the engine's architecture and
+invariants see `README_DEV.md`; for the player/game-maker Android guide see
+`ANDROID.md`.
+
+## Contents
+
+- [Style](#style)
+- [Dependencies](#dependencies)
+- [Third-party Licenses](#third-party-licenses)
+- [Adding New Functions and Constants](#adding-new-functions-and-constants)
+- [Docs](#docs)
+- [Local](#local)
+- [Adding Lua API Bindings](#adding-lua-api-bindings)
+- [Testing the Web Build Locally](#testing-the-web-build-locally)
+- [CI (`.github/workflows/ci.yml`)](#ci-githubworkflowsciyml)
+- [Releases (`.github/workflows/release.yml`)](#releases-githubworkflowsreleaseyml)
+  - [Release Prep](#release-prep)
+  - [Tagging](#tagging)
+  - [Publishing the Release](#publishing-the-release)
+  - [Release Artifacts](#release-artifacts)
+  - [Android release artifacts (`release-android.yml`)](#android-release-artifacts-release-androidyml)
+  - [Update itch.io](#update-itchio)
+  - [Update Homebrew](#update-homebrew)
+  - [Post Release](#post-release)
+- [Build Environment Notes](#build-environment-notes)
+- [Web Build (wasm32-unknown-emscripten) Notes](#web-build-wasm32-unknown-emscripten-notes)
+  - [Toolchain](#toolchain)
+  - [The wasm exception ABI: what you need to know](#the-wasm-exception-abi-what-you-need-to-know)
+  - [Frame loop](#frame-loop)
+  - [Decode workers (pthreads)](#decode-workers-pthreads)
+  - [Performance and size](#performance-and-size)
+  - [Game data: runtime is decoupled from the game](#game-data-runtime-is-decoupled-from-the-game)
+  - [Developing and testing examples in the browser](#developing-and-testing-examples-in-the-browser)
+  - [Click-to-play overlay](#click-to-play-overlay)
+  - [Side modules need PIC (`-fPIC`) — raylib's C too](#side-modules-need-pic--fpic--raylibs-c-too)
+- [Android Build Notes](#android-build-notes-aarch64-linux-android--armv7-linux-androideabi--x86_64-linux-android)
+  - [What ships](#what-ships)
+  - [Two export modes](#two-export-modes)
+  - [The framework-jar arsc trap](#the-framework-jar-arsc-trap)
+  - [The load-time crash class](#the-load-time-crash-class)
+  - [Signing and identity](#signing-and-identity)
+  - [CI](#ci)
 
 ## Style
 
@@ -461,18 +502,62 @@ time:
 
 - **Never call `WindowShouldClose()` on web.** raylib implements it as
   `emscripten_sleep(12); return false;`. That parks the wasm for 12ms every
-  frame (most of a 60Hz budget), adds a frame of input latency, and makes the
-  frame entry path an ancestor of a suspending import, so Asyncify has to
-  instrument it. `Session::frame` only calls it on non-emscripten targets; quit
-  requests flow through the explicit `should_quit` / `lua_quit_requested`
-  flags instead. For the same reason `set_target_fps` stays native-only: it
-  also paces via `emscripten_sleep`.
-- **ASYNCIFY is linked, but only for audio init.** miniaudio's WebAudio init
-  busy-waits with `emscripten_sleep(1)` (see `miniaudio.h`), so
-  `-sASYNCIFY=1` is required. It is compatible with `-fwasm-exceptions`; the
-  earlier incompatibility was specifically `SUPPORT_LONGJMP=emscripten` +
-  wasm-eh. Keeping `emscripten_sleep` off the per-frame path is what keeps
-  Asyncify's overhead out of the hot loop.
+  frame (most of a 60Hz budget), adds a frame of input latency, and is a
+  blocking call that would need ASYNCIFY to serve. `Session::frame` only calls
+  it on non-emscripten targets; quit requests flow through the explicit
+  `should_quit` / `lua_quit_requested` flags instead. For the same reason
+  `set_target_fps` stays native-only: it also paces via `emscripten_sleep`.
+- **No ASYNCIFY is linked.** A wasm build only needs Asyncify if C code blocks
+  on the main thread, and nothing on this path does: the frame loop is
+  browser-driven (`emscripten_set_main_loop_arg`), `window_should_close` is
+  cfg'd out, and miniaudio's web backend runs the ScriptProcessorNode path,
+  which creates the AudioContext synchronously inside one EM_ASM and never
+  sleeps. The `emscripten_sleep(1)` busy-wait an older comment cited lives in
+  miniaudio's AudioWorklet branch, which only builds when
+  `MA_ENABLE_AUDIO_WORKLETS` is defined alongside `-sAUDIO_WORKLET=1
+  -sWASM_WORKERS=1` — no flag here defines it. sola-raylib 864c0c0 is the
+  standing empirical proof that a non-Asyncify build works once
+  `window_should_close` calls are guarded. Dropping the flag removes ~100 KB
+  of instrumentation and a small per-call overhead. If an assumption ever
+  changes, the wasm aborts loudly (`unreachable: blocking wait`), not
+  silently.
+
+### Decode workers (pthreads)
+
+The web build links `-sUSE_PTHREADS=1` +
+`-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency` (workers pre-spawned
+before `main`) with `-sMAXIMUM_MEMORY=2147483648` for the shared memory, and
+compiles every C object with `-pthread` — the compile side of
+`-sUSE_PTHREADS`. The env `CFLAGS_wasm32_unknown_emscripten` carries it for
+cc-rs deps (mlua's vendored Lua); sola-raylib's build.rs appends it to
+raylib's CMake flags when `SOLA_WEB_PTHREADS=1` is set in the `[env]` block.
+Mixed pthread / non-pthread objects link into subtle breakage instead of an
+error, so the ABI has to be uniform on every object.
+
+What runs on workers: pure CPU decode only. `core/assets/threading.rs`
+provides `thread_cap()` (capability-gated: `emscripten_has_threading_support()`
+on web) and `decode_parallel` (a scoped-thread job queue); the named-image
+batch in `core/assets/sprite/library.rs` decodes across it, and the main
+thread does every GPU upload. A decoded image crosses the pool boundary
+inside `sprite/mod.rs`'s `DecodedImage` — a narrow `Send` carrier around the
+raw `ffi::Image`, re-owned via `Image::from_raw` on the main thread — so the
+engine compiles against any sola-raylib 6.4.x; the fork additionally carries
+its own `unsafe impl Send for Image` (plain MemAlloc buffer, no GL names)
+since the pthread patch.
+
+Capability, not assumption: without SharedArrayBuffer (old browsers, itch
+embeds without the frame opt-in, the itch desktop app)
+`emscripten_has_threading_support()` is false and every spawn is skipped —
+`decode_parallel` runs jobs inline in input order, the exact pre-pthreads
+path. `web/shell.html` prints one console.info line naming the missing
+header so hosting mistakes are diagnosable. Hosting for workers: send
+`Cross-Origin-Opener-Policy: same-origin` +
+`Cross-Origin-Embedder-Policy: require-corp`; on itch.io enable Embed
+options → Frame options → "SharedArrayBuffer support".
+
+Never threaded: Lua (single-threaded VM), raylib's GL context and frame
+loop, OGG/Vorbis decode (raudio's global device state is not thread-safe),
+and `usagi.save` / `usagi.load` (localStorage is a main-thread API).
 
 ### Performance and size
 

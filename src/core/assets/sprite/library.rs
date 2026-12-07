@@ -4,7 +4,8 @@
 //! than the sheet's fixed grid. Reload is incremental: only changed mtimes
 //! rebuild, and deleted files drop out.
 
-use super::load_texture_and_pixels;
+use super::{DecodedImage, decode_png, upload_image};
+use crate::core::assets::threading::decode_parallel;
 use crate::core::pixels::Pixels;
 use crate::core::vfs::VirtualFs;
 use sola_raylib::prelude::*;
@@ -46,12 +47,42 @@ impl SpriteLibrary {
     }
 
     pub fn load(rl: &mut RaylibHandle, thread: &RaylibThread, vfs: &dyn VirtualFs) -> Self {
+        // Read every sprite's bytes on the main thread, decode them across
+        // the worker pool (`threading.rs`), then upload on the main thread.
+        // Boot is the one place every image decodes back to back, so the
+        // wall-clock win is roughly largest_decode x instead of their sum
+        // when threads are available; with none (no SharedArrayBuffer, or
+        // a native single-core box) the helper runs jobs inline in order —
+        // the exact pre-pthreads path. GL upload stays main-thread.
+        let decoded = decode_parallel(
+            vfs.sprite_stems()
+                .into_iter()
+                .filter_map(|stem| vfs.read_sprite(&stem).map(|bytes| (stem, bytes)))
+                .map(|(stem, bytes)| {
+                    move || {
+                        // Decode on the worker, then detach the raylib
+                        // wrapper (`to_raw` forgets it) and cross the pool
+                        // boundary inside the `Send` carrier — the raw
+                        // pixel pointer is re-owned on the main thread by
+                        // `into_image`, right before its upload.
+                        let image = decode_png(&bytes).map(|img| DecodedImage(img.to_raw()));
+                        (stem, image)
+                    }
+                })
+                .collect(),
+        );
         let mut sprites = HashMap::new();
-        for stem in vfs.sprite_stems() {
-            if let Some(bytes) = vfs.read_sprite(&stem)
-                && let Some((texture, pixels)) = load_texture_and_pixels(rl, thread, &bytes)
-            {
-                sprites.insert(stem, SpriteAsset { texture, pixels });
+        for (stem, decoded) in decoded {
+            match decoded {
+                Ok(decoded) => {
+                    // SAFETY: first and only rebuild of this carrier, on
+                    // the main thread that drained the pool.
+                    let image = unsafe { decoded.into_image() };
+                    if let Some((texture, pixels)) = upload_image(rl, thread, image) {
+                        sprites.insert(stem, SpriteAsset { texture, pixels });
+                    }
+                }
+                Err(e) => crate::msg::err!("{e}"),
             }
         }
         Self {
@@ -61,7 +92,9 @@ impl SpriteLibrary {
     }
 
     /// Incremental: only rebuilds sprites whose mtime changed, and drops
-    /// sprites whose files were deleted.
+    /// sprites whose files were deleted. Changed sprites decode across the
+    /// worker pool (`threading.rs`) before the main-thread uploads, same
+    /// split as `load`.
     pub fn reload_if_changed(
         &mut self,
         rl: &mut RaylibHandle,
@@ -74,22 +107,43 @@ impl SpriteLibrary {
         }
         self.sprites
             .retain(|stem, _| new_manifest.contains_key(stem));
-        for (stem, new_mtime) in &new_manifest {
-            let should_load =
-                !matches!(self.manifest.get(stem), Some(old_mtime) if old_mtime == new_mtime);
-            if !should_load {
-                continue;
-            }
-            match vfs
-                .read_sprite(stem)
-                .and_then(|bytes| load_texture_and_pixels(rl, thread, &bytes))
+        let changed: Vec<String> = new_manifest
+            .iter()
+            .filter_map(|(stem, mtime)| {
+                let changed = !matches!(self.manifest.get(stem), Some(old) if *old == *mtime);
+                changed.then(|| stem.clone())
+            })
+            .collect();
+        let decoded = decode_parallel(
+            changed
+                .into_iter()
+                .filter_map(|stem| vfs.read_sprite(&stem).map(|bytes| (stem, bytes)))
+                .map(|(stem, bytes)| {
+                    move || {
+                        // Same split as `load`: worker decode, `Send`
+                        // carrier across the pool boundary, main-thread
+                        // re-own and upload.
+                        let image = decode_png(&bytes).map(|img| DecodedImage(img.to_raw()));
+                        (stem, image)
+                    }
+                })
+                .collect(),
+        );
+        for (stem, decoded) in decoded {
+            match decoded
+                .ok()
+                .map(|decoded| {
+                    // SAFETY: first and only rebuild of this carrier, on
+                    // the main thread that drained the pool.
+                    unsafe { decoded.into_image() }
+                })
+                .and_then(|image| upload_image(rl, thread, image))
             {
                 Some((texture, pixels)) => {
-                    self.sprites
-                        .insert(stem.clone(), SpriteAsset { texture, pixels });
+                    self.sprites.insert(stem, SpriteAsset { texture, pixels });
                 }
                 None => {
-                    self.sprites.remove(stem);
+                    self.sprites.remove(&stem);
                 }
             }
         }

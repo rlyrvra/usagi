@@ -1,18 +1,26 @@
-//! core/api/gfx/buffer.rs (v1.1) — LuaJIT-only FFI draw buffers.
+//! core/api/gfx/buffer.rs (v1.2) — engine-owned FFI draw buffers, both backends.
 //!
 //! The table-backed batch functions pay one `lua_rawget` crossing per
 //! position number. At 100k sprites that is ~200k crossings per frame —
 //! the single largest CPU cost after the physics loop itself. This module
-//! closes that gap for the LuaJIT flavor: the engine owns a pinned `f32`
-//! buffer, hands its address to Lua once, and LuaJIT fills it through the
-//! FFI (`ffi.cast("float*", gfx.buffer_addr(buf))`) with plain JIT-compiled
-//! stores. The batch draw reads the memory directly — zero crossings per
+//! closes that gap: the engine owns a pinned `f32` buffer, hands its
+//! address to Lua once, and the game fills it without per-number table
+//! traffic. The batch draw reads the memory directly — zero crossings per
 //! sprite.
 //!
-//! Availability: registered only under the `luajit` feature. Lua 5.x games
-//! have no FFI and keep the (already batched) table path.
+//! Availability: both backends, one API shape (v1.2 — the fill mechanism is
+//! the only per-backend difference, and it lives here, in the engine):
+//! - **LuaJIT** fills through the FFI: `ffi.cast("float*",
+//!   gfx.buffer_addr(buf))` with plain JIT-compiled stores — zero
+//!   crossings per sprite.
+//! - **Lua 5.5** has no FFI, so the engine carries the fill on the buffer
+//!   userdata itself: `buf:put(slot, x, y)` writes one sprite (one
+//!   crossing per sprite, no table traffic) and `buf:pack(bytes)` bulk
+//!   fills from a `string.pack` blob (one crossing per frame). Both are
+//!   registered under LuaJIT too, so a game can use one fill API across
+//!   flavors when it wants.
 //!
-//! Safety model (v1.1 — Android 14 SIGSEGV fix):
+//! Safety model (v1.1 — Android 14 SIGSEGV fix, unchanged):
 //! - `gfx.buffer_addr` returns a **lightuserdata**, not a number. On GC64
 //!   LuaJIT stores lightuserdata in a full 64-bit slot, so `ffi.cast` moves
 //!   the pointer verbatim. Round-tripping an address through a Lua number
@@ -37,7 +45,8 @@ use mlua::prelude::*;
 use std::cell::RefCell;
 
 /// Engine-owned flat `f32` draw buffer. Two floats per sprite (x, y pairs),
-/// written from LuaJIT through the FFI pointer, consumed by `*_batch_buf`.
+/// filled from LuaJIT through the FFI pointer or from Lua 5.5 through
+/// `buf:put` / `buf:pack`, consumed by `*_batch_buf`.
 pub(crate) struct DrawBuffer {
     data: RefCell<Vec<f32>>,
 }
@@ -48,10 +57,53 @@ impl LuaUserData for DrawBuffer {
         // header — the address must never travel through a Lua number).
         methods.add_method("addr", |_, this, ()| {
             Ok(LuaLightUserData(
-                this.data.borrow().as_ptr() as *mut std::ffi::c_void,
+                this.data.borrow().as_ptr() as *mut std::ffi::c_void
             ))
         });
         methods.add_method("cap", |_, this, ()| Ok(this.data.borrow().len()));
+        // v1.2: the Lua 5.5 fill path, one crossing per sprite. `slot` is a
+        // 0-based sprite index; each sprite consumes two f32 slots (x, y).
+        methods.add_method("put", |_, this, (slot, x, y): (i64, f32, f32)| {
+            let mut data = this.data.borrow_mut();
+            let slot = slot as i128;
+            let cap_sprites = (data.len() / 2) as i128;
+            if slot < 0 || slot >= cap_sprites {
+                return Err(mlua::Error::external(format!(
+                    "buf:put: slot {slot} out of capacity of {cap_sprites} sprites"
+                )));
+            }
+            let i = slot as usize * 2;
+            data[i] = x;
+            data[i + 1] = y;
+            Ok(())
+        });
+        // v1.2: the Lua 5.5 bulk fill, one crossing per frame. `bytes` is
+        // the output of `string.pack` with little-endian `f` fields
+        // (`"<" .. ("f"):rep(n)`) — plain VM work, no per-number engine
+        // crossings. The blob overwrites the buffer from slot 0 and must
+        // be a whole number of 4-byte floats that fits the capacity.
+        methods.add_method("pack", |_, this, bytes: LuaString| {
+            let src = bytes.as_bytes();
+            if !src.len().is_multiple_of(4) {
+                return Err(mlua::Error::external(format!(
+                    "buf:pack: byte length {} is not a multiple of 4 (pack with 'f' fields)",
+                    src.len()
+                )));
+            }
+            let n = src.len() / 4;
+            let mut data = this.data.borrow_mut();
+            if n > data.len() {
+                return Err(mlua::Error::external(format!(
+                    "buf:pack: {} floats exceed the buffer capacity of {} floats",
+                    n,
+                    data.len()
+                )));
+            }
+            for (dst, chunk) in data[..n].iter_mut().zip(src.as_chunks::<4>().0) {
+                *dst = f32::from_le_bytes(*chunk);
+            }
+            Ok(())
+        });
     }
 }
 
@@ -116,7 +168,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
         let db = buf.borrow::<DrawBuffer>()?;
         // Lightuserdata, not a number — see the module header.
         Ok(LuaLightUserData(
-            db.data.borrow().as_ptr() as *mut std::ffi::c_void,
+            db.data.borrow().as_ptr() as *mut std::ffi::c_void
         ))
     })?;
     gfx_tbl.set(
@@ -257,17 +309,21 @@ mod tests {
     use super::{DrawBuffer, with_positions};
     use std::cell::RefCell;
 
+    /// A fresh 8-float buffer (4 sprites) shared by the fill-path tests.
+    fn new_buffer(lua: &Lua, floats: usize) -> LuaAnyUserData {
+        lua.create_userdata(DrawBuffer {
+            data: RefCell::new(vec![0.0; floats]),
+        })
+        .unwrap()
+    }
+
     /// Validation contract: valid counts produce an exact-length slice,
     /// over-capacity and negative counts error before any draw work, and
     /// the userdata methods expose stable capacity/address.
     #[test]
     fn buffer_validation() {
         let lua = unsafe { Lua::unsafe_new() };
-        let ud = lua
-            .create_userdata(DrawBuffer {
-                data: RefCell::new(vec![0.0; 8]), // 4 sprites
-            })
-            .unwrap();
+        let ud = new_buffer(&lua, 8); // 4 sprites
 
         // Valid count: closure sees exactly 2*count slots.
         let seen = with_positions(&ud, 2.0, "t", |p| Ok(p.len())).unwrap();
@@ -299,5 +355,63 @@ mod tests {
         let a2: LuaLightUserData = ud.call_method("addr", ()).unwrap();
         assert_eq!(a1.0, a2.0, "buffer address must be stable");
         assert!(!a1.0.is_null(), "addr must never be null");
+    }
+
+    /// The v1.2 fill paths (both registered, both backends): `put` writes
+    /// one sprite per call at a validated slot, `pack` bulk-fills from a
+    /// little-endian `string.pack` blob, and both surface the same
+    /// validation errors as the draw path.
+    #[test]
+    fn buffer_fill_paths() {
+        let lua = unsafe { Lua::unsafe_new() };
+        let ud = new_buffer(&lua, 8); // 4 sprites
+
+        // put: one sprite at a validated slot.
+        ud.call_method::<()>("put", (0i64, 1.5f32, 2.5f32)).unwrap();
+        ud.call_method::<()>("put", (3i64, 7.0f32, 8.0f32)).unwrap();
+        let got = with_positions(&ud, 4.0, "t", |p| Ok(p.to_vec())).unwrap();
+        assert_eq!(got[0], 1.5);
+        assert_eq!(got[1], 2.5);
+        assert_eq!(got[6], 7.0);
+        assert_eq!(got[7], 8.0);
+
+        // put: out-of-range slots error without writing.
+        let err = ud
+            .call_method::<()>("put", (4i64, 0.0f32, 0.0f32))
+            .unwrap_err();
+        assert!(err.to_string().contains("out of capacity"), "{err}");
+        let err = ud
+            .call_method::<()>("put", (-1i64, 0.0f32, 0.0f32))
+            .unwrap_err();
+        assert!(err.to_string().contains("out of capacity"), "{err}");
+
+        // pack: one crossing fills the whole buffer, little-endian 'f'
+        // fields, exactly what string.pack("<ff", x, y) produces.
+        let mut blob = Vec::with_capacity(16);
+        blob.extend_from_slice(&9.0f32.to_le_bytes());
+        blob.extend_from_slice(&10.0f32.to_le_bytes());
+        blob.extend_from_slice(&11.0f32.to_le_bytes());
+        blob.extend_from_slice(&12.0f32.to_le_bytes());
+        let s = lua.create_string(&blob).unwrap();
+        ud.call_method::<()>("pack", s).unwrap();
+        let got = with_positions(&ud, 2.0, "t", |p| Ok(p.to_vec())).unwrap();
+        assert_eq!(got, vec![9.0, 10.0, 11.0, 12.0]);
+        // Slots past the blob keep their previous values (pack overwrites
+        // from slot 0, never clears the rest — the earlier put at slot 3
+        // still holds 7.0/8.0).
+        let got = with_positions(&ud, 4.0, "t", |p| Ok(p.to_vec())).unwrap();
+        assert_eq!(&got[4..], &[0.0, 0.0, 7.0, 8.0]);
+
+        // pack: non-multiple-of-4 and over-capacity blobs error.
+        let s = lua.create_string([0u8, 1, 2, 3, 4, 5]).unwrap();
+        let err = ud.call_method::<()>("pack", s).unwrap_err();
+        assert!(err.to_string().contains("multiple of 4"), "{err}");
+        let big = vec![0u8; 48]; // 48 bytes = 12 floats > the 8-float buffer
+        let s = lua.create_string(&big).unwrap();
+        let err = ud.call_method::<()>("pack", s).unwrap_err();
+        assert!(
+            err.to_string().contains("exceed the buffer capacity"),
+            "{err}"
+        );
     }
 }

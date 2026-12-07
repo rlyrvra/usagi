@@ -24,20 +24,47 @@ rustflags = [
   # grow-and-copy churn during startup.
   "-C", "link-arg=-sINITIAL_MEMORY=134217728",
   "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
+  # Decode workers (see core/assets/threading.rs): the boot PNG decodes run
+  # on emscripten pthread workers instead of serially on the main thread.
+  # SharedArrayBuffer is required for workers, and growth on a shared
+  # memory needs the 2GB address-space cap; emsdk 5.x supports growth with
+  # pthreads (worker-side views update on grow). PTHREAD_POOL_SIZE
+  # pre-spawns the workers before `main`, so the first decode pays no
+  # on-demand worker startup. Everything is capability-gated at runtime:
+  # `emscripten_has_threading_support()` is false on old browsers, itch
+  # embeds without the SharedArrayBuffer opt-in, and the itch desktop app
+  # (no COOP/COEP headers) — the decode helper then runs inline, the exact
+  # pre-pthreads path. Own hosting just sends
+  # `Cross-Origin-Opener-Policy: same-origin` +
+  # `Cross-Origin-Embedder-Policy: require-corp`; see DEVELOPING.md.
+  "-C", "link-arg=-sUSE_PTHREADS=1",
+  "-C", "link-arg=-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency",
+  "-C", "link-arg=-sMAXIMUM_MEMORY=2147483648",
   # Browser-only output. Drops the Node/shell/work-worker environment
   # detection and fallbacks from `usagi.js`, which is both less to
   # download and less for the browser to parse before `main` runs.
   # The engine is only ever shipped inside `web/shell.html` (or an
   # itch.io wrapper), so those environments are dead weight.
   "-C", "link-arg=-sENVIRONMENT=web",
-  # ASYNCIFY is required because miniaudio (raudio backend on web) busy-waits
-  # in its WebAudio init loop with `emscripten_sleep(1)` until init resolves
-  # (see miniaudio.h: "The emscripten_sleep() call is why we need to build
-  # with -sASYNCIFY"). Without it, the first sound play aborts the wasm.
-  # ASYNCIFY adds ~100 KB and a small per-call overhead but is compatible
-  # with `-fwasm-exceptions` (the earlier incompatibility was specifically
-  # `SUPPORT_LONGJMP=emscripten` + wasm-eh, not ASYNCIFY).
-  "-C", "link-arg=-sASYNCIFY=1",
+  # No ASYNCIFY, on purpose. A wasm build only needs it if C code blocks
+  # on the main thread (emscripten_sleep), and nothing on this path does:
+  # the frame loop is driven by the browser through
+  # `emscripten_set_main_loop_arg` (session/mod.rs), the engine never
+  # calls `window_should_close` on web — raylib's web backend implements
+  # it as `emscripten_sleep(12)`, and `session/frame.rs` cfg-guards the
+  # call out (quit flows through explicit flags) — and miniaudio's web
+  # backend runs the ScriptProcessorNode path, which creates the
+  # AudioContext synchronously inside one EM_ASM and never sleeps. The
+  # `emscripten_sleep(1)` busy-wait an older comment cited lives in
+  # miniaudio's AudioWorklet branch, which this build does not compile:
+  # it only builds when `MA_ENABLE_AUDIO_WORKLETS` is defined alongside
+  # `-sAUDIO_WORKLET=1 -sWASM_WORKERS=1` (see miniaudio.h), and no flag
+  # here defines it. sola-raylib 864c0c0 is the standing empirical proof
+  # that audio works without ASYNCIFY once `window_should_close` calls
+  # are guarded. Dropping the flag removes ~100 KB of instrumentation and
+  # a small indirect-call overhead from every potentially-suspending
+  # call chain. If either assumption ever changes, the wasm aborts loudly
+  # ("unreachable: blocking wait"), not silently.
   "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=['ccall','callMain','wasmMemory','HEAPU8','HEAP32','HEAPF32','FS']",
   # `usagi.save` / `usagi.load` route through `localStorage` on web via
   # this library file. emcc inlines its contents into `usagi.js` at link
@@ -71,7 +98,14 @@ rustflags = [
 # unconditionally passes `-fwasm-exceptions` on this target, so cc-rs's
 # compiles need it too or the link fails on `__cxa_find_matching_catch_*`
 # (legacy JS-EH ABI). The matching longjmp ABI is `wasm`, used by Lua's
-# setjmp.
+# setjmp. `-pthread` is the compile side of `-sUSE_PTHREADS=1` — every
+# object must carry the pthread ABI (TLS model, atomics) or the mixed-ABI
+# objects link into subtle breakage instead of an error.
 [env]
-CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128"
-CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128"
+CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128 -pthread"
+CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -msimd128 -pthread"
+# sola-raylib's build.rs compiles raylib's C through CMake with its own
+# flag set; this env var is the opt-in that makes it append `-pthread`
+# (the link side is `-sUSE_PTHREADS=1` above). Consumers that do not set
+# it — sola's own examples, native builds — compile non-pthread as before.
+SOLA_WEB_PTHREADS = "1"

@@ -1,9 +1,28 @@
 # Usagi Engine - Technical Specification
 
-This document outlines the technical structure, architecture, and invariants of the Usagi Engine codebase. It is intended for engine developers working on the Rust source. 
+This document outlines the technical structure, architecture, invariants, and
+future plans of the Usagi Engine codebase. It is intended for engine developers
+working on the Rust source, and for game makers who want the full behavior
+detail behind something `README.md` summarizes.
 
 - For user-facing API documentation, see `README.md`.
 - For build processes, dependencies, CI, and release workflows, see `DEVELOPING.md`.
+- For the Android guide, see `ANDROID.md`.
+
+## Contents
+
+- [Project Structure](#project-structure)
+- [Architecture & Layers](#architecture--layers)
+- [Critical Invariants](#critical-invariants)
+- [Subsystem Notes](#subsystem-notes)
+  - [Draw Context Handoff](#draw-context-handoff)
+  - [Audio (SFX & Music)](#audio-sfx--music)
+  - [Recolor Cache](#recolor-cache)
+  - [Draw Buffers](#draw-buffers)
+  - [Web (Emscripten) Constraints](#web-emscripten-constraints)
+- [Configuration Reference](#configuration-reference)
+- [Baseline Version](#baseline-version)
+- [Plans for the Future](#plans-for-the-future)
 
 ## Project Structure
 
@@ -11,9 +30,10 @@ The codebase is organized into a three-layer split with `session/` as the orches
 
 ```text
 src/
- ├── main.rs                    # CLI parse, fused-bundle detect, dispatch
+ ├── main.rs                    # thin desktop bin shell (v2.0: lib.rs is the crate root)
+ ├── lib.rs                     # module tree + facade; android defines C `main` here
  ├── session/                   # The orchestrator (frame loop, boot, reload, shortcuts)
- │   ├── mod.rs                 # Session struct, re-exports
+ │   ├── mod.rs                 # Session struct, re-exports, native/android/web entry
  │   ├── lifecycle.rs           # new(), install_apis()
  │   ├── frame.rs               # frame(), run_update(), run_draw(), blit_and_overlay()
  │   ├── reload.rs              # maybe_reload_assets()
@@ -23,7 +43,9 @@ src/
  │   └── helpers.rs             # Utility functions
  ├── core/                      # Shared subsystems (never depends on session/features/cli)
  │   ├── api/                   # Lua API surface (gfx, input, sfx, music, usagi, etc.)
+ │   │   └── gfx/buffer.rs      # Engine-owned draw buffers (both backends)
  │   ├── assets/                # Script, sprite, audio, font loading
+ │   │   └── threading.rs       # Capability-gated parallel decode
  │   ├── config/                # Project config parsing and merging
  │   ├── input/                 # Abstract input actions, keymap/padmap, mouse
  │   ├── palette/               # Color palette management
@@ -42,9 +64,9 @@ src/
  │   ├── capture.rs             # Rolling GIF recorder + PNG screenshots (native only)
  │   ├── menu_items.rs          # usagi.menu_item registry
  │   └── launcher.rs            # No-args drop-target window (native only)
- └── cli/                       # Distribution subcommands
+ └── cli/                       # Distribution subcommands (compiled out on android/web)
      ├── mod.rs                 # Cli struct, Command enum, dispatch
-     ├── export.rs              # Cross-platform export and bundling
+     ├── export.rs              # Cross-platform export, bundling, android pipeline
      ├── templates.rs           # Runtime template fetch/verify/extract
      ├── init.rs                # Project bootstrapping
      ├── loveify.rs             # Love2D porting tool
@@ -58,10 +80,12 @@ src/
 3. **Orchestrator** (`session/`): Frame loop, boot, reload, reset, shortcuts, PauseAction application.
 4. **Features** (`features/`): Pause, tools, capture, launcher. Emits `PauseAction`s for side effects.
 5. **Core** (`core/`): Shared subsystems.
-6. **CLI** (`cli/`): Subcommands.
+6. **CLI** (`cli/`): Subcommands. Android and web compile it out entirely (`lib.rs` gates it), so nothing under `src/` may reach `crate::cli` from code that builds on those targets.
 7. **Platform/Runtime**: sola-raylib, mlua, OS filesystem.
 
 **Dependency Rule**: `core` ⟵ `features` ⟵ `session`/`cli`. Features never import session. Side effects that need session state are emitted as actions (e.g., `PauseAction`).
+
+The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell calling `usagi::cli::run()` across the crate boundary, and the library target is what Android compiles into `libusagi.so` (its `main` symbol is defined in `lib.rs`).
 
 ## Critical Invariants
 
@@ -73,6 +97,8 @@ src/
 6. **Bitmask Widths**: `KEY_TABLE` <= 128 entries (u128 mask); `InputState` action bitmask <= 32 actions (u32 mask).
 7. **F5 Hard Reset**: `reset_game()` rebuilds the Lua VM. Anything persistent must be installed via `install_game_apis` to survive F5.
 8. **VFS Boundary**: All asset reads go through `VirtualFs`. Slash-relative paths, no `\`, no `..`.
+9. **Draw-buffer addresses never travel through Lua numbers**: `gfx.buffer_addr` returns a lightuserdata (type `"userdata"`), and `buffer.rs` pins the buffer in the Lua registry for the session so a cached pointer can never dangle. A Lua number is a double; pointer bits above 2^53 silently truncate. See [Draw Buffers](#draw-buffers).
+10. **Decode workers never touch GL or Lua**: `core/assets/threading.rs` runs pure CPU decode only; GPU upload happens on the main thread. Every spawn is gated behind `emscripten_has_threading_support()` on web. See [Web (Emscripten) Constraints](#web-emscripten-constraints).
 
 ## Subsystem Notes
 
@@ -86,12 +112,57 @@ src/
 ### Recolor Cache
 `*_swapped` draws parse `{[from]=to}` swap tables, resolve source pixels to target palette slots, and upload to GPU textures keyed by `(kind, source id, swaps hash)`. Returns non-owning `WeakTexture2D` views. Must be drawn within the same frame; `tick`/`clear` run at frame start and can evict entries.
 
-### Web (Emscripten) Constraints
-- No CLI, tools, update, or capture.
-- `localStorage` persistence.
-- Fullscreen forced off at load (browser gesture requirement).
-- Never call `WindowShouldClose()` on web (parks wasm for 12ms via `emscripten_sleep`).
-- ASYNCIFY linked only for miniaudio's one-time WebAudio init.
+### Draw Buffers
 
-## Refactor
-The structural refactor is complete as of v1.5.0. Old crate-root paths stay valid via the compatibility facade in `main.rs` but new code should use `crate::core::*` / `crate::features::*` / `crate::cli::*`.
+`core/api/gfx/buffer.rs` owns the highest-throughput sprite draw path: the engine holds a flat `f32` buffer, the game fills positions into it, and `gfx.sspr_batch_buf` / `gfx.img_sspr_batch_buf` emit one draw call from it. The API surface is identical on both backends; the fill mechanism is the per-backend internal, and it lives here, not in game code:
+
+- **LuaJIT** fills through the FFI: `ffi.cast("float*", gfx.buffer_addr(buf))` with plain JIT-compiled stores — zero crossings per sprite. `gfx.buffer_addr` returns a lightuserdata so the pointer rides LuaJIT's full 64-bit slot verbatim (invariant 9).
+- **Lua 5.5** has no FFI, so the engine registers `buf:put(slot, x, y)` (one crossing per sprite, no table traffic) and `buf:pack(bytes)` (bulk fill from a `string.pack` blob, one crossing per frame) on the buffer userdata under both features.
+- Buffers are pinned for the session in the Lua registry (`create_registry_value`): the address stays valid even if the game drops its last reference, so a cached `float*` can never dangle mid-frame. Capacity is fixed at creation; `count` is validated against capacity before any draw.
+- Validation errors (`put` out of range, `pack` of a non-multiple-of-4 length or over capacity) fire before any draw work, same as the count check on the draw path.
+
+### Web (Emscripten) Constraints
+
+- No CLI, tools, update, or capture.
+- `localStorage` persistence (main-thread sync API; `usagi.save` / `usagi.load` stay on the main thread).
+- Fullscreen forced off at load (browser gesture requirement).
+- **Never call `WindowShouldClose()` on web.** raylib's web backend implements it as `emscripten_sleep(12); return false;` — a blocking wait that needs ASYNCIFY. `Session::frame` cfg-guards the call out on emscripten; quit requests flow through the explicit `should_quit` / `lua_quit_requested` flags. `set_target_fps` stays native-only for the same reason.
+- **No ASYNCIFY is linked.** A wasm build only needs Asyncify if C code blocks on the main thread, and nothing on this path does: the frame loop is browser-driven (`emscripten_set_main_loop_arg`), `window_should_close` is cfg'd out, and miniaudio's web backend runs the ScriptProcessorNode path, which creates the AudioContext synchronously inside one EM_ASM and never sleeps. (The `emscripten_sleep(1)` busy-wait sometimes cited lives in miniaudio's AudioWorklet branch, which only builds when `MA_ENABLE_AUDIO_WORKLETS` is defined alongside `-sAUDIO_WORKLET=1 -sWASM_WORKERS=1` — not the case here.) If either assumption changes, the wasm aborts loudly (`unreachable: blocking wait`), not silently.
+- **Decode workers.** The build links `-sUSE_PTHREADS=1` + `PTHREAD_POOL_SIZE=navigator.hardwareConcurrency` (workers pre-spawned before `main`) with a 2GB `MAXIMUM_MEMORY` cap, and sets `-pthread` on every C compile (env `CFLAGS_*` for cc-rs deps; the `SOLA_WEB_PTHREADS=1` opt-in for sola-raylib's CMake flags). The named-image batch (`core/assets/sprite/library.rs`) decodes across the worker pool via `core/assets/threading.rs::decode_parallel`; GPU upload stays on the main thread. Capability is detected at runtime with `emscripten_has_threading_support()` — a browser without SharedArrayBuffer (old browsers, itch embeds without the COOP/COEP opt-in, the itch desktop app) gets the exact pre-pthreads sequential path, and `web/shell.html` prints one console.info line explaining why.
+- **Hosting for workers**: serve the page with `Cross-Origin-Opener-Policy: same-origin` + `Cross-Origin-Embedder-Policy: require-corp`. On itch.io: Embed options → Frame options → "SharedArrayBuffer support". Without them the game still boots and runs; only the decode parallelism is lost.
+- **Not threaded, on purpose**: Lua (the VM is single-threaded by design), raylib's GL context and frame loop, OGG/Vorbis decode (raudio's global device state is not thread-safe), and `usagi.save` / `usagi.load` (localStorage is a main-thread API). Threading the interpreter or the renderer is a different tier of work entirely.
+
+## Configuration Reference
+
+The deep behavior detail behind the config keys `README.md` summarizes. Config sources merge per field with precedence frontmatter > `usagi.conf` (a `_config()` Lua hook would rank last; see below). Values are strings, coerced per field; blank lines and `#` comments in `usagi.conf` are ignored. Config is read once at startup and cached — editing it while running changes nothing until restart.
+
+- **`name`** — display name. Drives the window title bar, the macOS `.app` bundle directory (`Sprite Example.app`), the Info.plist `CFBundleName` / `CFBundleDisplayName`, and (after slugging to ASCII kebab-case) the archive filenames + Linux/Windows binary names produced by `usagi export`. Defaults to the project directory name (`examples/spr/main.lua` → "spr"); falls back to "Usagi" if no path is available.
+- **`pixel_perfect`** (default `false`) — when `true`, the game renders at integer scale multiples only (1×, 2×, 3×, ...) with black letterbox bars filling any leftover window space. When `false`, the game scales at any factor that fits the window while preserving the game's aspect ratio, so bars only appear on the axis with extra room, never distorting the image. The default is `false` because at common fullscreen resolutions (720p, 1080p, 4K) the game's 320×180 native size lands on an integer multiple anyway, and it still looks good in windowed mode.
+- **`game_id`** — reverse-DNS string like `com.brettmakesgames.snake`, namespaces save data and the macOS bundle identifier. Optional.
+- **`icon`** — 1-based tile index into `sprites.png`, used as the window icon and (on `usagi export --target macos`) the `.app` icon: the tile is scaled up and packed into `Resources/AppIcon.icns`. Optional, defaults to the Usagi bunny.
+- **`sprite_size`** (default `16`) — side length, in pixels, of one cell in `sprites.png`. Drives `gfx.spr` indexing, the tilepicker tool's grid, and the window-icon slicer. `sprites.png` must use a multiple of this value on both axes; the window icon falls back to the default when the layout doesn't fit. Flows into `usagi.SPRITE_SIZE`.
+- **Sheet dimension ceiling** — keep `sprites.png` within **8192px on each axis**. GPUs cap texture dimensions (usually 16384 on desktop, but often 8192 or less on web and older hardware); a sheet past the limit uploads clamped, so any sprite sourced beyond it renders as a black square with no error. Lay out hundreds of frames as a grid of rows rather than one very wide row; the engine logs a warning at load when a sheet is too large.
+- **`game_width` / `game_height`** (default `320` / `180`) — the game's render resolution. The internal render target is sized to these dimensions; the window upscales to fit, preserving aspect ratio. Tested range is roughly 320x180 to 640x360. Outside that, the pause-menu and tools UI are pixel-fixed and may overflow at very small sizes or look sparse at very large ones. Sprite size (`usagi.SPRITE_SIZE`, 16) and the bundled font (5x7) don't scale with the resolution, so a 1280x720 game has tiny sprites and tiny text relative to the screen. The web export templates the canvas backing-store and aspect ratio from the configured resolution, so non-16:9 / non-default games ship correctly with the default shell and embed cleanly in itch at any iframe size.
+- **`pause_menu`** (default `true`) — when `true`, the engine intercepts Esc / P / Enter / gamepad Start to open the built-in pause overlay. Set to `false` and those keys flow through to user code so the game can roll its own menu with `usagi.menu_item`, `usagi.toggle_fullscreen`, `usagi.quit`, and the `input.key_*` APIs. Disabling also turns off the keyboard remap UI, the Input Tester, and gamepad-driven menu nav (sub-views of the same overlay), and `usagi.menu_item` registrations no longer render.
+- **`initial_fullscreen`** (default `false`) — when `true`, the game launches in fullscreen. This only sets the default for a player's first launch; once they toggle fullscreen from the pause menu, that saved preference wins on later launches.
+- **`gif_length`** (default `5`) — length in seconds of the rolling GIF capture (Ctrl/Cmd+G, `usagi dev` builds only). Longer recording time leads to higher resource usage and performance drain while the engine gathers frame data. `0` disables GIF recording in all builds, removing the small overhead.
+
+### Deprecated: `_config()`
+
+Older games return a config table from a global `_config()` function. This still works but is deprecated: it forces the engine (and `usagi tools` / `usagi export`) to boot a Lua VM just to read config, and it has a load-order footgun where top-level reads of `usagi.GAME_W` see the default before `_config()` runs. `_config()` has the lowest precedence (frontmatter, then `usagi.conf`, then `_config()`), and Usagi logs a deprecation warning when it's present. Move settings to `usagi.conf` or frontmatter.
+
+## Baseline Version
+
+The specification above describes the codebase as of **v2.2.4** (Rust edition 2024, Lua 5.5 default / LuaJIT opt-in via Cargo features, sola-raylib 6.4.x rlyrvra fork). The structural three-layer refactor is complete; old crate-root paths are superseded by `crate::core::*` / `crate::features::*` / `crate::cli::*`.
+
+## Plans for the Future
+
+Ordered by expected value, not urgency. Each item names what it unlocks and what it costs.
+
+**1. iOS export.** Usagi already cross-compiles a game into a NativeActivity cdylib for Android (`export.rs` builds + packs the APK in-process). The same architecture maps to iOS: a `usagi export --target ios` that builds the engine as a static/cdylib against raylib's iOS-capable platform layer and wraps it in an Xcode project (or a cargo-built static lib + generated Swift shell). raylib's SDL/desktop backends run on iOS today. This is the one platform where "the engine already runs the game from a bundle on a phone OS" is true but shipping is missing. Effort: L — signing/provisioning is the real cost, not code. Reach gain: the largest single-market gap in the current matrix.
+
+**2. wgpu / WebGPU renderer in sola-raylib.** WebGPU is shipped by default in all four engine lines (Chrome/Edge 113+, Firefox 141+ Windows / 145+ Apple Silicon, Safari 26), roughly 89% coverage with gaps on Linux desktops, Windows-on-ARM, older Android. raylib itself has no WebGPU backend; the community discussion (raysan5/raylib #4505) sketches the split needed: core modules + pluggable graphics backend. wgpu targets Dawn/wgpu-native through the converging `webgpu.h`, so the same backend can serve native later.
+
+Honest assessment for Usagi: the renderer is already one draw call per batch; the emscripten GL→WebGL translation overhead sits mostly on rare calls now. A wgpu backend is worth it for (a) removing the GL shim entirely, (b) compute (parties/particles), (c) longevity — not for an immediate frame-rate jump. Effort: large (an rlgl-equivalent surface in sola-raylib, texture/shader stack rework, `gles`-feature-style parity). Sequence it after a WebGL2 measurement so the comparison baseline is fair.
+
+**3. Threading the remaining web decode targets.** PNG decode (the named-image batch) runs on pthread workers today. OGG/Vorbis decode and `usagi.save` / `usagi.load` stay on the main thread: raudio's global device state is not thread-safe for concurrent decode calls, and localStorage is a main-thread-only API. Both are moveable with real engineering — an off-thread vorbis decode that hands PCM to the audio thread, and an IDBFS-backed async save — and both are C-tier changes to subsystems that currently work everywhere, so they wait for a need (a game whose boot is audio-bound) rather than for curiosity.

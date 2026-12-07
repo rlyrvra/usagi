@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.7)
+-- usagi_shim.lua (v2.9)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -937,9 +937,9 @@ function gfx.img_swapped(name, x, y, swaps, alpha)
   love.graphics.draw(img, snap(x), snap(y))
 end
 
--- --- LuaJIT FFI draw buffers (v2.8) ---
+-- --- Engine draw buffers (v2.9) ---
 
--- The engine's LuaJIT flavor registers gfx.buffer / gfx.buffer_addr /
+-- The engine registers gfx.buffer / gfx.buffer_addr /
 -- gfx.sspr_batch_buf / gfx.img_sspr_batch_buf (core/api/gfx/buffer.rs): the
 -- engine owns a pinned f32 buffer, hands its address to Lua once, and game
 -- code fills it via ffi.cast("float*", gfx.buffer_addr(buf)) with plain
@@ -1070,6 +1070,183 @@ if ffi_available then
     batch:clear()
     for i = 0, count - 1 do
       local x, y = p[2 * i], p[2 * i + 1]
+      batch:add(q, snap(x + half_w), snap(y + half_h),
+        rot, scale_x, scale_y, ox, oy)
+    end
+    batch:flush()
+    love.graphics.draw(batch)
+  end
+
+  -- v2.2.4 parity: buf:put / buf:pack exist on the engine under both
+  -- backends, so the shim carries them here too. pack needs
+  -- string.pack-shaped input; LuaJIT has no string.pack, so the method
+  -- errors clearly if a luajit game calls it (the FFI path is the luajit
+  -- fill mechanism anyway).
+  function buf_meta.put(buf, slot, x, y)
+    if slot < 0 or slot * 2 + 1 >= buf._cap then
+      error(("buf:put: slot %d out of capacity of %d sprites")
+        :format(slot, buf._cap / 2), 3)
+    end
+    buf._data[slot * 2] = x
+    buf._data[slot * 2 + 1] = y
+  end
+
+  function buf_meta.pack(buf, bytes)
+    if string.pack == nil then
+      error("buf:pack: string.pack is missing on this Lua (use the FFI fill under LuaJIT)", 3)
+    end
+    if #bytes % 4 ~= 0 then
+      error(("buf:pack: byte length %d is not a multiple of 4 (pack with 'f' fields)")
+        :format(#bytes), 3)
+    end
+    local n = #bytes / 4
+    if n > buf._cap then
+      error(("buf:pack: %d floats exceed the buffer capacity of %d floats")
+        :format(n, buf._cap), 3)
+    end
+    local pos = 1
+    for i = 0, n - 1 do
+      local v
+      v, pos = string.unpack("<f", bytes, pos)
+      buf._data[i] = v
+    end
+  end
+else
+  -- v2.2.4: plain-Lua fallback so a lua55 game's buffer code runs under
+  -- Love unchanged (Love normally ships LuaJIT and takes the FFI branch
+  -- above). Same contract: fixed capacity, x/y pairs from slot 0,
+  -- over-capacity fills error before any draw. buffer_addr has no real
+  -- pointer to hand out without the FFI, so it returns an opaque handle
+  -- (games that ffi.cast it need the FFI branch).
+  local buf_meta = {}
+
+  function buf_meta.addr(buf)
+    return buf
+  end
+
+  function buf_meta.cap(buf)
+    return buf._cap
+  end
+
+  function buf_meta.put(buf, slot, x, y)
+    if slot < 0 or slot * 2 + 1 >= buf._cap then
+      error(("buf:put: slot %d out of capacity of %d sprites")
+        :format(slot, buf._cap / 2), 3)
+    end
+    buf._data[slot * 2 + 1] = x
+    buf._data[slot * 2 + 2] = y
+  end
+
+  function buf_meta.pack(buf, bytes)
+    if #bytes % 4 ~= 0 then
+      error(("buf:pack: byte length %d is not a multiple of 4 (pack with 'f' fields)")
+        :format(#bytes), 3)
+    end
+    local n = #bytes / 4
+    if n > buf._cap then
+      error(("buf:pack: %d floats exceed the buffer capacity of %d floats")
+        :format(n, buf._cap), 3)
+    end
+    local pos = 1
+    for i = 1, n do
+      local v
+      v, pos = string.unpack("<f", bytes, pos)
+      buf._data[i] = v
+    end
+  end
+
+  function gfx.buffer(capacity)
+    capacity = math.floor(capacity or 0)
+    if capacity < 0 then
+      error("gfx.buffer: capacity must be >= 0", 2)
+    end
+    return setmetatable({ _data = {}, _cap = capacity }, buf_meta)
+  end
+
+  function gfx.buffer_addr(buf)
+    if type(buf) ~= "table" or buf._data == nil then
+      error("gfx.buffer_addr: expected a buffer from gfx.buffer", 2)
+    end
+    return buf
+  end
+
+  -- One SpriteBatch per texture, sized to the largest fill seen so far
+  -- and reused across frames — the same allocation-free steady state as
+  -- the FFI branch above.
+  local buffer_batch_cache = {}
+
+  local function batch_for(img, max_sprites)
+    local entry = buffer_batch_cache[img]
+    if entry == nil or entry.cap < max_sprites then
+      entry = {
+        batch = love.graphics.newSpriteBatch(img, max_sprites, "dynamic"),
+        cap = max_sprites,
+      }
+      buffer_batch_cache[img] = entry
+    end
+    return entry.batch
+  end
+
+  local function validate_buf(fn_name, buf, count)
+    if type(buf) ~= "table" or buf._data == nil then
+      error(fn_name .. ": expected a buffer from gfx.buffer", 3)
+    end
+    count = math.floor(count or 0)
+    if count < 0 then
+      error(fn_name .. ": count must be a finite number >= 0", 3)
+    end
+    if count * 2 > buf._cap then
+      error(("%s: %d sprites exceed the buffer capacity of %d sprites")
+        :format(fn_name, count, buf._cap / 2), 3)
+    end
+    return count
+  end
+
+  function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
+                              flip_x, flip_y, rotation, tint, alpha)
+    local img = load_sprites()
+    if not img then return end
+    count = validate_buf("gfx.sspr_batch_buf", buf, count)
+    if count == 0 then return end
+    local q = love.graphics.newQuad(sx, sy, sw, sh,
+      img:getWidth(), img:getHeight())
+    set_color(tint, alpha)
+    local scale_x = (dw / sw) * (flip_x and -1 or 1)
+    local scale_y = (dh / sh) * (flip_y and -1 or 1)
+    local ox, oy = sw / 2, sh / 2
+    local half_w, half_h = dw / 2, dh / 2
+    local rot = rotation or 0
+    local p = buf._data
+    local batch = batch_for(img, count)
+    batch:clear()
+    for i = 0, count - 1 do
+      local x, y = p[2 * i + 1], p[2 * i + 2]
+      batch:add(q, snap(x + half_w), snap(y + half_h),
+        rot, scale_x, scale_y, ox, oy)
+    end
+    batch:flush()
+    love.graphics.draw(batch)
+  end
+
+  function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
+                                  flip_x, flip_y, rotation, tint, alpha)
+    local img = load_img(name)
+    if not img then return end
+    count = validate_buf("gfx.img_sspr_batch_buf", buf, count)
+    if count == 0 then return end
+    local q = love.graphics.newQuad(sx, sy, sw, sh,
+      img:getWidth(), img:getHeight())
+    set_color(tint, alpha)
+    local scale_x = (dw / sw) * (flip_x and -1 or 1)
+    local scale_y = (dh / sh) * (flip_y and -1 or 1)
+    local ox, oy = sw / 2, sh / 2
+    local half_w, half_h = dw / 2, dh / 2
+    local rot = rotation or 0
+    local p = buf._data
+    local batch = batch_for(img, count)
+    batch:clear()
+    for i = 0, count - 1 do
+      local x, y = p[2 * i + 1], p[2 * i + 2]
       batch:add(q, snap(x + half_w), snap(y + half_h),
         rot, scale_x, scale_y, ox, oy)
     end

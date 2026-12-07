@@ -3,6 +3,74 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.2.4 - December 07, 2026
+
+Features:
+
+- **The draw-buffer family works on both backends.** `gfx.buffer`,
+  `gfx.buffer_addr`, `gfx.sspr_batch_buf`, and `gfx.img_sspr_batch_buf` were
+  registered only under the `luajit` feature because filling the engine's
+  pinned `f32` buffer needed the FFI. One API shape, resolved in-engine: the
+  fill mechanism is the per-backend internal and now lives entirely in
+  `buffer.rs` v1.2 — LuaJIT keeps the FFI path verbatim, Lua 5.5 fills through
+  two new buffer methods registered under both features: `buf:put(slot, x, y)`
+  (one crossing per sprite, no table traffic) and `buf:pack(bytes)` (bulk fill
+  from a `string.pack` blob, one crossing per frame). Validation matches the
+  draw path everywhere; engine unit tests cover both fill paths byte for byte.
+  The LuaLS stubs (`meta/gfx.lua`), the android probe (v1.4, buffer rows now
+  run on every flavor plus a new `buf:put/buf:pack` row), and the LOVE2D shim
+  (v2.9: put/pack on the FFI path plus a plain-Lua fallback branch) all track
+  the new surface.
+
+Performance:
+
+- **The web build links no ASYNCIFY.** Nothing on the web path blocks: the
+  frame loop is browser-driven, `window_should_close` is cfg'd out on
+  emscripten (raylib's web backend implements it as `emscripten_sleep(12)`),
+  and miniaudio's web backend runs the ScriptProcessorNode path, which never
+  sleeps — the `emscripten_sleep(1)` busy-wait an older comment cited lives in
+  miniaudio's AudioWorklet branch, which this build does not compile
+  (`MA_ENABLE_AUDIO_WORKLETS` is undefined). Dropping the flag removes ~100 KB
+  of instrumentation and a small per-call overhead. If an assumption ever
+  changes, the wasm aborts loudly (`unreachable: blocking wait`).
+- **Boot PNG decode runs on pthread workers on web.** The web build links
+  `-sUSE_PTHREADS=1` + `PTHREAD_POOL_SIZE=navigator.hardwareConcurrency` +
+  a 2GB `MAXIMUM_MEMORY` cap, and compiles every C object with `-pthread` (env
+  `CFLAGS_*` for cc-rs deps; a `SOLA_WEB_PTHREADS=1` opt-in makes sola-raylib's
+  build.rs append it to raylib's CMake flags). The named-image batch
+  (`sprites/*.png`, the N-asset part of boot) decodes across the pre-spawned
+  worker pool via `core/assets/threading.rs` and uploads on the main thread;
+  the sheet, palette, and font are single assets and keep the sequential path.
+  Decoded images cross the pool boundary inside `sprite/mod.rs`'s `DecodedImage`
+  (a narrow `Send` carrier, re-owned on the main thread); sola-raylib also
+  gains `unsafe impl Send for Image` with the full safety argument.
+  Capability is detected at runtime (`emscripten_has_threading_support()`):
+  without SharedArrayBuffer — old browsers, itch embeds without the frame
+  opt-in, the itch desktop app — every spawn is skipped and decode runs inline
+  in input order, the exact pre-pthreads path. `web/shell.html` prints one
+  console.info line naming the missing header when the capability is absent.
+  Hosting for workers: `Cross-Origin-Opener-Policy: same-origin` +
+  `Cross-Origin-Embedder-Policy: require-corp` (itch: Embed options → Frame
+  options → SharedArrayBuffer support). Lua, raylib's GL context and frame
+  loop, OGG/Vorbis decode, and `usagi.save` / `usagi.load` stay on the main
+  thread — documented in `README_DEV.md`.
+
+Documentation:
+
+- **`README.md`, `README_DEV.md`, `DEVELOPING.md`, `ANDROID.md` overhauled.**
+  `README.md` is the user-facing surface: a table of contents, the fork-vs-
+  official comparison, the opt-in API philosophy, and the full Lua API with
+  sparse notes — the deep per-key config behavior and the deprecated
+  `_config()` hook moved to a new Configuration Reference in `README_DEV.md`.
+  `README_DEV.md` carries the technical specification (structure, layers,
+  invariants, subsystem notes including the new Draw Buffers and Web sections)
+  plus Plans for the Future (iOS export, wgpu renderer, the remaining web
+  decode targets). `DEVELOPING.md` gains a table of contents, a Decode Workers
+  section, and the corrected no-ASYNCIFY web story. `ANDROID.md` gains a table
+  of contents. Maintenance rules applied throughout: state what is true, do
+  not narrate changes; deletion is a move (every removed fact landed in its
+  new home); one home per fact; no emoji.
+
 ## v2.2.3 - December 07, 2026
 
 Fixes:

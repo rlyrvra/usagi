@@ -602,18 +602,22 @@ function gfx.shader_set(name) end
 ---@param value number|number[]                           float, or {x, y} / {x, y, z} / {x, y, z, w}
 function gfx.shader_uniform(name, value) end
 
----LuaJIT only. Allocates an engine-owned flat `f32` draw buffer of
----`capacity` slots (two slots per sprite: x, y). The capacity is fixed
----and the buffer is pinned for the session (v2.2.3), so the pointer
----handed out by `gfx.buffer_addr` (or `buf:addr()`) never dangles — even
----if the game drops its Lua reference. Cache it once and cast it with
----LuaJIT FFI: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`.
----Writing `p[k] = v` from LuaJIT is a plain JIT-compiled store with zero
----engine crossings; feed the buffer to `gfx.sspr_batch_buf` to draw it.
+---Allocates an engine-owned flat `f32` draw buffer of `capacity` slots
+---(two slots per sprite: x, y). The capacity is fixed and the buffer is
+---pinned for the session (v2.2.3), so the pointer handed out by
+---`gfx.buffer_addr` (or `buf:addr()`) never dangles — even if the game
+---drops its Lua reference.
+---Fill paths (same draw API on every backend):
+---- LuaJIT FFI: `local p = ffi.cast("float*", gfx.buffer_addr(buf))`,
+---  then `p[k] = v` is a plain JIT-compiled store with zero engine
+---  crossings.
+---- Lua 5.5: `buf:put(slot, x, y)` (one crossing per sprite) or
+---  `buf:pack(string.pack(...))` (one crossing per frame).
+---Feed the buffer to `gfx.sspr_batch_buf` to draw it.
 ---@param capacity integer  f32 slot count (2 per sprite)
 function gfx.buffer(capacity) end
 
----LuaJIT only. Returns a pointer handle to a `gfx.buffer` allocation, for
+---Returns a pointer handle to a `gfx.buffer` allocation, for
 ---`ffi.cast("float*", addr)`. Same as calling `buf:addr()`. v2.2.3: this is
 ---a lightuserdata (type "userdata"), not a number — the pointer travels in
 ---LuaJIT's full 64-bit slot and `ffi.cast` moves it verbatim, so it can
@@ -622,8 +626,28 @@ function gfx.buffer(capacity) end
 ---@return userdata
 function gfx.buffer_addr(buf) end
 
----LuaJIT only. Draws `count` sprites from a `gfx.buffer` (x, y pairs
----starting at slot 0) with one shared source rect — the FFI-pointer
+---Writes one sprite position into a `gfx.buffer`: `slot` is the 0-based
+---sprite index, and the pair `(x, y)` lands in the sprite's two f32 slots.
+---One engine crossing per sprite with no table traffic — the Lua 5.5
+---equivalent of one FFI store pair. Also available under LuaJIT, where the
+---FFI path stays the fastest fill. Errors when `slot` is outside the
+---capacity (capacity / 2 sprites).
+---@param slot integer  0-based sprite index
+---@param x    number   sprite x
+---@param y    number   sprite y
+function buf:put(slot, x, y) end
+
+---Bulk-fills a `gfx.buffer` from the start (slot 0) with one crossing per
+---call: `bytes` is the output of `string.pack` with little-endian `f`
+---fields, e.g. `buf:pack(string.pack("<" .. ("f"):rep(n * 2), x1, y1, x2,
+---y2, ...))` — plain VM work between crossings. Overwrites the first
+---`#bytes / 4` f32 slots from slot 0 and leaves the rest untouched. Errors
+---when the byte length is not a multiple of 4 or exceeds the capacity.
+---@param bytes string  little-endian f32 blob from `string.pack`
+function buf:pack(bytes) end
+
+---Draws `count` sprites from a `gfx.buffer` (x, y pairs
+---starting at slot 0) with one shared source rect — the fill-buffer
 ---sibling of `gfx.sspr_batch`, with the same flip/rotation/tint
 ---semantics. `count` sprites consume `2*count` slots and must fit the
 ---buffer capacity. Rotation 0 draws through the direct rlgl quad path.
@@ -632,7 +656,7 @@ function gfx.buffer_addr(buf) end
 function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
                             flip_x, flip_y, rotation, tint, alpha) end
 
----LuaJIT only. `gfx.img_sspr_batch` + `gfx.sspr_batch_buf`: draws
+---`gfx.img_sspr_batch` + `gfx.sspr_batch_buf`: draws
 ---`count` sprites from a `gfx.buffer` using a named image's texture.
 ---@param buf       userdata  buffer from `gfx.buffer`
 ---@param count     number    sprite count (pairs consumed: `2*count`)

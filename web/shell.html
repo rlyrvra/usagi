@@ -173,6 +173,29 @@
     }
     _usagi_fetch_bundle();
 
+    // Decode-worker capability probe. The wasm runtime is built with
+    // `-sUSE_PTHREADS=1` so boot PNG decodes can run on pthread workers;
+    // workers need SharedArrayBuffer, which a page only gets when it is
+    // cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin` +
+    // `Cross-Origin-Embedder-Policy: require-corp`). The engine's
+    // `emscripten_has_threading_support()` already detects this and falls
+    // back to main-thread decode; this probe only surfaces WHY in the
+    // console, so hosting mistakes (missing headers, itch embed without
+    // the SharedArrayBuffer frame option) are one DevTools look away from
+    // a diagnosis instead of an unexplained slow boot. Non-fatal by
+    // design: without threads the game boots exactly as before.
+    if (typeof SharedArrayBuffer === "undefined" || !self.crossOriginIsolated) {
+      console.info(
+        "usagi: SharedArrayBuffer unavailable (crossOriginIsolated=" +
+          String(!!self.crossOriginIsolated) +
+          ") — asset decode stays on the main thread. " +
+          "To enable decode workers, serve this page with " +
+          "'Cross-Origin-Opener-Policy: same-origin' and " +
+          "'Cross-Origin-Embedder-Policy: require-corp' " +
+          "(on itch.io: Embed options > Frame options > SharedArrayBuffer support)."
+      );
+    }
+
     var Module = {
       canvas: document.getElementById("canvas"),
       // Don't auto-run main(); we drive it from the click handler so the

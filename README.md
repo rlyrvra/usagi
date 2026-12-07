@@ -2,7 +2,7 @@
 
 # Usagi - Simple 2D Game Engine for Rapid Prototyping (zeafy-fork)
 
-Usagi is a 2D game engine for making pixel art games in **Lua** 5.5 (and LuaJIT). It features live reload, single-command cross-platform export, and a pause menu with input remapping built in.
+Usagi is a 2D game engine for making pixel art games in **Lua** 5.5 (and LuaJIT). It features live reload, single-command cross-platform export (Linux, macOS, Windows, Android, and web), and a pause menu with input remapping built in.
 
 [▶ Watch the 55 second engine trailer.](https://assets.brettchalupa.com/usagi.mp4)
 
@@ -11,31 +11,84 @@ Usagi is free software originally created by [Brett Chalupa](https://brettchalup
 **Links:** [usagiengine.com](https://usagiengine.com) •
 [Book](https://book.usagiengine.com) •
 [Discord](https://usagiengine.com/discord) •
-[r/UsagiEngine](https://reddit.com/r/UsagiEngine) •
 [Quickstart Video](https://www.youtube.com/watch?v=0i1wIm6c6Rw)
 
-## Install
+Latest release: **v2.2.4**. [View the changelog.](CHANGELOG.md)
 
-Download the Usagi executable for your operating system from one of the
-following official locations:
+## Contents
 
-- [Codeberg](https://codeberg.org/brettchalupa/usagi/releases/latest)
-- [GitHub](https://github.com/rlyrvra/usagi/releases)
-- [itch.io](https://brettchalupa.itch.io/usagi)
+- [Fork vs Official](#fork-vs-official)
+- [Features](#features)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Updating Usagi](#updating-usagi)
+- [Feedback and Issues](#feedback-and-issues)
+- [Goals and Non-goals](#goals-and-non-goals)
+- [Project Layout](#project-layout)
+  - [Multiple Lua Files](#multiple-lua-files)
+- [The Lua API](#the-lua-api)
+  - [Philosophy and Style](#philosophy-and-style)
+  - [Compound Assignment Operators (Lua 5.5)](#compound-assignment-operators-lua-55)
+  - [Cheatsheet](#cheatsheet)
+  - [Callbacks](#callbacks)
+  - [Configuration](#configuration)
+    - [Window Sizing and Scaling](#window-sizing-and-scaling)
+  - [`gfx`](#gfx)
+    - [Custom Palettes (`palette.png`)](#custom-palettes-palettepng)
+    - [Custom Fonts (`font.png`)](#custom-fonts-fontpng)
+    - [Scaling Sprites](#scaling-sprites)
+    - [Fill-Buffer Batching](#fill-buffer-batching)
+  - [`input`](#input)
+    - [Control Glyphs (Source-Aware)](#control-glyphs-source-aware)
+    - [Mouse](#mouse)
+    - [Touch](#touch)
+    - [Direct Keyboard (If You Really Need It)](#direct-keyboard-if-you-really-need-it)
+  - [`sfx`](#sfx)
+  - [`music`](#music)
+  - [`util`](#util)
+  - [`usagi`](#usagi)
+  - [Loading Game Data: JSON and Text](#loading-game-data-json-and-text)
+  - [Encoding a Lua Table as JSON](#encoding-a-lua-table-as-json)
+  - [Effects: Hitstop, Screen Shake, Flash, Slow-mo](#effects-hitstop-screen-shake-flash-slow-mo)
+  - [Shaders (Advanced)](#shaders-advanced)
+  - [Indexing](#indexing)
+  - [Randomness](#randomness)
+  - [Coming from Pico-8?](#coming-from-pico-8)
+- [Shortcuts](#shortcuts)
+- [Writing Reload-Friendly Scripts](#writing-reload-friendly-scripts)
+- [Reset](#reset)
+- [Examples](#examples)
+- [Tools](#tools)
+  - [Jukebox](#jukebox)
+  - [TilePicker](#tilepicker)
+  - [SaveInspector](#saveinspector)
+  - [ColorPalette](#colorpalette)
+  - [Bring Your Own Tools](#bring-your-own-tools)
+- [Export](#export)
+  - [macOS Notes](#macos-notes)
+  - [Android](#android)
+  - [Cross-Platform Templates](#cross-platform-templates)
+  - [Building for Unsupported Platforms](#building-for-unsupported-platforms)
+  - [Web Shell](#web-shell)
+  - [Notes](#notes)
+- [Porting to Love2D](#porting-to-love2d)
+- [Debugging](#debugging)
+  - [Verbose Mode (`USAGI_VERBOSE=1`)](#verbose-mode-usagi_verbose1)
+- [Developing](#developing)
+- [Reference and Inspiration](#reference-and-inspiration)
+- [Engine Assets](#engine-assets)
+- [Credits](#credits)
+- [(Un)license](#unlicense)
 
-Or you can install it via the **Homebrew (package manager)** using the community
-tap:
+## Fork vs Official
 
-```
-brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
-brew install usagi
-```
+This fork ([rlyrvra/usagi](https://github.com/rlyrvra/usagi)) tracks the official Usagi Engine ([brettchalupa/usagi](https://github.com/brettchalupa/usagi)) and diverges where the platforms and features below demand it:
 
-Latest release: **v2.2.3**.
+- **Features vs official:** multiple sprite sheets (stateless named images), batching for primitives and sprite sheets, Android export, and active support for "graduating" to other engines like Love2D through shims — with the shims actively maintained here.
+- **Core philosophy vs official:** human and AI contributors are welcome, so long as features they contribute are rigorously tested against the platforms this fork supports: Windows, macOS, Linux, and Android.
+- **Usagi Engine's scope:** Usagi Engine is a viable game engine to ship products with, not merely a prototyping tool. It is still smaller than most engines and a rapid prototyping tool, but it should not constrain the user on what its ideas of "constraints" are; instead it provides opt-in constraints they can live with, and makes that as easy as possible.
 
-[View the changelog.](https://usagiengine.com/changelog)
-
-![Rotating cube demo](/website/demo.gif)
+This section describes where the fork stands relative to the official engine; it is a comparison, not a changelog. For what changed in each release, read [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -47,16 +100,28 @@ Latest release: **v2.2.3**.
   fullscreen toggle, and per-game keyboard + gamepad remapping.
 - **Easy save data.** One function to save and load your game state as a Lua
   table.
-- **Small, fixed API.** You can't do everything, but you've got what you need to
-  make a great 2D game.
+- **Small, easy to choose API.** The API is opt-in as your games require it:
+  you are not paying for a subsystem you never touch.
 - **Scoped-focused, not constraint-focused.** 320x180 default resolution, 16x16
-  default sprite grid, a single `sprites.png` for textures.
+  default sprite grid, a single `sprites.png` for textures — and named images,
+  custom palettes, and custom fonts when a game needs them.
 
 Bring your own sound effects, sprite editor, and music tools.
 
-![Menu preview showing Continue, Settings, Clear Save Data, Reset Game, and Quit options](/website/menu.png)
+## Installation
 
-## Hello, Usagi
+Download the Usagi executable for your operating system from the
+[fork's releases](https://github.com/rlyrvra/usagi/releases).
+
+Or you can install it via the **Homebrew (package manager)** using the community
+tap:
+
+```
+brew tap brettchalupa/usagi https://codeberg.org/brettchalupa/usagi
+brew install usagi
+```
+
+## Quick Start
 
 Bootstrap a project and start it in dev mode:
 
@@ -89,20 +154,16 @@ touch `main.lua`.
 
 ## Feedback and Issues
 
-Open an [issue](https://codeberg.org/brettchalupa/usagi/issues/new) for
-feedback, requests, and bugs. Search first to avoid duplicates.
+Open an [issue](https://github.com/rlyrvra/usagi/issues) for feedback,
+requests, and bugs. Search first to avoid duplicates.
 
-## Goals and non-goals
+## Goals and Non-goals
 
-Usagi is for rapid 2D pixel-art prototyping in Lua. It's a great fit if you want
-to quickly try out an idea, if you're new to game programming, if you've hit
-Pico-8's token limit, or if you want something simpler than Love2D.
+Usagi is for rapid 2D pixel-art prototyping in Lua. It's a great fit if you want to quickly try out an idea, if you're new to game programming, if you've hit Pico-8's token limit, or if you want something simpler than Love2D.
 
-It is **not** a fantasy console or a Love2D replacement. It doesn't target
-mobile or VR, and it isn't built for medium-to-large polished games.
+It is **not** a fantasy console or a Love2D replacement. It's a rapid prototyping tool that's small enough to ship games as fast and as simple as possible but capable of scaling enough for your needs. It isn't built and does not have the capability of shipping large polished games.
 
-**Why Lua:** small, widely used in game tooling, and powerful enough to stay out
-of your way.
+**Why Lua:** small, widely used in game tooling, and powerful enough to stay out of your way.
 
 ## Project Layout
 
@@ -114,13 +175,17 @@ what a folder structure could look like for a multi-file project:
 ```
 my_game/
   main.lua           -- required: your game's entry point
+  usagi.conf         -- optional: game config (see Configuration)
   sprites.png        -- optional: 16×16 sprite sheet (PNG with alpha)
-  palette.png        -- optional: custom palette (1px tall, one color per pixel)
+  sprites/           -- optional: named images, file stems become names
+    player.png
+    bg.png
+  palette.png        -- optional: custom palette (see Custom Palettes)
   font.png           -- optional: custom font (bake with `usagi font bake`)
   enemies.lua        -- optional: require "enemies"
   data/
-    level.json       -- optional: JSON data, loadable with `usagi.read_json("level.json")
-    dialog.txt       -- optional: text data, loadable with `usagi.read_text("dialog.txt")
+    level.json       -- optional: JSON data, loadable with `usagi.read_json("level.json")`
+    dialog.txt       -- optional: text data, loadable with `usagi.read_text("dialog.txt")`
   scenes/
     main_menu.lua    -- optional: require "scenes.main_menu" - source code can be in folders
   sfx/               -- optional: .wav files, file stems become sfx names
@@ -146,7 +211,8 @@ Run with:
 - `usagi export path/to/my_game` packages a game for distribution: zips for
   Linux, macOS, Windows, and the web, plus a portable `.usagi` bundle. See the
   **Export** section below.
-- `usagi export --target android --output my-game.apk` see [ANDROID.md](ANDROID.md)
+- `usagi export --target android --output my-game.apk` builds the Android app;
+  see [ANDROID.md](ANDROID.md).
 
 You can also run Usagi commands without a path to have them run in the current
 directory, like `usagi dev` or `usagi export`.
@@ -155,9 +221,7 @@ Running the binary with no arguments at all (double-clicking it, or launching a
 `.desktop` file) opens a small launcher window. Drop a `main.lua` or a project
 folder onto it and Usagi starts `usagi dev` on that path.
 
-##
-
-### Multiple Lua files
+### Multiple Lua Files
 
 `require "name"` resolves to `name.lua` in the project root, falling back to
 `name/init.lua` if that misses. Dotted names (`require "world.tiles"`) become
@@ -182,7 +246,9 @@ those read from the OS filesystem, which works in `usagi dev` but breaks in web
 and exported builds. `require` goes through Usagi's virtual filesystem, so it
 works everywhere.
 
-## Lua API
+## The Lua API
+
+### Philosophy and Style
 
 **Philosophy:** keep it simple, name things clearly, and prefer fixed function
 signatures.
@@ -197,7 +263,37 @@ at file scope is flagged as an accidental missing `local`. Engine API (`gfx`,
 `input`, `sfx`, `music`, `usagi`) stays lowercase and is exempt from the lint
 via `meta/usagi.lua`.
 
+Both Lua backends — **Lua 5.5** (the default) and **LuaJIT** (opt-in) — expose
+the exact same API surface. Where a backend differs (see
+[Fill-Buffer Batching](#fill-buffer-batching)), the engine resolves it in-engine
+so game code stays portable.
+
 [View the Lua 5.5 docs for full language reference.](https://www.lua.org/manual/5.5/)
+
+### Compound Assignment Operators (Lua 5.5)
+
+Usagi runs each `.lua` source through a tiny preprocessor before handing it to
+the Lua VM, adding compound assignment sugar:
+
+| operator | rewrite     |
+| -------- | ----------- |
+| `+=`     | `x = x + y` |
+| `-=`     | `x = x - y` |
+| `*=`     | `x = x * y` |
+| `/=`     | `x = x / y` |
+| `%=`     | `x = x % y` |
+
+```lua
+State.score += 1
+State.timer += dt
+```
+
+Limitations: the rewrite is line-anchored, so `if cond then x += 1 end` is left
+as-is (use longhand). The LHS is duplicated verbatim, so `t[f()] += 1` calls
+`f()` twice.
+
+The included `.luarc.json` from `usagi init` declares these as nonstandard
+symbols so the lua-language-server does not underline them as syntax errors.
 
 ### Cheatsheet
 
@@ -207,7 +303,7 @@ via `meta/usagi.lua`.
 usagi.GAME_W
 usagi.GAME_H
 usagi.SPRITE_SIZE
-usagi.PLATFORM -- "web" | "macos" | "linux" | "windows" | "unknown"
+usagi.PLATFORM -- "web" | "macos" | "linux" | "windows" | "android" | "unknown"
 usagi.IS_DEV
 usagi.IS_RELEASE
 usagi.elapsed
@@ -243,8 +339,8 @@ gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing?)
 gfx.rect(x, y, w, h, color, alpha?)
 gfx.rect_fill(x, y, w, h, color, alpha?)
 gfx.rect_ex(x, y, w, h, thickness, color, alpha?)
-gfx.circ(x, y, r, color, alpha?) 
-gfx.circ_fill(x, y, r, color, alpha?) 
+gfx.circ(x, y, r, color, alpha?)
+gfx.circ_fill(x, y, r, color, alpha?)
 gfx.circ_ex(x, y, r, thickness, color, alpha?)
 gfx.line(x1, y1, x2, y2, color, alpha?)
 gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha?)
@@ -274,7 +370,8 @@ gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, ro
 gfx.shader_set(name)
 gfx.shader_uniform(name, value)
 
---- batching draws (both backends - lua55 & luajit)
+--- batching draws (one call per family, table entries - both backends)
+
 gfx.texts(entries)
 gfx.rects(entries)
 gfx.rects_fill(entries)
@@ -287,12 +384,15 @@ gfx.lines_ex(entries)
 gfx.tris(entries)
 gfx.tris_fill(entries)
 gfx.pxs(entries)
-gfx.sspr_batch(sx, sy, sw, sh positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
+gfx.sspr_batch(sx, sy, sw, sh, positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_sspr_batch(name, sx, sy, sw, sh, positions, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 
--- batching draws (much more efficient - luajit)
+--- fill-buffer batching (one draw, no per-sprite table traffic - both backends)
+
 gfx.buffer(capacity)
 gfx.buffer_addr(buf)
+buf:put(slot, x, y)
+buf:pack(bytes)
 gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 
@@ -326,12 +426,6 @@ input.held(action)
 input.released(action)
 input.mapping_for(action)
 input.last_source()
-input.touch_count()
-input.touch(idx)
-input.touch_held(idx)
-input.touch_pressed(idx)
-input.touch_released(idx)
-
 input.LEFT, input.RIGHT, input.UP, input.DOWN
 input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6, input.START
 input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD
@@ -342,7 +436,7 @@ input.touch_count()
 input.touch(idx)
 input.touch_held(idx)
 input.touch_pressed(idx)
-input.touch_released(idx) 
+input.touch_released(idx)
 
 -- Input -- mouse
 
@@ -419,39 +513,23 @@ util.ease.expo_out(a, b, progress)
 util.ease.expo_in_out(a, b, progress)
 ```
 
-### Compound assignment operators (Lua 5.5)
-
-Usagi runs each `.lua` source through a tiny preprocessor before handing it to
-the Lua VM, adding compound assignment sugar:
-
-| operator | rewrite     |
-| -------- | ----------- |
-| `+=`     | `x = x + y` |
-| `-=`     | `x = x - y` |
-| `*=`     | `x = x * y` |
-| `/=`     | `x = x / y` |
-| `%=`     | `x = x % y` |
-
-```lua
-State.score += 1
-State.timer += dt
-```
-
-Limitations: the rewrite is line-anchored, so `if cond then x += 1 end` is left
-as-is (use longhand). The LHS is duplicated verbatim, so `t[f()] += 1` calls
-`f()` twice.
-
-The included `.luarc.json` from `usagi init` declares these as nonstandard
-symbols so the lua-language-server does not underline them as syntax errors.
-
 ### Callbacks
 
 Define any of these as globals for Usagi to call them:
 
 - `_init()` — once at start, and on [Reset](#reset). Initialize `State` (and any
-  other cross-frame globals) here.
+  other cross-frame globals) here. Note the reset mechanics: `_init` re-runs on
+  a hard reset, but a state *reload* does not re-run module-local initialization
+  — anything held in module locals has to be re-initialized or it will error.
 - `_update(dt)` — each frame, before draw. `dt` is seconds since last frame.
-- `_draw(dt)` — each frame, after update. `dt` same as above.
+  Input reads, state mutation, effect calls, `sfx` / `music` calls live here.
+- `_draw(dt)` — each frame, after update. `dt` same as above. Every `gfx.*`
+  draw call lives here — drawing is illegal outside `_draw` and raises a
+  catchable Lua error.
+
+Calling a function outside its domain (a `gfx.*` draw in `_update`, an input
+read in `_draw`) errors at the call site rather than corrupting state; if you
+see that error, the call belongs in the other callback.
 
 ### Configuration
 
@@ -467,7 +545,7 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # game_id = <string>              // Reverse-DNS persistence namespace
 # pixel_perfect = <bool>          // false; integer-only upscale vs fill-with-aspect
 # screen_fit = <string>           // "letterbox" (default) | "stretch" | "cover"
-# screen_orientation = <string>   // unset (sensor) | "portrait" | "landscape" | "sensor"; exported to the APK manifest (A1)
+# screen_orientation = <string>   // unset (sensor) | "portrait" | "landscape"; Android export reads it
 # pause_menu = <bool>             // true; enable pause overlay
 # pause_on_focus_lost = <bool>    // true; auto-pause when unfocused
 # initial_fullscreen = <bool>     // false; launch fullscreen on first run
@@ -477,20 +555,24 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # icon = <int>                    // 1-based sprites.png tile for window/launcher icon (>= 1)
 # gif_length = <number>           // 5.0; rolling GIF buffer seconds (finite)
 # max_fps = <int>                 // 60; native frame cap (>= 1; web keeps browser pacing)
-# show_touch_controls = <string>  // selection (see examples/android); legacy true/false still parse
-## `show_touch_controls` selection (all-or-nothing `true`/`false` still parse): ##
-# show_touch_controls = never            # historical false; no overlay anywhere
-# show_touch_controls = always           # historical true; overlay everywhere
-# show_touch_controls = android          # platform token: android only
-# show_touch_controls = web,android      # comma-separated platform tokens
-# show_touch_controls = mobile           # alias: android + web
-# show_touch_controls = detect           # hidden until the first real touch
-# show_touch_controls = android,detect   # always on android, detect elsewhere
+# show_touch_controls = <string>  // selection (see Touch); legacy true/false still parse
 # touch_buttons = <string>        // ""; comma-separated ACTION_NAMES for the overlay (e.g. "LEFT, BTN1, START")
 # touch_scale = <number>          // 1.0; overlay button scale multiplier
 # touch_opacity = <number>        // 1.0; overlay button opacity (0.0..=1.0)
 # android_version_code = <int>    // 1; APK versionCode
 # android_version_name = <string> // "1.0"; APK versionName label
+```
+
+The `show_touch_controls` selection accepts platform tokens and combinations:
+
+```conf
+# show_touch_controls = never            # no overlay anywhere
+# show_touch_controls = always           # overlay everywhere
+# show_touch_controls = android          # android only
+# show_touch_controls = web,android      # comma-separated platform tokens
+# show_touch_controls = mobile           # alias: android + web
+# show_touch_controls = detect           # hidden until the first real touch
+# show_touch_controls = android,detect   # always on android, detect elsewhere
 ```
 
 Frontmatter comments must start on the very first line of `main.lua` (no blank
@@ -517,92 +599,37 @@ Values are strings, coerced per field: `pixel_perfect = true`,
 `game_width = 480`, `name = My Game` (no quotes, spaces kept). Blank lines and
 `#` comments in `usagi.conf` are ignored.
 
-Supported keys:
+Key meanings, briefly:
 
-- `name`: display name. Drives the window title bar, the macOS `.app` bundle
-  directory (`Sprite Example.app`), the Info.plist `CFBundleName` /
-  `CFBundleDisplayName`, and (after slugging to ASCII kebab-case) the archive
-  filenames + Linux/Windows binary names produced by `usagi export`. Defaults to
-  the project directory name (`examples/spr/main.lua` → "spr"); falls back to
-  "Usagi" if no path is available.
-- `pixel_perfect` (default `false`): when `true`, the game renders at integer
-  scale multiples only (1×, 2×, 3×, ...) with black letterbox bars filling any
-  leftover window space. When `false`, the game scales at any factor that fits
-  the window while preserving the game's aspect ratio, so bars only appear on
-  the axis with extra room, never distorting the image. The default is `false`
-  because at common fullscreen resolutions (720p, 1080p, 4K) the game's 320×180
-  native size lands on an integer multiple anyway, and it still looks good in
-  windowed mode.
-- `game_id`: reverse-DNS string like `com.brettmakesgames.snake`, namespaces
-  save data and the macOS bundle identifier. Optional.
-- `icon`: 1-based tile index into `sprites.png`, used as the window icon and (on
-  `usagi export --target macos`) the `.app` icon. Optional, defaults to Usagi
-  bunny.
-- `sprite_size` (default `16`): side length, in pixels, of one cell in
-  `sprites.png`. Drives `gfx.spr` indexing, the tilepicker tool's grid, and the
-  window-icon slicer. Your `sprites.png` must use a multiple of this value on
-  both axes; the window icon falls back to the default when the layout doesn't
-  fit. The value also flows into `usagi.SPRITE_SIZE` so Lua code can read the
-  active cell size. Optional.
-
-  Keep `sprites.png` within **8192px on each axis**. GPUs cap texture dimensions
-  (usually 16384 on desktop, but often 8192 or less on web and older hardware);
-  a sheet past the limit uploads clamped, so any sprite sourced beyond it
-  renders as a black square with no error. If you have hundreds of frames, lay
-  them out as a grid of rows rather than one very wide row. Usagi logs a warning
-  at load when a sheet is too large.
-
-- `game_width` (default `320`) and `game_height` (default `180`): override the
-  game's render resolution. The internal render target is sized to these
-  dimensions; the window upscales to fit, preserving aspect ratio. Tested range
-  is roughly 320x180 to 640x360. Outside that, the pause-menu and tools UI are
-  pixel-fixed and may overflow at very small sizes or look sparse at very large
-  ones. Sprite size (`usagi.SPRITE_SIZE`, 16) and the bundled font (5x7) don't
-  scale with the resolution, so a 1280x720 game has tiny sprites and tiny text
-  relative to the screen. The web export templates the canvas backing-store and
-  aspect ratio from the configured resolution, so non-16:9 / non-default games
-  ship correctly with the default shell (no `--web-shell` needed) and embed
-  cleanly in itch at any iframe size. Optional.
-- `pause_menu` (default `true`): when `true`, the engine intercepts Esc / P /
-  Enter / gamepad Start to open the built-in pause overlay. Set to `false` and
-  those keys flow through to user code so the game can roll its own menu with
-  `usagi.menu_item`, `usagi.toggle_fullscreen`, `usagi.quit`, and the
-  `input.key_*` APIs. Disabling also turns off the keyboard remap UI, the Input
-  Tester, and gamepad-driven menu nav (sub-views of the same overlay), and
-  `usagi.menu_item` registrations no longer render. Suitable for keyboard-driven
-  prototypes. Optional.
-- `initial_fullscreen` (default `false`): when `true`, the game launches in
-  fullscreen. This only sets the default for a player's first launch; once they
-  toggle fullscreen from the pause menu, that saved preference wins on later
-  launches. Optional.
-- `gif_length` (default: `5`): length in seconds of the GIF capture created by
-  Ctrl/Cmd+G GIF recording feature (which only runs in `usagi dev` builds). By
-  default this is 5 seconds, but can be modified to an arbitrary float number.
-  Note: longer recording time leads to higher resource usage and performance
-  drain as the engine is gathering frame data to be exported. Set to `0` to
-  disable GIF recording in all builds, removing the small overhead associated.
-
-`icon` (optional) is a 1-based tile index into your `sprites.png`, same indexing
-as `gfx.spr`. Omitted, the embedded Usagi bunny is used. The chosen tile is
-applied to the game window on Linux/Windows. At `usagi export --target macos`
-time the same tile is scaled up and packed into `Resources/AppIcon.icns` inside
-the `.app`, which is what the macOS Dock/Finder pick up.
+- `name` — display name; drives the window title and export file naming.
+- `game_id` — reverse-DNS namespace (`com.you.mygame`) for save data.
+- `pixel_perfect` — integer-only scaling (`true`) vs fill-with-aspect (`false`).
+- `screen_fit` — how the game fills the window: `letterbox`, `stretch`, `cover`.
+- `screen_orientation` — Android screen orientation (`portrait` / `landscape`).
+- `pause_menu` — the built-in pause overlay; `false` hands Esc/P/Enter/Start
+  back to the game.
+- `pause_on_focus_lost` — auto-pause when the window loses focus.
+- `initial_fullscreen` — fullscreen on first launch; the player's saved
+  preference wins after they toggle it themselves.
+- `game_width` / `game_height` — the game's render resolution.
+- `sprite_size` — `sprites.png` cell side; keep sheets within **8192px per
+  axis** (GPU texture limits, especially on web).
+- `icon` — 1-based `sprites.png` tile used as the window/launcher icon.
+- `gif_length` — rolling GIF buffer seconds; `0` disables recording.
+- `max_fps` — native frame cap; web keeps browser pacing.
+- Touch overlay keys — see [Touch](#touch) and [ANDROID.md](ANDROID.md).
+- `android_version_code` / `android_version_name` — APK identity; see
+  [ANDROID.md](ANDROID.md).
 
 Config is **read once at startup and cached**. Editing `usagi.conf` or the
 frontmatter while the game is running won't update the title or any other config
 field; restart the session to pick up changes.
 
-#### Deprecated: `_config()`
+The full per-key behavior reference (export naming, macOS bundle details,
+resolution scaling caveats, the deprecated `_config()` hook) lives in
+[README_DEV.md](README_DEV.md#configuration-reference).
 
-Older games return a config table from a global `_config()` function. This still
-works but is deprecated: it forces the engine (and `usagi tools` /
-`usagi export`) to boot a Lua VM just to read config, and it has a load-order
-footgun where top-level reads of `usagi.GAME_W` see the default before
-`_config()` runs. `_config()` has the lowest precedence (frontmatter, then
-`usagi.conf`, then `_config()`), and Usagi logs a deprecation warning when it's
-present. Move your settings to `usagi.conf` or frontmatter.
-
-#### Window sizing and scaling
+#### Window Sizing and Scaling
 
 You don't have to think about window size with Usagi. Your game gets scaled to
 the window. By default, games launch windowed at about 66% of the display's
@@ -636,10 +663,7 @@ Every `gfx` drawing call below takes an optional trailing `alpha` (opacity in
 - `gfx.circ_fill(x, y, r, color, alpha?)` — filled circle centered at `(x, y)`.
 - `gfx.circ_ex(x, y, r, thickness, color, alpha?)` — circle outline with a
   custom stroke thickness. Stroke is centered on the nominal radius, so stacking
-  three `circ_ex(x, y, r, 1, c)` / `circ_ex(x, y, r-1, 1, c)` /
-  `circ_ex(x, y, r-2, 1, c)` calls produces flush concentric rings with no gaps
-  — fixes the rounding-gap issue you get layering plain `gfx.circ` calls at
-  adjacent radii.
+  adjacent-radius `circ_ex` calls produces flush concentric rings with no gaps.
 - `gfx.line(x1, y1, x2, y2, color, alpha?)` — 1-pixel line from `(x1, y1)` to
   `(x2, y2)`.
 - `gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha?)` — line with a custom
@@ -652,22 +676,18 @@ Every `gfx` drawing call below takes an optional trailing `alpha` (opacity in
   out the points.
 - `gfx.px(x, y, color, alpha?)` — set a single pixel.
 - `gfx.get_px(x, y)` returns `(r, g, b, palette_index)` for the pixel at
-  `(x, y)` on the most recently rendered frame. `palette_index` is the 1-based
-  slot for an exact RGB match or `nil` for off-palette colors. All four returns
-  are `nil` for off-screen coordinates and on the very first frame (before
-  anything has been drawn). Reads reflect the previous frame's finished image,
-  so they don't see in-progress draws inside the current `_draw`. The classic
-  use is collision-by-color: paint walls into the framebuffer with a known
-  color, then consult `gfx.get_px` on the proposed destination in `_update`.
+  `(x, y)` on the most recently rendered frame. Reads reflect the previous
+  frame's finished image. The classic use is collision-by-color: paint walls
+  into the framebuffer with a known color, then consult `gfx.get_px` on the
+  proposed destination in `_update`.
   **PERFORMANCE**: this function is expensive, in particular on web. It will
   slow down your game by ~10% if you call it even just once. Use it with care.
-- `gfx.text(text, x, y, color, alpha?)` — bundled monogram font (5×7 pixel font,
-  12 px line height; see Credits below). Renders the engine's default
-  Latin/Cyrillic/ Greek glyph set, or your custom font if a `font.png` is
-  present at the project root (see "Custom fonts" below). To measure text
-  dimensions, use `usagi.measure_text` — it lives on `usagi` rather than `gfx`
-  because measurement is a pure utility (no render side-effect) and is callable
-  from any callback, including `_init`.
+- `gfx.text(text, x, y, color, alpha?)` — bundled monogram font (5×7 pixel font;
+  see Credits below). Renders the engine's default Latin/Cyrillic/Greek glyph
+  set, or your custom font if a `font.png` is present at the project root (see
+  "Custom fonts" below). To measure text dimensions, use `usagi.measure_text` —
+  it lives on `usagi` rather than `gfx` because measurement is a pure utility
+  (no render side-effect) and is callable from any callback, including `_init`.
 - `gfx.text_ex(text, x, y, scale, rotation, color, alpha, spacing?)` — extended
   `text`:
   - `scale` (number) — font-size multiplier. **Use integers** (`1`, `2`, `3`)
@@ -687,25 +707,18 @@ Every `gfx` drawing call below takes an optional trailing `alpha` (opacity in
 - `gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha)` — extended
   `spr`. All eight args required:
   - `flip_x` / `flip_y` (boolean) — mirror left/right or top/bottom.
-  - `rotation` (number) — radians. `0` is no rotation. Use `math.rad(45)` for
-    literal-degree values. Rotation pivots around the **center** of the sprite;
-    `(x, y)` stays the top-left of the unrotated bounding box.
+  - `rotation` (number) — radians. Rotation pivots around the **center** of the
+    sprite; `(x, y)` stays the top-left of the unrotated bounding box.
   - `tint` (palette color) — multiplied over the sprite. `gfx.COLOR_TRUE_WHITE`
     is the identity (no recolor). Other colors recolor the sprite (e.g.
-    `gfx.COLOR_RED` for a hit flash). Note that `gfx.COLOR_WHITE` is the Pico-8
-    palette white (`255,241,232`), which is _slightly_ warm and will shift
-    colors a touch; use it intentionally for a paper-aged look, or use
-    `gfx.COLOR_TRUE_WHITE` (off-palette pure white) when you want pixels to pass
-    through unchanged. Multiplicative semantics, so this can't produce a
-    full-white silhouette: for that, use a shader or draw a colored rect on top.
+    `gfx.COLOR_RED` for a hit flash). Multiplicative semantics, so this can't
+    produce a full-white silhouette: for that, use a shader or draw a colored
+    rect on top.
   - `alpha` (number) — opacity in `0..1`. `1.0` is opaque, `0.0` is invisible.
 - `gfx.get_spr_px(index, x, y)` returns `(r, g, b, palette_index)` for a pixel
-  inside the `index` sprite cell on `sprites.png`. `index` is 1-based (same
-  shape as `gfx.spr`); `(x, y)` is the offset inside the cell, with `(0, 0)` as
-  that cell's top-left. All four returns are `nil` for an out-of-range index,
-  out-of-cell coordinates, a project with no `sprites.png`, or a fully
-  transparent source pixel (`gfx.spr` draws alpha-keyed, so a transparent pixel
-  reads as "nothing here" rather than as its backing RGB). Unlike `gfx.get_px`,
+  inside the `index` sprite cell on `sprites.png`. All four returns are `nil`
+  for an out-of-range index, out-of-cell coordinates, a project with no
+  `sprites.png`, or a fully transparent source pixel. Unlike `gfx.get_px`,
   sprite reads are deterministic and unaffected by draw order: useful for
   pixel-perfect sprite collision and for levels where you paint the layout into
   the sheet and scan it at startup to spawn entities.
@@ -716,40 +729,40 @@ Every `gfx` drawing call below takes an optional trailing `alpha` (opacity in
   — extended `sspr`: stretches to `(dw, dh)`, flips per the booleans, then
   rotates / tints / sets alpha. Same semantics as `spr_ex`. All thirteen args
   required.
-- `gfx.COLOR_BLACK`, `COLOR_DARK_BLUE`, `COLOR_DARK_PURPLE`, `COLOR_DARK_GREEN`,
-  `COLOR_BROWN`, `COLOR_DARK_GRAY`, `COLOR_LIGHT_GRAY`, `COLOR_WHITE`,
-  `COLOR_RED`, `COLOR_ORANGE`, `COLOR_YELLOW`, `COLOR_GREEN`, `COLOR_BLUE`,
-  `COLOR_INDIGO`, `COLOR_PINK`, `COLOR_PEACH` — palette slot indices `1..16`,
-  matching `gfx.spr` and Lua's array convention. The RGB at each slot is the
-  default Pico-8 palette unless a `palette.png` overrides it (see below). The
-  constants are slot indices, not RGB promises: if you swap palettes,
-  `gfx.COLOR_RED` still resolves through slot 9, but its actual color depends on
-  the active palette.
+- `gfx.img(name, x, y, alpha?)` — draw the named image from `sprites/<name>.png`
+  at its native size.
+- `gfx.img_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha)` — extended
+  `img`, same semantics as `spr_ex`.
+- `gfx.img_sspr(name, sx, sy, sw, sh, dx, dy, alpha?)` — draw an arbitrary
+  rectangle of a named image.
+- `gfx.img_sspr_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha)`
+  — extended `img_sspr`, same semantics as `sspr_ex`.
+- `gfx.img_size(name)` — `width, height` of a named image.
+- `gfx.has_img(name)` — true when the project ships `sprites/<name>.png`.
+- `gfx.COLOR_BLACK` … `gfx.COLOR_PEACH` — palette slot indices `1..16`, matching
+  `gfx.spr` and Lua's array convention. The RGB at each slot is the default
+  Pico-8 palette unless a `palette.png` overrides it (see below). The constants
+  are slot indices, not RGB promises.
 - `gfx.COLOR_TRUE_WHITE` — slot `0`, pure `(255, 255, 255)`. Off-palette: stays
   pure white even when a `palette.png` is loaded. Use as the identity tint for
   `gfx.spr_ex` / `gfx.sspr_ex` when you want sprites to draw with their source
-  colors untouched. The Pico-8 `gfx.COLOR_WHITE` is slightly warm
-  (`255, 241, 232`) and will tint sprites a touch peachy if you pass it as the
-  tint, fine if you want that look, but `gfx.COLOR_TRUE_WHITE` is the no-op.
-  (Indices below `0` or above the active palette's length render as magenta as
-  an obvious "unknown color" sentinel.)
-- TODO: add new gfx.* features here
+  colors untouched. (Indices below `0` or above the active palette's length
+  render as magenta as an obvious "unknown color" sentinel.)
 
 The `_ex` variants pack every power-arg into one fixed signature instead of
 trailing optionals. With a single `_ex` per primitive there's exactly one
 decision per draw ("simple or extended?"). If you want shorter call sites, write
 a thin wrapper.
 
-#### Custom palettes (`palette.png`)
+#### Custom Palettes (`palette.png`)
 
 Put a `palette.png` at your project root to override the engine's default Pico-8
 palette. Pixels are read in **row-major** order (left-to-right, top-to-bottom):
 
 - **Any rectangular shape.** A 16x1 strip, 16x2 grid (32 colors), or 4x4 (16
-  colors) all work. Color count = `width × height`. Multi-row is fine for
-  organizing larger palettes.
+  colors) all work. Color count = `width × height`.
 - **Each pixel = one slot.** Use lospec.com's "1px cells" export rather than the
-  larger cell-block versions (where each color is a 16x16 block of duplicates).
+  larger cell-block versions.
 - **Slot indices are 1-based.** The top-left pixel is slot 1. The `gfx.COLOR_*`
   constants are `1..16` slot indices into the active palette.
 
@@ -758,18 +771,15 @@ Behavior:
 - Missing `palette.png` → engine uses the Pico-8 default (16 colors).
 - Hot-reloads like `sprites.png`. Save a new `palette.png` over the old one and
   the running game flips colors immediately.
-- Slot indices outside the palette range render as magenta (`255,0,255,255`) —
-  the existing "unknown color" sentinel. If your palette has 8 colors,
-  `gfx.COLOR_RED` (slot 9) and higher will be magenta. Define your own constants
-  in Lua for non-default palettes.
+- Slot indices outside the palette range render as magenta — the "unknown
+  color" sentinel. If your palette has 8 colors, `gfx.COLOR_RED` (slot 9) and
+  higher will be magenta.
 - Bundled into `usagi export` automatically when present.
 - Custom color palettes do not apply to the Pause menu colors.
 
 **Recommended pattern: name your own slots when using a custom color palette.**
-The built-in `gfx.COLOR_*` constants are named after Pico-8's slot ordering
-(slot 9 = `COLOR_RED`). With a custom palette, slot 9 might be a navy blue or a
-teal. The names don't match the colors anymore. Define your own constants once
-at the top of your project and use them everywhere:
+With a custom palette, slot 9 might be a navy blue or a teal — the built-in
+names don't match the colors anymore. Define your own constants once:
 
 ```lua
 -- e.g. for sweetie16
@@ -788,11 +798,13 @@ Workflow tip: `palette.png` loads directly into Aseprite's palette panel with
 one click ("Edit → Preferences → Palette → Load"), so the same file drives both
 your engine colors and the swatches you paint with.
 
-See
-[`examples/palette_swap`](https://github.com/brettchalupa/usagi/tree/main/examples/palette_swap)
-for a runnable demo (ships sweetie16, uses a `COLOR` table for its named slots).
+Sprite palette recoloring (drawing a sprite with a `{[from]=to}` swap table at
+draw time) has its own API family — `gfx.spr_swapped` and the `*_swapped`
+variants listed in the cheatsheet. See
+[`examples/swapped_and_buttons/main.lua`](https://github.com/rlyrvra/usagi/tree/feature/examples/swapped_and_buttons/main.lua)
+for a runnable demo.
 
-#### Custom fonts (`font.png`)
+#### Custom Fonts (`font.png`)
 
 Put a `font.png` at your project root to override the bundled monogram font used
 by `gfx.text` / `gfx.text_ex` / `usagi.measure_text`. The PNG is a baked glyph
@@ -806,8 +818,8 @@ Scope of the override is intentionally narrow:
   tools window. So a wildly-sized custom font can't break engine layout.
 
 The font's natural line height drives `usagi.measure_text` and the per-glyph
-positioning, so a smaller custom font (e.g., Misaki Gothic 8×8) renders at 8 px
-and a larger one (Silver 5×9) renders at 21 px, both crisp at integer scales.
+positioning, so a smaller custom font renders smaller and a larger one renders
+larger, both crisp at integer scales.
 
 **Baking a font:**
 
@@ -834,35 +846,26 @@ usagi font bake silver.ttf 18 --out my_proj/font.png
 Behavior:
 
 - Pass the font's **natural design size** as the size arg. Pixel fonts only
-  rasterize crisply at the size their designer drew them at; rendering at other
-  sizes goes through FreeType's outline scaler and looks slightly fuzzy. Common
-  sizes: monogram at `15`, Silver at `18`, Misaki Gothic at `8`, Geist Pixel at
-  `16`.
+  rasterize crisply at the size their designer drew them at. Common sizes:
+  monogram at `15`, Silver at `18`, Misaki Gothic at `8`, Geist Pixel at `16`.
 - By default every supported script is included (Latin, Latin-ext, Greek,
   Cyrillic, punctuation, arrows, math operators, box drawing, geometric shapes,
   miscellaneous symbols, CJK punctuation, Hiragana, Katakana, Hangul,
   Halfwidth/Fullwidth Forms, and CJK Unified Ideographs). Codepoints the font
   doesn't cover are skipped via the font's cmap, so unused scripts cost nothing.
-- Use `--scripts` to narrow or expand the set. Pass a comma-separated list of
-  names; `all` (default) and `none` are special values, and a `-` prefix
-  subtracts. Known names: `latin`, `latin-ext`, `greek`, `cyrillic`, `punct`,
-  `arrows`, `math` (alias: `math-ops`), `box-drawing` (alias: `box`),
-  `geometric` (alias: `shapes`), `symbols` (alias: `misc-symbols`), `cjk-punct`,
-  `hiragana`, `katakana`, `hangul` (alias: `korean`), `cjk` (alias: `han`),
-  `halfwidth`. Examples: `--scripts all,-cjk` to drop the Han ideographs (~21k
-  codepoints), or `--scripts latin,korean` for a focused atlas. The
-  arrows/math/box-drawing/geometric/symbols blocks add only a few KB when the
-  font covers them; subtract any you don't need (e.g. `--scripts all,-symbols`).
+- Use `--scripts` to narrow or expand the set: comma-separated names, `all`
+  (default) and `none` special values, a `-` prefix subtracts. Known names:
+  `latin`, `latin-ext`, `greek`, `cyrillic`, `punct`, `arrows`, `math`,
+  `box-drawing`, `geometric`, `symbols`, `cjk-punct`, `hiragana`, `katakana`,
+  `hangul`, `cjk`, `halfwidth`. Examples: `--scripts all,-cjk` drops the Han
+  ideographs, `--scripts latin,korean` for a focused atlas.
 - `--no-cjk` is a deprecated alias for `--scripts all,-cjk`. It still works but
   prints a warning and will be removed in a future major release.
 - Output is a single `font.png` with metadata in a zTXt chunk. Drop it next to
   your `main.lua` and the engine picks it up automatically.
 - Bakes are reproducible: the same TTF + scripts + size yields byte-identical
   output.
-
-Behavior of the project drop-in:
-
-- Missing `font.png` → engine uses the bundled monogram font (current default).
+- Missing `font.png` → engine uses the bundled monogram font.
 - Bundled into `usagi export` automatically when present.
 
 **Asian-language support:** the bundled monogram font covers Latin / Cyrillic /
@@ -876,12 +879,7 @@ usagi font bake Silver.ttf 18
 # Drop the resulting font.png next to your project's main.lua.
 ```
 
-See
-[`examples/custom_font`](https://github.com/brettchalupa/usagi/tree/main/examples/custom_font)
-for a working Silver-based demo that renders English, Cyrillic, Greek, Japanese,
-and Korean on the same screen.
-
-#### Scaling sprites
+#### Scaling Sprites
 
 There's no scale param on `spr` / `spr_ex` as those are fixed at the native
 sprite size. To draw a sprite scaled, use `sspr_ex` with a destination size that
@@ -919,16 +917,57 @@ end
 ```
 
 The engine intentionally doesn't ship these as every game has slightly different
-conventions (whether scale should be integer-only, whether rotation centers
-somewhere other than the middle, whether tinted draws also need alpha), and
-forcing one shape on everyone hurts more than it helps. Copy and adapt.
+conventions. Copy and adapt.
+
+#### Fill-Buffer Batching
+
+`gfx.buffer` is the highest-throughput draw path: the engine owns a flat `f32`
+buffer, the game fills sprite positions into it, and one `*_batch_buf` call
+draws them all in a single batch. No per-sprite table traffic, one draw call.
+
+```lua
+-- one-time setup
+local buf = gfx.buffer(256)          -- 256 f32 slots = 128 sprites (2 per sprite)
+
+function _draw(_dt)
+  -- fill x, y pairs for 128 sprites
+  buf:pack(string.pack("<" .. string.rep("f", N * 2), unpack(State.positions)))
+  gfx.sspr_batch_buf(buf, N, 0, 0, 16, 16, 16, 16,
+    false, false, 0, gfx.COLOR_TRUE_WHITE, 1.0)
+end
+```
+
+- `gfx.buffer(capacity)` — allocate an engine-owned buffer of `capacity` f32
+  slots, two per sprite. Capacity is fixed for the buffer's lifetime, and the
+  buffer is pinned for the session: the pointer handed out by `gfx.buffer_addr`
+  never dangles, even if the game drops its Lua reference.
+- `gfx.buffer_addr(buf)` — pointer handle for the fill. Under **LuaJIT**, cast
+  it with the FFI — `local p = ffi.cast("float*", gfx.buffer_addr(buf))` — and
+  fill with plain stores (`p[0], p[1] = x, y`), zero engine crossings per
+  sprite. It is a lightuserdata (type `"userdata"`), never a number: a Lua
+  number is a double and would silently truncate pointer bits.
+- `buf:put(slot, x, y)` — write one sprite position per call, on **both
+  backends**. The Lua 5.5 fill path; also available under LuaJIT.
+- `buf:pack(bytes)` — bulk-fill from a `string.pack` blob (`"<" ..
+  string.rep("f", n)` fields), one engine crossing per frame, on **both
+  backends**. This is the Lua 5.5 bulk path — `string.pack` does the byte work
+  inside the VM.
+- `gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y,
+  rotation, tint, alpha)` — draw `count` sprites from the buffer (x, y pairs
+  from slot 0) with one shared source rect; same flip/rotation/tint semantics as
+  `sspr_ex`. A `count` over capacity errors before any draw.
+- `gfx.img_sspr_batch_buf(name, buf, count, ...)` — the same, from a named
+  image's texture.
+
+Both backends expose the identical API; only the fill mechanism differs, and
+that difference lives in the engine, not in your game code.
 
 ### `input`
 
 Abstract input actions. Each action is a union over keyboard, gamepad buttons,
 and the left analog stick; any connected gamepad fires every action, so the
 Steam Deck's built-in pad and an external pad both work, and hot-swapping is
-transparent.
+transparent. Touch input maps onto the same actions (see [Touch](#touch)).
 
 - `input.pressed(action)` — true only the frame the action first went down. Use
   for one-shot actions (fire, jump, menu select).
@@ -943,34 +982,30 @@ transparent.
 | `RIGHT` | arrow right / D | dpad right / left stick right                    |
 | `UP`    | arrow up / W    | dpad up / left stick up                          |
 | `DOWN`  | arrow down / S  | dpad down / left stick down                      |
-| `BTN1`  | Z / J           | south face (Xbox A, PS Cross), LB                |
-| `BTN2`  | X / K           | east face (Xbox B, PS Circle), RB                |
-| `BTN3`  | C / L           | north + west face (Xbox Y/X, PS Triangle/Square) |
+| `BTN1`  | Z / J           | south face (Xbox A, PS Cross, Switch B), LB      |
+| `BTN2`  | X / K           | east face (Xbox B, PS Circle, Switch A), RB      |
+| `BTN3`  | C / L           | north face (Xbox Y, PS Triangle, Switch X)       |
+| `BTN4`  | V / U           | west face  (Xbox X, PS Square, Switch Y)         |
+| `BTN5`  | Q / I           | left shoulder  (Xbox LB, PS L1, Switch L)        |
+| `BTN6`  | E / O           | right shoulder (Xbox RB, PS R1, Switch R)        |
+| `START` | Esc / BKSP      | start button (Xbox Menu, PS Options, Switch +)   |
 
-`BTN1`/`BTN2`/`BTN3` are abstract action buttons. BTN3 binds both the north and
-west face buttons because either is easier to reach than crossing the diamond
-from BTN1's south position.
 
-**Nintendo Switch face-button swap.** When a Switch pad is connected, BTN1 fires
-from the A button (east face) and BTN2 from the B button (south face), matching
-Nintendo's "A confirms, B cancels" convention. Triggers (L/R) and BTN3 are
-unchanged. The swap is automatic. From your game's perspective
-`input.pressed(input.BTN1)` still means "primary action."
+**Why this layout?** This fork is PS1-controller inspired. LT - BTN7, RT - BTN8 may be added in the future.
 
 `input.pressed` and `input.released` are edge-detected across keyboard, gamepad
 buttons, and analog sticks. Tilting the stick past the deadzone fires a single
 press the frame it crosses; releasing fires the frame it falls back inside.
 
-#### Control glyphs (source-aware)
+#### Control Glyphs (Source-Aware)
 
 For UI prompts that adapt to the device the player is using:
 
 - `input.mapping_for(action)`: string label of the active source's primary
   binding for `action` (e.g. `"Z"` on keyboard, `"A"` on Xbox, `"Cross"` on
-  PlayStation, `"A"` on Switch since Nintendo swaps BTN1 to its A button).
-  Gamepad family is auto-detected. It honors any keymap remap the player has set
-  via the pause menu's Configure Keys flow. Returns `nil` if `action` is unknown
-  or the active source has no binding for it (rare; only after exotic remaps).
+  PlayStation). Gamepad family is auto-detected. It honors any keymap remap the
+  player has set via the pause menu's Configure Keys flow. Returns `nil` if
+  `action` is unknown or the active source has no binding for it.
 - `input.last_source()`: string `"keyboard"` or `"gamepad"`, the source that
   most recently fired any bound action. Switches only when a _bound_ input
   fires, so menu keys (Esc/Enter) and idle activity don't flip it.
@@ -987,35 +1022,38 @@ gfx.text("Press " .. btn .. " to jump", 10, 10, gfx.COLOR_WHITE)
 - `input.mouse()` — returns `x, y` for the cursor in game-space pixels (so the
   values line up with `gfx.*` coords regardless of window size or pixel-perfect
   scaling). When the cursor sits over the letterbox bars the values fall outside
-  `0..usagi.GAME_W` / `0..usagi.GAME_H`, so a bounds check is the idiomatic way
-  to detect "cursor is off the play area." See
-  [`examples/mouse`](https://github.com/brettchalupa/usagi/blob/main/examples/mouse/main.lua).
+  the play area, so a bounds check is the idiomatic way to detect "cursor is off
+  the play area."
 - `input.mouse_over()` — true when the cursor is over the drawn game area; false
   when it's outside the window or over the letterbox bars.
 - `input.mouse_held(button)` — true while `button` is held.
 - `input.mouse_pressed(button)` — true the frame `button` first went down.
 - `input.mouse_released(button)` — true the frame `button` first went up.
-- `input.mouse_scroll()` — per-frame vertical scroll delta. Returns a number:
-  positive when scrolled up this frame, negative when down, `0` when no scroll.
-  Works the same on a mouse wheel and on a trackpad two-finger swipe. Match on
-  `> 0` / `< 0` rather than `== 1` since trackpads emit fractional values:
-
-  ```lua
-  local s = input.mouse_scroll()
-  if s > 0 then slot = math.max(1, slot - 1) end
-  if s < 0 then slot = math.min(N, slot + 1) end
-  ```
-
+- `input.mouse_scroll()` — per-frame vertical scroll delta. Match on
+  `> 0` / `< 0` rather than `== 1` since trackpads emit fractional values.
 - `input.MOUSE_LEFT`, `input.MOUSE_RIGHT`, `input.MOUSE_MIDDLE` — the supported
   buttons.
 - `input.set_mouse_visible(visible)` — show or hide the OS cursor over the game
-  window. Callable from `_init` to hide the cursor before the first frame draws
-  (handy for games that render their own cursor sprite).
-- `input.mouse_visible()` — true when the OS cursor is currently shown. Reflects
-  the latest `set_mouse_visible` call synchronously, so toggling reads
-  consistently: `input.set_mouse_visible(not input.mouse_visible())`.
+  window. Callable from `_init` to hide the cursor before the first frame draws.
+- `input.mouse_visible()` — true when the OS cursor is currently shown.
 
-#### Direct keyboard (if you really need it)
+#### Touch
+
+Touch screens map onto the abstract actions. On Android and web builds the
+engine can draw an on-screen button overlay (see `show_touch_controls` /
+`touch_buttons` in [Configuration](#configuration) and
+[ANDROID.md](ANDROID.md)); touches on those buttons fire the mapped actions
+through the normal `input.pressed` / `held` / `released` API.
+
+For raw touch reads (multi-touch, custom UI):
+
+- `input.touch_count()` — number of active touches this frame.
+- `input.touch(idx)` — `x, y` of touch `idx` in game-space pixels.
+- `input.touch_held(idx)` — true while the touch is down.
+- `input.touch_pressed(idx)` — true the frame the touch began.
+- `input.touch_released(idx)` — true the frame the touch ended.
+
+#### Direct Keyboard (If You Really Need It)
 
 For dev hotkeys (toggling debug overlays, screenshotting, F-key shortcuts) and
 for keyboard-and-mouse-only games, you can read raw keyboard state by key:
@@ -1038,11 +1076,8 @@ controller player needs to reach, belongs on `input.held` / `input.pressed` /
 
 Available constants (all `input.KEY_*`): letters `A`–`Z`, digits `0`–`9`,
 function keys `F1`–`F12`, `SPACE`, `ENTER`, `ESCAPE`, `TAB`, `BACKSPACE`,
-`DELETE`, arrows (`LEFT`, `RIGHT`, `UP`, `DOWN`), modifiers (`LSHIFT`, `RSHIFT`,
-`LCTRL`, `RCTRL`, `LALT`, `RALT`), and punctuation (`BACKTICK`, `MINUS`,
-`EQUAL`, `LBRACKET`, `RBRACKET`, `BACKSLASH`, `SEMICOLON`, `APOSTROPHE`,
-`COMMA`, `PERIOD`, `SLASH`). Numpad and the navigation cluster
-(Insert/Home/End/PgUp/PgDn) aren't exposed.
+`DELETE`, arrows, modifiers, and punctuation. Numpad and the navigation cluster
+aren't exposed.
 
 Raw gamepad reads (analog sticks, triggers, individual face buttons by index)
 are intentionally not exposed. The abstract `input.held(input.BTN1)` family
@@ -1057,11 +1092,10 @@ outgrown Usagi. Fork the engine or use Love2D!
 - `sfx.play_ex(name, volume, pitch, pan)` — fire-and-forget with per-call
   params. Useful for varied one-shot effects without needing to commit extra
   `.wav` files. All three params required:
-  - `volume` (number) — `0..1` multiplier on the pause-menu sfx volume. `1.0` is
-    identity. Clamped.
+  - `volume` (number) — `0..1` multiplier on the pause-menu sfx volume. Clamped.
   - `pitch` (number) — pitch multiplier. `1.0` is identity, `0.5` is an octave
     down, `2.0` is an octave up. Useful with `math.random` for varied footsteps
-    / coin pickups from a single .wav.
+    from a single .wav.
   - `pan` (number) — stereo pan, `-1..1`. `-1` left, `0` center, `1` right.
     Clamped.
 - `sfx.stop(name)` — stop every playing voice of `name`. Unknown or idle names
@@ -1080,28 +1114,24 @@ the old one first.
 - `music.loop(name)` — play and loop forever.
 - `music.stop()` — stop whatever's playing. No-op if nothing is.
 - `music.play_ex(name, volume, pitch, pan, loop)` — play with explicit initial
-  params. `loop` is a boolean (`true` to loop forever, `false` to play once).
-  The other params follow `sfx.play_ex`. The chosen volume / pitch / pan become
-  the initial values that subsequent `music.mutate` calls modulate from.
+  params. `loop` is a boolean. The other params follow `sfx.play_ex`. The chosen
+  volume / pitch / pan become the initial values that subsequent `music.mutate`
+  calls modulate from.
 - `music.mutate(volume, pitch, pan)` — modulate the **currently playing**
   track's params in place. Replace semantics: each call sets the absolute
-  values, no stacking. No-op when nothing is playing. Use this for ducking music
-  under dialogue, pitch-warping during hitstun, and fade-outs on death. Volume /
-  pitch / pan ranges match `sfx.play_ex`. The engine doesn't expose getters by
-  design. Track values in your own game state if you want to tween (see
-  `examples/music`).
+  values, no stacking. Use this for ducking music under dialogue, pitch-warping
+  during hitstun, and fade-outs on death. Track values in your own game state if
+  you want to tween.
 
 All four play / loop / stop / play_ex calls are callable from `_init`, so a
-title track can start the moment the window opens (no one-frame gap waiting for
-`_update`).
+title track can start the moment the window opens.
 
 Recognized extensions: `.ogg`, `.mp3`, `.wav`, `.flac`. **OGG is recommended for
 music as they're small and cross-platform.**
 
 The file stem is the name; `music/intro.ogg` is `music.play("intro")`. Music
 lives in a separate directory from sfx because the formats and lifetimes differ
-— sfx is loaded fully into memory and one-shotted, music is decoded
-incrementally on the audio thread.
+— sfx is loaded fully into memory and one-shotted, music is streamed.
 
 ### `util`
 
@@ -1110,9 +1140,7 @@ global `util` table.
 
 Functions taking shaped tables (vectors `{x, y}`, rects `{x, y, w, h}`, circles
 `{x, y, r}`) check their args and raise an error pointing at _your_ call site
-when a field is missing, so a typo like `util.rect_overlap({x=0, y=0, w=10})`
-fails with `util.rect_overlap: arg 1 table missing or non-numeric field 'h'`
-instead of a confusing nil-arithmetic explosion deep inside the helper.
+when a field is missing.
 
 **Scalar math:**
 
@@ -1122,7 +1150,7 @@ instead of a confusing nil-arithmetic explosion deep inside the helper.
   positions on draw to keep sprites crisp.
 - `util.approach(current, target, max_delta)` — moves `current` toward `target`
   by at most `max_delta`. Pass a delta scaled by `dt` for frame-rate
-  independence (`util.approach(p.vx, target, accel * dt)`).
+  independence.
 - `util.lerp(a, b, t)` — linear interpolation; `t = 0` → `a`, `t = 1` → `b`,
   values outside `[0, 1]` extrapolate.
 - `util.wrap(v, lo, hi)` — wraps `v` into `[lo, hi)`. Cycle-safe for negatives.
@@ -1132,37 +1160,31 @@ instead of a confusing nil-arithmetic explosion deep inside the helper.
 
 **Vectors:** all take `{x, y}` tables and are pure (inputs never mutated).
 
-- `util.vec_normalize(v)` — `v` is an `{x, y}` vector. Returns a new unit-length
-  `{x, y}`. Zero in → zero out (no divide-by-zero).
-- `util.vec_dist(a, b)` — straight-line distance between points `a` and `b`,
-  each an `{x, y}` table.
-- `util.vec_dist_sq(a, b)` — squared distance between `{x, y}` points `a` and
-  `b`. Skips the sqrt for "is X closer than Y?" hot loops; compare against
-  `r * r`.
+- `util.vec_normalize(v)` — returns a new unit-length `{x, y}`. Zero in → zero
+  out (no divide-by-zero).
+- `util.vec_dist(a, b)` — straight-line distance between points.
+- `util.vec_dist_sq(a, b)` — squared distance. Skips the sqrt for "is X closer
+  than Y?" hot loops; compare against `r * r`.
 - `util.vec_from_angle(angle, len)` — `angle` in radians, `len` the magnitude
   (optional, default 1). Returns an `{x, y}` vector. Pair with
   `math.atan(dy, dx)` to convert a direction into a velocity.
 
-**Geometry overlap:** table args are points/vectors `{x, y}`, rects
-`{x, y, w, h}` (top-left origin), and circles `{x, y, r}` (center + radius). All
-return a boolean.
+**Geometry overlap:** table args are points `{x, y}`, rects `{x, y, w, h}`
+(top-left origin), and circles `{x, y, r}` (center + radius). All return a
+boolean.
 
-- `util.point_in_rect(p, r)` — is point `p` `{x, y}` inside rect `r`
-  `{x, y, w, h}`? Half-open `[x, x+w)` on each axis: top/left edges count as
-  inside, bottom/right as outside.
-- `util.point_in_circ(p, c)` — is point `p` `{x, y}` inside circle `c`
-  `{x, y, r}`? Boundary counts as outside (matches `circ_overlap`).
-- `util.rect_overlap(a, b)` — do rects `a` and `b` (`{x, y, w, h}`) overlap?
-  AABB test; edge-adjacent rects don't overlap.
-- `util.circ_overlap(a, b)` — do circles `a` and `b` (`{x, y, r}`) overlap?
-  Tangent circles don't overlap.
-- `util.circ_rect_overlap(c, r)` — does circle `c` `{x, y, r}` overlap rect `r`
-  `{x, y, w, h}`? Closest-point method.
+- `util.point_in_rect(p, r)` — half-open `[x, x+w)` on each axis: top/left edges
+  count as inside, bottom/right as outside.
+- `util.point_in_circ(p, c)` — boundary counts as outside (matches
+  `circ_overlap`).
+- `util.rect_overlap(a, b)` — AABB test; edge-adjacent rects don't overlap.
+- `util.circ_overlap(a, b)` — tangent circles don't overlap.
+- `util.circ_rect_overlap(c, r)` — closest-point method.
 
 **Easing:** all take `a, b, progress` params and are pure (inputs never
 mutated). `a` is the starting point, `b` is the point you want to end up in,
-`progress` is the time progress of the animation(between 0 and 1). `progress` is
-never clamped.
+`progress` is the time progress of the animation (between 0 and 1). `progress`
+is never clamped.
 
 - `util.ease.sine_in(a, b, progress)` — sine ease-in.
 - `util.ease.sine_out(a, b, progress)` — sine ease-out.
@@ -1176,13 +1198,13 @@ never clamped.
 
 ### `usagi`
 
-Engine-level info.
+Engine-level info and persistence.
 
 - `usagi.GAME_W`, `usagi.GAME_H` — game render dimensions (320, 180).
 - `usagi.SPRITE_SIZE` — side length, in pixels, of one cell in `sprites.png`
   (default 16, set via the `sprite_size` config). Use it for tile-grid math
-  instead of hardcoding 16:
-  `gfx.spr(idx, col * usagi.SPRITE_SIZE, row * usagi.SPRITE_SIZE)`.
+  instead of hardcoding 16.
+- `usagi.PLATFORM` — `"web"`, `"macos"`, `"linux"`, `"windows"`, `"android"`.
 - `usagi.IS_DEV` — `true` when running under `usagi dev`; `false` under
   `usagi run` and inside exported binaries. Useful for gating debug overlays,
   dev menus, verbose logging:
@@ -1193,23 +1215,20 @@ Engine-level info.
   end
   ```
 
-- `usagi.IS_RELEASE` — the inverse of `usagi.IS_DEV`. Reads nicer than
-  `not usagi.IS_DEV` when gating release-only code.
+- `usagi.IS_RELEASE` — the inverse of `usagi.IS_DEV`.
 - `usagi.elapsed` — wall-clock seconds since the session started, updated once
-  per frame before `_update`. Frame-stable (every read in one frame returns the
-  same value). Survives [Reset](#reset); track your own counter from `_init` if
-  you need a per-run timer.
-- `usagi.measure_text(text)` — returns two values, `width, height` in pixels,
-  for `text` rendered in the bundled font. Pure utility (no rendering); call it
-  from `_init` to pre-compute layouts, or from `_update` / `_draw` for dynamic
-  strings.
-
-  ```lua
-  local w, h = usagi.measure_text("Game Over")
-  gfx.text("Game Over", (usagi.GAME_W - w) / 2, (usagi.GAME_H - h) / 2,
-           gfx.COLOR_WHITE)
-  ```
-
+  per frame before `_update`. Frame-stable. Survives [Reset](#reset); track your
+  own counter from `_init` if you need a per-run timer.
+- `usagi.measure_text(text)` — returns `width, height` in pixels for `text`
+  rendered in the active font. Pure utility (no rendering); callable from any
+  callback.
+- `usagi.menu_item(label, callback)` — register a pause-menu item (up to 3).
+  The callback returning `true` keeps the menu open.
+- `usagi.clear_menu_items()` — remove all registered items.
+- `usagi.toggle_fullscreen()` — flips fullscreen, returns the new state as bool.
+- `usagi.is_fullscreen()` — current fullscreen state.
+- `usagi.quit()` — end the session. On web it is a no-op visually (the browser
+  owns the page lifecycle).
 - `usagi.save(t)` — serialize a Lua table as JSON and persist it. Saves are
   per-game (namespaced by the `game_id` config) so games made with usagi don't
   clobber each other.
@@ -1236,23 +1255,20 @@ Engine-level info.
   - macOS: `~/Library/Application Support/<game_id>/save.json`
   - Windows: `%APPDATA%\<game_id>\save.json`
   - Web: `localStorage`, key `usagi.save.<game_id>`
+  - Android: the app's private storage, no permissions needed
 
   `game_id` is a reverse-DNS string like `com.brettmakesgames.snake`. It's
   required for save / load but optional for games that never persist anything.
 
-  Native writes are atomic (`save.json.tmp` + rename), so a crash mid-write
-  leaves the previous save intact. JSON values must be representable: tables,
-  strings, numbers, booleans, nil. Functions, userdata, NaN, and circular tables
-  raise an error.
+  Native writes are atomic, so a crash mid-write leaves the previous save
+  intact. JSON values must be representable: tables, strings, numbers,
+  booleans, nil. Functions, userdata, NaN, and circular tables raise an error.
 
   **Table keys must be either all strings (a map) or a dense `1..n` integer
-  array.** JSON has no integer-keyed map type, so sparse integer keys like
-  `{[6]=1, [7]=2}` and gaps like `{[1]="x", [3]="z"}` raise a clear error
-  instead of silently truncating. If you want a map indexed by integers,
-  stringify the keys (`{[tostring(level)] = time}`); if you want a list, fill
-  `1..n`.
+  array.** If you want a map indexed by integers, stringify the keys; if you
+  want a list, fill `1..n`.
 
-### Loading game data: JSON and text
+### Loading Game Data: JSON and Text
 
 Drop arbitrary game data (levels, dialog, tunable configs) under a `data/`
 directory at your project root. `usagi export` bundles the whole tree, so the
@@ -1266,17 +1282,14 @@ same paths resolve identically in dev and in exported builds.
   hand-rolled formats: CSV grids, dialog scripts, anything you want to parse
   yourself in Lua.
 
-Paths are forward-slash relative to `data/`. Nested subdirs are fine
-(`data/levels/01.json` → `usagi.read_json("levels/01.json")`). Backslashes,
-absolute paths, and `..` segments are rejected at the vfs boundary so a
-malicious or buggy path can't escape `data/`.
+Paths are forward-slash relative to `data/`. Nested subdirs are fine.
+Backslashes, absolute paths, and `..` segments are rejected at the vfs boundary
+so a malicious or buggy path can't escape `data/`.
 
 ```lua
 -- usagi.conf: name = Tile Demo
 
--- Read at the top of the chunk so live reload picks up edits to the JSON
--- without needing F5. The script re-runs whenever any data file mtime
--- changes, the same way it does for any .lua file.
+-- Read at the top of the chunk so live reload picks up edits to the JSON.
 local levels = usagi.read_json("levels.json")
 local intro  = usagi.read_text("dialog/intro.txt")
 
@@ -1293,21 +1306,18 @@ preserved across reloads; if you want a true reset, press F5. Bundled builds
 have no mtimes, so hot reload is a dev-only convenience; exported games read
 once from the bundle.
 
-For CSV, use `read_text` + Lua splitting. A 3-line `string.gmatch` covers the
-simple-grid case (see `examples/level_from_csv/`).
+For CSV, use `read_text` + Lua splitting (see `examples/level_from_csv/`).
 
-### Encoding a Lua table as JSON
+### Encoding a Lua Table as JSON
 
 `usagi.to_json(t)` returns a pretty-printed JSON string for any Lua table. It
-shares the validator with `usagi.save`, so the same shape rules apply: keys are
-all strings or a dense `1..n` integer array; functions, userdata, NaN, and
-cycles raise an error with a clear message.
+shares the validator with `usagi.save`, so the same shape rules apply.
 
 Useful when you want JSON without going through the save file: in-game devtools
 overlays, structured stdout logs, ad-hoc state inspection, or feeding data into
 another tool. Pair with `usagi.read_json` if you ever want to round-trip; reach
-for `usagi.dump` instead when you want a Lua table you could `require` or
-forgiving pretty-print that tolerates cycles and mixed-key tables.
+for `usagi.dump` instead when you want a forgiving pretty-print that tolerates
+cycles and mixed-key tables.
 
 ```lua
 local payload = { score = 200, run = { seed = 42, deaths = 1 } }
@@ -1318,9 +1328,7 @@ print(usagi.to_json(payload))
 -- }
 ```
 
-See `examples/to_json.lua` for a runnable demo.
-
-### Effects: hitstop, screen shake, flash, slow-mo
+### Effects: Hitstop, Screen Shake, Flash, Slow-mo
 
 The `effect.*` module gives you four engine-level juice primitives. Each is a
 single call from anywhere in `_init` / `_update` / `_draw`; the engine decays
@@ -1339,31 +1347,22 @@ effect.slow_mo(1.5, 0.3)                 -- 1.5 s at 30% speed
   `_draw` still runs so the world stays on screen.
 - **`effect.screen_shake(time, intensity)`** offsets the RT-to-window blit.
   `intensity` is a max offset in _game pixels_ (try 2-6); the magnitude decays
-  linearly to zero. Overlays drawn outside the world (the engine error overlay,
-  the REC indicator) stay anchored.
+  linearly to zero. Overlays drawn outside the world stay anchored.
 - **`effect.flash(time, color)`** draws a full-screen overlay of palette `color`
-  on top of `_draw`'s output. Alpha decays from opaque to transparent. White on
-  hits, red on damage.
+  on top of `_draw`'s output. Alpha decays from opaque to transparent.
 - **`effect.slow_mo(time, scale)`** multiplies the `dt` passed to `_update` by
-  `scale`. `scale=0.5` is half-speed, `scale=2.0` is double-speed, `scale=0`
-  freezes (use `effect.hitstop` for that intent). The slow_mo timer itself
-  counts down at real wall-clock, so the cinematic always ends on schedule.
-- **`effect.stop()`** ends all currently running effects; useful when
-  transitioning between scenes or states in your game.
+  `scale`. The slow_mo timer itself counts down at real wall-clock, so the
+  cinematic always ends on schedule.
+- **`effect.stop()`** ends all currently running effects.
 
 **Stacking.** Across all four, longer duration wins; for the magnitude
-parameter, the latest call wins. `effect.screen_shake(0.1, 2)` followed by
-`effect.screen_shake(0.5, 4)` gives 0.5 s at intensity 4. Spam-calling is safe.
+parameter, the latest call wins. Spam-calling is safe.
 
 **Pause.** When the engine pause overlay is open, effect timers don't tick and
 shake is suppressed under the "PAUSED" view, so nothing decays or rattles while
 the game is held.
 
-See
-[`examples/effect.lua`](https://github.com/brettchalupa/usagi/blob/main/examples/effect.lua)
-for a runnable demo (one key per primitive plus a combo button).
-
-### Shaders (advanced)
+### Shaders (Advanced)
 
 Post-process GLSL fragment shaders run as the final pass when the game's render
 target is blitted to the window. Use them for CRT effects, palette swaps,
@@ -1402,36 +1401,25 @@ support both:
 
 GLES targets prefer `_es.fs` and fall back to `.fs`; desktop GL is the reverse.
 If only one is included, every platform that loads it runs that one, so ship the
-`_es.fs` variant if you want Raspberry Pi and web support. The `fragTexCoord`,
-`fragColor`, and `texture0` inputs are provided by raylib on both targets. See
-`examples/shader/` for a runnable CRT effect plus a Game Boy palette swap with
-both variants of each.
+`_es.fs` variant if you want Raspberry Pi and web support. See `examples/shader/`
+for a runnable CRT effect plus a Game Boy palette swap with both variants.
 
 **Live reload.** Saving the active shader's `.fs` or `.vs` file rebuilds it
 in-place. Cached uniforms are replayed onto the new shader. Compile errors print
 to the terminal and keep the previous shader live.
 
 **Bundling.** `usagi export` walks `shaders/` and includes every `.fs` / `.vs`
-in the bundle, so shaders work the same in `usagi dev`, `usagi run`, `.usagi`
-files, and fused exes on every platform.
+in the bundle, so shaders work the same everywhere.
 
-**Captures don't include the shader.** F8 / Cmd+F screenshots and F9 / Cmd+G GIF
-recording read the unshaded game render target, so post-process effects show up
-on screen but not in the saved file. Tradeoff: the shader runs at window
-resolution (CRT scanlines look smooth, not blocky) and captures stay at the
-game's 320x180 grid for clean shareable artifacts. If you need the shader baked
-into a capture, use your OS's screen recorder or screenshot tool against the
-game window.
-
-Shaders resources:
-
-- [Raylib shaders demo](https://www.raylib.com/examples/shaders/loader.html?name=shaders_postprocessing)
-- [Raylib shaders source](https://github.com/raysan5/raylib/blob/master/examples/shaders/shaders_postprocessing.c)
+**Captures don't include the shader.** Screenshots and GIF recording read the
+unshaded game render target, so post-process effects show up on screen but not
+in the saved file. If you need the shader baked into a capture, use your OS's
+screen recorder against the game window.
 
 ### Indexing
 
-Sequence-style APIs (`gfx.spr`) are _1-based_ to match Lua conventions
-(`ipairs`, `t[1]`, `string.sub`). `gfx.spr(1, ...)` draws the top-left sprite.
+Sequence-style APIs (`gfx.spr`) are _1-based_ to match Lua conventions.
+`gfx.spr(1, ...)` draws the top-left sprite.
 
 Palette constants are 1-based too: `gfx.COLOR_BLACK` is `1`, `gfx.COLOR_RED` is
 `9`. Pico-8's familiar `0..15` numbering is shifted up by one across the board
@@ -1441,8 +1429,7 @@ active palette's length render as a magenta sentinel.
 ### Randomness
 
 Lua's `math.random` is available as-is. Lua auto-seeds its PRNG at startup, so
-each run of `usagi dev` / `usagi run` (and each launch of an exported binary)
-produces a fresh sequence. No engine call is needed before calling
+each run produces a fresh sequence. No engine call is needed before calling
 `math.random()`.
 
 ```lua
@@ -1451,14 +1438,12 @@ local f = math.random()         -- float in [0, 1)
 ```
 
 If you want a deterministic sequence (replays, tests, repeatable level
-generation) call stock Lua's `math.randomseed(n)` from `_init`. See
-[`examples/rng.lua`](https://github.com/brettchalupa/usagi/blob/main/examples/rng.lua)
-for a small demo.
+generation) call stock Lua's `math.randomseed(n)` from `_init`.
 
 ### Coming from Pico-8?
 
 Check out
-[`./examples/pico8`](https://github.com/brettchalupa/usagi/tree/main/examples/pico8)
+[`./examples/pico8`](https://github.com/rlyrvra/usagi/tree/feature/examples/pico8)
 to see how you can drop in a `pico8.lua`, `require "pico8"`, and have a lot of
 the same functions as Pico-8.
 
@@ -1474,37 +1459,34 @@ end
 spr(0, 20, 30)
 ```
 
+Other Game Engines to Usagi Engine shims ship with the engine: the Love2D
+shim (`examples/loveify/usagi_shim.lua`) is the deepest one and is what
+`usagi loveify` installs (see [Porting to Love2D](#porting-to-love2d)); the
+Pico-8 shim covers the familiar drawing/input vocabulary.
+
 ## Shortcuts
 
 - Press **~** (grave/tilde) to toggle the FPS overlay. Hidden by default in
   `dev`.
-- Press **Alt+Enter** to toggle borderless fullscreen. Persists in
-  `settings.json` and applies before the first frame on the next launch. No Lua
-  or config surface by design; the player owns this setting.
+- Press **Alt+Enter** to toggle borderless fullscreen. Persists and applies
+  before the first frame on the next launch. The player owns this setting.
 - Press **Esc**, **P**, or gamepad **Start** to pause. The same keys (plus
   **BTN2**) close the menu. While paused, `_update` is skipped but `_draw` still
   runs each frame, with the pause overlay rendered on top. Music pauses on menu
   open and resumes on close.
 - Press **Shift+Esc** in dev mode to quit the game.
-- The engine keeps the last ~5 seconds (by default, see: Configuration,
-  `gif_length`) of gameplay in memory at all times. Press **F9** or **Cmd/Ctrl +
-  G** to write that buffer out as a GIF in your user Downloads dir, named
-  `<game>-YYYYMMDD-HHMMSS.gif` (where `<game>` is the short form of your
-  `game_id` config, e.g. `~/Downloads/snake-20260101-120000.gif`). Upscaled 2x
-  (640×360) so they read well when embedded online. Rolling buffer: trigger the
-  save after the cool moment, not before. Per-frame timing reflects real frame
-  dt clamped to a 30fps floor, so a game that stutters produces a GIF that plays
-  at the same pace as the game ran.
+- The engine keeps the last few seconds of gameplay (see `gif_length` in
+  [Configuration](#configuration)) in memory at all times. Press **F9** or
+  **Cmd/Ctrl + G** to write that buffer out as a GIF in your user Downloads dir.
+  Upscaled 2x so they read well when embedded online. Rolling buffer: trigger
+  the save after the cool moment, not before.
 - Press **F8** or **Cmd/Ctrl + F** to save a PNG screenshot to the same
-  Downloads bucket. Same 2x upscale as the gif recorder, lossless,
-  palette-exact.
-- Press **Shift+M** to toggle audio mute. Volumes flip between `0.0` and the
-  values stored in `settings.json` (both music and sfx default to `1.0` on first
-  boot, then track whatever the player set via the pause menu). Settings live in
-  the same per-game OS data dir as `save.json`; on web they're routed through
-  `localStorage` under `usagi.settings.<game_id>`.
+  Downloads bucket. Same 2x upscale, lossless, palette-exact.
+- Press **Shift+M** to toggle audio mute. Settings live in the same per-game OS
+  data dir as `save.json`; on web they're routed through `localStorage`, and on
+  Android they live in the app's private storage.
 
-### Writing Reload-Friendly Scripts
+## Writing Reload-Friendly Scripts
 
 All Lua code chunks re-execute on save, so any top-level `local` bindings get
 re-bound on auto reload. A `local State` at module scope would get reset to a
@@ -1519,8 +1501,7 @@ global. The pattern:
   is harmless.
 - **Required modules** → either file-scope `local Foo = require("foo")`, or a
   capitalized global `Foo = require("foo")` if you want `Foo` reachable from
-  every file without re-requiring. Both work; the global form is convenient for
-  engine-wide tables like `Player`, `Enemy`.
+  every file without re-requiring.
 
 General advice: if you want something to persist across the live reload, put it
 into `State`. If you're tuning something and want to see it change
@@ -1528,16 +1509,9 @@ automatically, leave it inline.
 
 The `.luarc.json` from `usagi init` enables the `lowercase-global` diagnostic to
 catch the most common footgun: forgetting `local` and accidentally creating a
-global named `score`, `timer`, etc. Capitalize anything you actually mean to
-make global; lowercase top-level assignments will warn.
+global named `score`, `timer`, etc.
 
-See
-[`examples/hello_usagi.lua`](https://github.com/brettchalupa/usagi/blob/main/examples/hello_usagi.lua)
-and
-[`examples/input.lua`](https://github.com/brettchalupa/usagi/blob/main/examples/input.lua)
-for some examples.
-
-### Reset
+## Reset
 
 Usagi watches the running script file and re-executes it when you save. The new
 `_update` and `_draw` take effect on the next frame. Your current game state can
@@ -1554,30 +1528,26 @@ What a reset clears:
 
 - `State` and any other globals you assign in `_init`, since `_init` re-runs.
 - In-flight engine effects: `effect.flash`, `effect.screen_shake`,
-  `effect.hitstop`, `effect.slow_mo`. Cleared before `_init` runs so a fresh
-  game can register new ones.
+  `effect.hitstop`, `effect.slow_mo`.
 - `usagi.menu_item` registrations from Lua. Re-register them inside `_init` if
   you use them.
 
 What a reset leaves alone:
 
-- `usagi.elapsed` keeps counting from session start. Track your own counter from
-  `_init` for a per-run timer.
+- `usagi.elapsed` keeps counting from session start.
 - Music and sfx currently playing. Stop them in `_init` if you want silence on
   reset.
 - On-disk state: save data, pause-menu volumes, fullscreen setting, and keyboard
   / gamepad remaps.
 - Loaded assets (`sprites.png`, sfx, music).
-- Any Lua state outside `_init`. The VM itself is not torn down, so file-scope
-  locals and globals you assign elsewhere persist across reset unless `_init`
-  overwrites them.
+- Any Lua state outside `_init`.
 
 You can also make use of `usagi.IS_DEV` to set up your `State` on a reset to
 keep you within a given scene or setup you want to refine quickly.
 
 ## Examples
 
-[View the examples on Codeberg.](https://codeberg.org/brettchalupa/usagi/src/branch/main/examples)
+[View the examples in the fork.](https://github.com/rlyrvra/usagi/tree/feature/examples)
 
 There are a variety of examples exercising the full Usagi API that you can
 browse and adapt. Their source is all public domain, so do with them what you
@@ -1594,8 +1564,6 @@ tracking.
 
 ## Tools
 
-![Usagi tools window showing the TilePicker selected with monster sprites by Hexany Ives](./website/tools.png)
-
 `usagi tools [path]` opens a 1280×720 window with a tab bar for the available
 tools. The path is optional; pass a project directory (or a `.lua` file) to load
 its `sprites.png` and `sfx/` assets. Without a path the tools open with empty
@@ -1610,46 +1578,38 @@ save a new `sprites.png` and the tools pick it up on the next frame.
 ### Jukebox
 
 Lists every `.wav` in `<project>/sfx/` and lets you audition them. Selected
-sounds play automatically on selection change (Pico-8 SFX editor style), so you
-can just arrow through the list to hear each one.
+sounds play automatically on selection change, so you can just arrow through the
+list to hear each one.
 
 - **up** / **down** or **W** / **S** to select.
 - **space** or **enter** to replay the current selection.
 - Click a name to select + play.
-- Click the **Play** button in the right pane to replay.
 
 ### TilePicker
 
 Shows `<project>/sprites.png` with a 1-based grid overlay matching `gfx.spr`.
 Click a tile to copy its index, or right-drag to grab a rectangle for `sspr`.
-The current selection is shown in the header and highlighted on the sheet.
 
 - **WASD**, hold **middle mouse** and drag, or hold **space** and drag with the
-  left mouse to pan. **Q** / **E** or the **scroll wheel** to zoom out / in
-  (0.5×–20×). Wheel zoom is anchored on the cursor, so the pixel under the mouse
-  stays put. **0** resets the view.
+  left mouse to pan. **Q** / **E** or the **scroll wheel** to zoom. **0** resets
+  the view.
 - **R** toggles the grid and index overlay.
-- **B** cycles the viewport background color (gray / black / white) so tiles
-  stay visible regardless of palette.
+- **B** cycles the viewport background color.
 - **Left click** a tile to copy its 1-based `spr` index.
 - **Right click + drag** to select a tile-aligned rectangle and copy
-  `sx,sy,sw,sh` ready to paste into `gfx.sspr(...)`. Drag direction doesn't
-  matter; the rect is normalized and clamped to the sheet.
+  `sx,sy,sw,sh` ready to paste into `gfx.sspr(...)`.
 - The header shows the current selection and the sheet pixel coords under the
-  cursor as you move it over the image.
+  cursor.
 
 ### SaveInspector
 
 Reads the project's `game_id` config and shows the current `save.json` contents
-alongside the resolved file path. Useful for debugging save formats and
-inspecting state between runs without leaving the editor.
+alongside the resolved file path.
 
 - Save JSON is shown raw; the engine already pretty-prints it on write.
-- **R** or the **Refresh** button rereads the file from disk; the inspector
-  doesn't auto-poll, so hit refresh after the running game has saved.
+- **R** or the **Refresh** button rereads the file from disk.
 - **Clear** deletes the save file. The next `usagi.load()` returns `nil`.
-- **Open in File Manager** reveals the containing directory in the OS default
-  file manager (`xdg-open` on Linux, `open` on macOS, `explorer` on Windows).
+- **Open in File Manager** reveals the containing directory.
 
 ### ColorPalette
 
@@ -1687,6 +1647,7 @@ export
 ├── snake-macos.zip          # macOS universal (Apple Silicon + Intel) fused exe
 ├── snake-windows.zip        # Windows x86_64 fused exe
 ├── snake-web.zip            # web export: index.html + usagi.{js,wasm} + game.usagi
+├── snake-android.apk        # Android app (when the runtime template is available)
 └── snake.usagi              # portable bundle (usagi run snake.usagi)
 ```
 
@@ -1695,19 +1656,27 @@ Or pick one with `--target`:
 ```
 $ usagi export examples/snake --target web
 $ usagi export examples/snake --target windows
+$ usagi export examples/snake --target android
 $ usagi export examples/snake --target bundle
 ```
 
-### macOS notes
+### macOS Notes
 
 Exported `.app` bundles are unsigned, so the first launch is gated by
-Gatekeeper: players right-click the app and choose Open (otherwise macOS says
-it's damaged or from an unidentified developer). It's a one-time step per
+Gatekeeper: players right-click the app and choose Open. It's a one-time step per
 download.
 
 macOS may also prompt for microphone access on launch. That's the audio engine
 initializing Core Audio, not usagi reading the mic (it never does). Players can
 click Don't Allow and sound still works.
+
+### Android
+
+The Android export turns your game into a single installable `.apk` with no
+Android SDK, NDK, or Java install required — Usagi downloads a small prebuilt
+runtime package the first time and reuses it. Touch overlays, screen orientation,
+versioning, Play Store signing, and troubleshooting all live in
+[ANDROID.md](ANDROID.md).
 
 ### Cross-Platform Templates
 
@@ -1723,10 +1692,8 @@ each archive against its `sha256` sidecar before extracting.
 - **Mirror or fork**: set `USAGI_TEMPLATE_BASE` to override the default GitHub
   Releases base URL.
 
-The host platform always works offline. Linux x86_64 running
-`usagi export --target linux` (or the linux slice of `--target all`) fuses
-against the running binary directly: no cache lookup, no network. First-time
-cross-platform export needs network; subsequent runs are offline.
+The host platform always works offline. First-time cross-platform export needs
+network; subsequent runs are offline.
 
 Override the template source explicitly:
 
@@ -1744,7 +1711,7 @@ build the engine from source and export games for yourself:
 
 1. Grab the source for the release you want. Either clone the repo and
    `git checkout v<version>` or download the source archive from the
-   [release page](https://codeberg.org/brettchalupa/usagi/releases).
+   [release page](https://github.com/rlyrvra/usagi/releases).
 2. Build with `cargo build --release`. See
    [DEVELOPING.md](DEVELOPING.md#dependencies) for platform prerequisites
    (Windows in particular needs vcpkg + zlib).
@@ -1755,9 +1722,8 @@ build the engine from source and export games for yourself:
    ```
 
 On a host outside the published set, `usagi export` (default `--target all`)
-also produces a host-fuse zip named `<slug>-<os>-<arch>.zip` alongside the four
-published-platform zips. Use `--target host` if you want only that zip without
-fetching the cross-platform templates.
+also produces a host-fuse zip named `<slug>-<os>-<arch>.zip`. Use `--target
+host` if you want only that zip without fetching the cross-platform templates.
 
 The host zip only runs on the same OS/arch you built on; to ship to multiple
 unsupported platforms, build the engine on each one.
@@ -1767,6 +1733,13 @@ unsupported platforms, build the engine on each one.
 The web export ships a default HTML page that hosts the canvas. To use a custom
 page, drop a `shell.html` next to your `main.lua` and `usagi export` picks it up
 automatically. Override per-build with `--web-shell PATH`.
+
+The default shell handles click-to-play (browsers gate audio until a user
+gesture), bundle fetching, fullscreen, and a decode-worker capability probe.
+Hosting with `Cross-Origin-Opener-Policy: same-origin` +
+`Cross-Origin-Embedder-Policy: require-corp` enables the decode workers (see
+[README_DEV.md](README_DEV.md#web-emscripten-constraints)); without the headers
+the game still boots and runs, it just decodes assets on the main thread.
 
 ### Notes
 
@@ -1793,26 +1766,23 @@ love .
 ```
 
 `usagi loveify` walks the source dir, rewrites compound-assignment operators
-(`x += 1` → `x = x + (1)`) for LuaJIT compat, copies all assets verbatim, and
-drops in the Love shim runtime: `usagi_shim.lua` (~1800 lines of pure Lua that
-reimplements `gfx.*`, `input.*`, `sfx.*`, `music.*`, `usagi.*`, `util.*`,
-`effect.*`, and the custom font.png + palette.png paths against Love's APIs)
-plus a `conf.lua` (suppresses Love's default 800×600 window so your configured
-`game_width / game_height` apply at boot). If your source has no custom
-`font.png`, the engine's bundled monogram font drops in too so `gfx.text`
-renders crisply out of the box. Refuses to overwrite an existing destination.
+for LuaJIT compat, copies all assets verbatim, and drops in the Love shim
+runtime: `usagi_shim.lua` (pure Lua that reimplements `gfx.*`, `input.*`,
+`sfx.*`, `music.*`, `usagi.*`, `util.*`, `effect.*`, the fill-buffer family,
+and the custom font.png + palette.png paths against Love's APIs) plus a
+`conf.lua`. If your source has no custom `font.png`, the engine's bundled
+monogram font drops in too. Refuses to overwrite an existing destination.
 
 This is meant to be a **one-time operation**. After porting, your game has
 "graduated" from Usagi: you keep your gameplay code, but you own the shim file
 and the project layout, and future changes happen in your fork, not by
-re-running `loveify`. Edit the shim, gut it, replace it with idiomatic Love
-code, take it whatever direction your game needs.
+re-running `loveify`.
 
 **Use cases the port unlocks:**
 
 - iOS / Android, via [love-android](https://github.com/love2d/love-android) and
   [love-iOS](https://github.com/love2d/love-ios).
-- Multiple sprite files
+- Multiple sprite files.
 - Render targets, and the rest of `love.graphics`.
 - Steam / Steamworks integration via Love bindings.
 - More than 3 action buttons, custom keymapping UI, etc.
@@ -1820,35 +1790,27 @@ code, take it whatever direction your game needs.
 **What's intentionally not carried over.** You reimplement these in your fork:
 
 - **Pause menu** (`usagi.menu_item` / `clear_menu_items`). The Lua calls are
-  no-op stubs in the shim so a project that registers items doesn't fail to
-  load, but no overlay renders.
-- **Input remapping** (the keymap / pad-map override system from `usagi tools`).
-  Roll your own remap UI on top of the shim's default bindings.
+  no-op stubs in the shim, but no overlay renders.
+- **Input remapping.** Roll your own remap UI on top of the shim's default
+  bindings.
 - **Shaders** (`gfx.shader_set` / `gfx.shader_uniform`). No-op stubs. Use Love's
-  native shader API directly (`love.graphics.newShader` and friends).
+  native shader API directly.
 - **Hot reload (F5).** Dev-loop feature that's Usagi-specific; shipped Love
   games don't reload.
 - **FPS overlay.** Roll your own with `love.timer.getFPS()` and `gfx.text`.
 - **`usagi tools`, `usagi export`, `usagi font bake`.** Usagi CLI, not runtime
-  APIs. Use Love's own packaging (`love --fused`,
-  [love-release](https://github.com/MisterDA/love-release),
-  [makelove](https://github.com/pfirsich/makelove)).
+  APIs.
 
 Web export with a loveified project is unverified. Love 11.5 doesn't ship a web
-target. You'd run the port through
-[love.js](https://github.com/Davidobot/love.js) or whatever the current best
-fork is. The shim has no web-specific code (it doesn't use threading or other
-modules that break under emscripten), so in theory it should work, but it hasn't
-been tested. Use `usagi export --target web` if web is the primary need.
+target. You'd run the port through [love.js](https://github.com/Davidobot/love.js)
+or whatever the current best fork is. Use `usagi export --target web` if web is
+the primary need.
 
 The shim source is well-commented pure Lua at `<your-project>/usagi_shim.lua`.
 When you `usagi loveify`, it's now your code! Open it, read it, edit it. The
-original canonical copy lives in
-[`examples/loveify/`](https://codeberg.org/brettchalupa/usagi/src/branch/main/examples/loveify)
-in the Usagi repo. Updates to the shim ship with new Usagi releases; once you've
-ported, you're on your own copy and that's the intended outcome. You can keep
-using the Usagi API if you want, extend it, or move away from it. It's totally
-up to you.
+canonical copy lives in [`examples/loveify/`](examples/loveify/usagi_shim.lua).
+Updates to the shim ship with new Usagi releases; once you've ported, you're on
+your own copy and that's the intended outcome.
 
 ## Debugging
 
@@ -1869,44 +1831,36 @@ string, so you can also draw it on screen during dev with `gfx.text`.
 
 Other Lua tools worth knowing:
 
-- `print(debug.traceback())` writes the current call stack to stdout. Useful for
-  "how did we get here?" questions.
+- `print(debug.traceback())` writes the current call stack to stdout.
 - `assert(cond, msg)` raises an error when `cond` is falsy. A cheap way to guard
-  invariants: `assert(player, "player is nil in _update")`.
+  invariants.
 - `error(msg)` raises an error directly. In `usagi dev` it propagates to the
   in-game error overlay (the red screen with the traceback), so you can stop the
-  world when state is clearly wrong rather than chase a quiet corruption several
-  frames later.
+  world when state is clearly wrong.
 - `pcall(fn, ...)` calls `fn` and returns `false, msg` instead of unwinding when
-  it errors. Use it around code that might fail (parsing optional data, loading
-  from a fragile source) when the rest of the game should keep running.
+  it errors. Use it around code that might fail when the rest of the game should
+  keep running.
 
 A small amount of defensive programming pays off well in Lua. The language is
 dynamic and silent: a typo turns a real value into `nil`, and you find out
 several frames downstream when something unrelated tries to index that nil.
 Asserting your assumptions, especially in `_init` and at function boundaries,
-collapses that distance: the failure points at the real bug instead of at the
-chain reaction it caused.
+collapses that distance.
 
-### Verbose mode (`USAGI_VERBOSE=1`)
+### Verbose Mode (`USAGI_VERBOSE=1`)
 
 Set `USAGI_VERBOSE=1` in your shell to turn on two extra streams:
 
 - **Startup snapshot.** A one-shot summary printed right after `_init`: build
-  profile (debug / release), platform, Lua GC params, resolution, sprite size,
-  whether the pause menu / a custom palette / a custom font are in use, the
-  script path, and Lua heap size after `_init`. Useful to paste into bug
-  reports.
+  profile, platform, Lua GC params, resolution, sprite size, whether the pause
+  menu / a custom palette / a custom font are in use, the script path, and Lua
+  heap size after `_init`. Useful to paste into bug reports.
 - **Per-second frame summary.** A rolling line emitted once per second with
   frame time stats (`avg / p50 / p99 / max` ms), the count of frames over the
-  16.7 ms budget, and the current Lua heap in KB. Designed to catch the class of
-  regression where everything still _runs_ but slower (e.g. a GC tuning slip-up
-  that turned 16 ms frames into 43 ms frames silently).
+  16.7 ms budget, and the current Lua heap in KB.
 
-Raylib's own boot chatter (GL info, audio device, gamepad detection) and its
-per-frame TEXTURE log are gated separately on `USAGI_RAYLIB_VERBOSE=1`. Kept
-distinct so the diagnostics stream doesn't get buried under raylib's per-frame
-output. Set both when you need everything:
+Raylib's own boot chatter and per-frame TEXTURE log are gated separately on
+`USAGI_RAYLIB_VERBOSE=1`. Set both when you need everything:
 
 ```
 USAGI_VERBOSE=1 USAGI_RAYLIB_VERBOSE=1 usagi dev path/to/game
@@ -1925,31 +1879,16 @@ Example output for a healthy 60 FPS game:
 [usagi] frame avg 16.67ms (p50 16.67 / p99 16.67 / max 16.67); over-budget 0/61; lua heap 164 KB
 ```
 
-A regression of the "still runs but slower" shape would show:
-
-```
-[usagi] frame avg 43.21ms (p50 43.00 / p99 48.10 / max 51.20); over-budget 61/61; lua heap 12 KB
-```
-
-`avg` jumped 2-3×, `over-budget` is at the cap, and `lua heap` is pinned near
-zero (the GC is sweeping every allocation, so nothing survives the frame).
-
 `examples/diagnostics` is purpose-built for this: short-lived table allocs in
-`_update` with controls to scale the rate, plus a burst button. Run it as
-`USAGI_VERBOSE=1 just example diagnostics` and watch the terminal.
+`_update` with controls to scale the rate, plus a burst button.
 
 Output is zero overhead when the env var is not set: the formatting macros
 short-circuit before touching the format args.
 
 Set `NO_COLOR=1` (any value, presence is what's checked) to suppress the ANSI
-color escapes on `usagi`'s own log lines. Useful when piping output to a file or
-a CI log viewer that doesn't render ANSI cleanly. Usagi follows the
+color escapes on `usagi`'s own log lines. Usagi follows the
 [no-color.org](https://no-color.org) convention and also auto-disables color
-when stdout/stderr isn't a terminal, so most pipe / redirect cases are already
-covered without setting anything. PowerShell honors the same env var; set it for
-the current session with `$env:NO_COLOR = "1"`, or persistently via
-`[Environment]::SetEnvironmentVariable("NO_COLOR", "1", "User")`. cmd uses
-`set NO_COLOR=1`.
+when stdout/stderr isn't a terminal.
 
 ## Developing
 
@@ -1958,14 +1897,12 @@ the current session with `$env:NO_COLOR = "1"`, or persistently via
 - `just fmt` - format Rust code
 - `just serve-web` - build and serve the web build at <http://localhost:3535>
   (requires `emcc` on PATH; see
-  [Web Build notes](DEVELOPING.md#web-build-wasm32-unknown-emscripten-notes))
+  [DEVELOPING.md](DEVELOPING.md#web-build-wasm32-unknown-emscripten-notes))
 
-## Developing the Engine
-
-If you want to build, test, or contribute to the Usagi Engine itself, please refer to:
+If you want to build, test, or contribute to the Usagi Engine itself:
 
 - **[DEVELOPING.md](DEVELOPING.md)**: Guide on toolchains, dependencies, CI, and the release process.
-- **[README_DEV.md](README_DEV.md)**: Technical specification, project structure, and architectural invariants of the codebase.
+- **[README_DEV.md](README_DEV.md)**: Technical specification, architecture, invariants, and future plans of the codebase.
 
 ## Reference and Inspiration
 
@@ -1980,15 +1917,19 @@ If you want to build, test, or contribute to the Usagi Engine itself, please ref
 [Download the Usagi Engine logo assets](https://chalupa.storageshare.net/s/Gp9Nzfy9dt7takH)
 if you need them for any reason.
 
-## Zeafy-Fork Credits
-
-- [Brett Chalupa](https://github.com/brettchalupa) — Author of the Usagi Engine.
-- [Official Usagi Engine](https://github.com/brettchalupa/usagi) — Alignments from this fork come from the Official Usagi Engine.
-- [Usagi Engine Discord Community](https://usagiengine.com/discord) — Features and other helpful discussions are done here.
-
 ## Credits
 
 Usagi is built with [Rust](https://rust-lang.org/).
+
+**Zeafy-fork credits:**
+
+- [Brett Chalupa](https://github.com/brettchalupa) — Author of the Usagi Engine.
+- [Official Usagi Engine](https://github.com/brettchalupa/usagi) — Alignments
+  from this fork come from the Official Usagi Engine.
+- [Usagi Engine Discord Community](https://usagiengine.com/discord) — Features
+  and other helpful discussions are done here.
+
+**Upstream credits:**
 
 - **Raylib and the sola-raylib Rust bindings** — Usagi is powered by
   [Raylib](https://raylib.com), which does so much of the heavy lifting, from
@@ -1996,35 +1937,28 @@ Usagi is built with [Rust](https://rust-lang.org/).
 
 - **mlua** — the Rust bindings for Lua are essential for Usagi to work.
 
-- **monogram-extended** — the bundled font (`assets/monogram.png`, a single PNG
-  with glyph metadata in a zTXt chunk) used by `gfx.text` (when no custom font
-  is dropped in) and by all engine UI overlays (FPS, error overlay, pause menu,
-  tools window). 5×7 pixel font, ~500 glyphs covering Basic Latin, Latin-1,
-  Latin Extended-A, partial Greek, and partial Cyrillic. By
-  [datagoblin](https://datagoblin.itch.io/monogram), released under Creative
-  Commons Zero (CC0). Source TTF lives at `assets/monogram-extended.ttf`; to
-  rebake, run
-  `cargo run -- font bake assets/monogram-extended.ttf 15 --out assets/monogram.png`.
+- **monogram-extended** — the bundled font used by `gfx.text` (when no custom
+  font is dropped in) and by all engine UI overlays. 5×7 pixel font covering
+  Basic Latin, Latin-1, Latin Extended-A, partial Greek, and partial Cyrillic.
+  By [datagoblin](https://datagoblin.itch.io/monogram), released under Creative
+  Commons Zero (CC0).
 
 - **Silver** — used by the `examples/custom_font` demo to showcase the custom
-  font drop-in (`font.png` at the project root). A 5×9-ish pixel font with broad
-  European + partial CJK coverage by Poppy Works
-  ([poppyworks.itch.io/silver](https://poppyworks.itch.io/silver)), licensed
-  under
+  font drop-in. A 5×9-ish pixel font with broad European + partial CJK coverage
+  by Pop Works ([poppyworks.itch.io/silver](https://poppyworks.itch.io/silver)),
+  licensed under
   [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-- **FreeType** — used by `usagi font bake` to rasterize TTF/OTF outlines into
-  monochrome bitmaps with TrueType bytecode hinting (so `ttfautohint`-hinted
-  pixel fonts render correctly at their design size). Vendored and statically
-  linked via the `freetype-rs` crate's `bundled` feature; no system install
-  required at user-side. Licensed under the FreeType License (BSD-style).
+- **FreeType** — used by `usagi font bake` to rasterize TTF/OTF outlines.
+  Vendored and statically linked via the `freetype-rs` crate's `bundled`
+  feature; no system install required at user-side. Licensed under the FreeType
+  License (BSD-style).
 
 The full list of every transitive Rust crate Usagi depends on, with each
 license's text, lives at
 [usagiengine.com/third-parties](https://usagiengine.com/third-parties) (also
 bundled in every release archive as `THIRD_PARTY_LICENSES.md` next to the
-binary). Regenerate with `just licenses` after touching dependencies; CI fails
-if it drifts.
+binary).
 
 ## (Un)license
 
