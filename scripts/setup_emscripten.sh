@@ -39,6 +39,19 @@ EMSDK_VERSION="${EMSDK_VERSION:-5.0.6}"
 ./emsdk install "$EMSDK_VERSION"
 ./emsdk activate "$EMSDK_VERSION"
 
+# The web build links with shared memory (-sUSE_PTHREADS=1), which requires
+# libstd compiled with +atomics,+bulk-memory — the precompiled stable std
+# does not carry those features, so `just build-web` rebuilds std from
+# source via `-Z build-std=std` (nightly-only). Install the toolchain side.
+if command -v rustup >/dev/null 2>&1; then
+  rustup toolchain install nightly --profile minimal
+  rustup +nightly component add rust-src
+  rustup +nightly target add wasm32-unknown-emscripten
+else
+  echo "[setup] rustup not found on PATH; install nightly + rust-src + the" >&2
+  echo "[setup] wasm32-unknown-emscripten target before running just build-web" >&2
+fi
+
 cat <<EOF
 
 [setup] Done. To use emcc in your current shell:

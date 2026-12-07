@@ -97,7 +97,7 @@ build-web:
     bash -c 'set -e; \
       command -v emcc >/dev/null 2>&1 || source ~/.local/share/emsdk/emsdk_env.sh >/dev/null 2>&1 || { echo "[usagi] emcc not on PATH and no emsdk at ~/.local/share/emsdk/. Run scripts/setup_emscripten.sh first." >&2; exit 1; }; \
       EMCC_CFLAGS="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -s USE_LIBPNG=1 -s USE_OGG=1 -s USE_VORBIS=1" \
-        cargo build --target wasm32-unknown-emscripten'
+        cargo +nightly -Z build-std=std build --target wasm32-unknown-emscripten'
     mkdir -p target/web
     rm -rf target/web/*
     cp web/shell.html target/web/index.html
@@ -110,7 +110,7 @@ build-web-release:
     bash -c 'set -e; \
       command -v emcc >/dev/null 2>&1 || source ~/.local/share/emsdk/emsdk_env.sh >/dev/null 2>&1 || { echo "[usagi] emcc not on PATH and no emsdk at ~/.local/share/emsdk/. Run scripts/setup_emscripten.sh first." >&2; exit 1; }; \
       EMCC_CFLAGS="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -s USE_LIBPNG=1 -s USE_OGG=1 -s USE_VORBIS=1" \
-        cargo build --release --target wasm32-unknown-emscripten'
+        cargo +nightly -Z build-std=std build --release --target wasm32-unknown-emscripten'
     mkdir -p target/web
     rm -rf target/web/*
     cp web/shell.html target/web/index.html

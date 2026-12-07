@@ -757,17 +757,34 @@ local function run_draw_probes()
     -- The fill methods exist on every flavor (v2.2.4). Content checks
     -- live in the engine's Rust tests; here we verify the surface:
     -- valid fills succeed, bad fills error before any draw work.
+    -- The pack half is string.pack-driven, and LuaJIT has no
+    -- string.pack — gate it so the row exercises put (and buf:pack's
+    -- validation) on both flavors without a phantom FAIL under
+    -- LuaJIT. (v2.2.4 regression note: the put-past-capacity error
+    -- used to kill the whole process on Windows under panic="abort"
+    -- — the first Err crossing mlua's extern "C-unwind" trampoline —
+    -- instead of surfacing as this pcall'd row; the engine now builds
+    -- with unwind so bad fills land here as ordinary Lua errors.)
     local buf = gfx.buffer(8)
     buf:put(0, 1, 2)
     buf:put(3, 7, 8)
     local ok = pcall(function() buf:put(4, 0, 0) end)
     if ok then return false, "put past capacity did not error" end
-    buf:pack(string.pack("<ffff", 1, 2, 3, 4))
-    ok = pcall(function() buf:pack("\1\2\3\4\5\6") end) -- 6 bytes, not /4
-    if ok then return false, "pack of 6 bytes did not error" end
-    ok = pcall(function() buf:pack(string.pack(("<f"):rep(5), 0, 0, 0, 0, 0)) end)
-    if ok then return false, "pack over capacity did not error" end
-    return true, (ffi and "luajit: also fills via ffi stores" or "lua55: put/pack is the fill path")
+    if string.pack then
+      buf:pack(string.pack("<ffff", 1, 2, 3, 4))
+      ok = pcall(function() buf:pack("\1\2\3\4\5\6") end) -- 6 bytes, not /4
+      if ok then return false, "pack of 6 bytes did not error" end
+      -- The buffer holds 8 f32 slots, so the over-capacity case needs
+      -- 9 floats: 5 of them FIT (and did, once the engine stopped
+      -- aborting on the error paths — the 5-float probe flagged a
+      -- phantom over-capacity failure).
+      ok = pcall(function()
+        buf:pack(string.pack(("<f"):rep(9), 0, 0, 0, 0, 0, 0, 0, 0, 0))
+      end)
+      if ok then return false, "pack over capacity did not error" end
+    end
+    return true, (ffi and "luajit: put verified; string.pack absent"
+      or "lua55: put/pack is the fill path")
   end)
   probe("draw", "gfx.sspr_batch_buf", function()
     -- Fill x, y pairs through the flavor's fill path (FFI stores under

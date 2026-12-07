@@ -156,9 +156,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Nightly + rust-src: the wasm build links with shared memory
+      # (-sUSE_PTHREADS=1, see .cargo/config.toml), which requires every
+      # object — libstd included — compiled with +atomics,+bulk-memory.
+      # The precompiled stable std lacks them, so std is rebuilt from
+      # source via `-Z build-std=std` (nightly-only).
+      - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: wasm32-unknown-emscripten
+          components: rust-src
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -196,10 +202,12 @@ jobs:
       - name: Build wasm runtime (release)
         # Mirrors `just build-web-release`: see DEVELOPING.md for the
         # wasm-eh ABI rationale. EMCC_CFLAGS is read by every emcc invocation,
-        # including raylib's CMake build.
+        # including raylib's CMake build. `-Z build-std=std` rebuilds std
+        # from source so it carries the +atomics,+bulk-memory target
+        # features the shared-memory (-sUSE_PTHREADS=1) link requires.
         env:
           EMCC_CFLAGS: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -s USE_LIBPNG=1 -s USE_OGG=1 -s USE_VORBIS=1
-        run: cargo build --release --target wasm32-unknown-emscripten
+        run: cargo -Z build-std=std build --release --target wasm32-unknown-emscripten
 
       - name: Upload wasm runtime
         uses: actions/upload-artifact@v4

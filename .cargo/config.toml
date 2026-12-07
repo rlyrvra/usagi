@@ -91,6 +91,19 @@ rustflags = [
   # 5–15% on Vectorizable engine loops (vertex pack, matrix math); modest
   # the frame loop is crossing-bound, not ALU-bound
   "-C", "target-feature=+simd128",
+  # `-sUSE_PTHREADS=1` above links with shared linear memory, and wasm-ld
+  # rejects shared memory unless EVERY linked object carries the
+  # `atomics` + `bulk-memory` wasm features ("--shared-memory is
+  # disallowed by ... because it was not compiled with 'atomics' or
+  # 'bulk-memory' features"). `mutable-globals` is required alongside
+  # atomics for the TLS/relocation scheme shared memory uses. The
+  # precompiled std rustup ships for this target carries none of these
+  # features (verified on rustc 1.100 by inspecting the shipped rlibs),
+  # so these flags alone fix the engine objects and the std side is
+  # rebuilt from source with `-Z build-std=std` on nightly — see
+  # ci.yml / release.yml (CI) and the justfile build-web* targets
+  # (local). Composes cleanly with +simd128 above.
+  "-C", "target-feature=+atomics,+bulk-memory,+mutable-globals",
 ]
 
 # C/C++ deps must use the same exception ABI rustc uses at link time. See

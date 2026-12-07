@@ -133,12 +133,24 @@ apk = "0.4"
 # not. Called once lazily from `src/msg.rs`.
 enable-ansi-support = "0.3"
 
-# Smaller binaries on all targets. Cargo automatically uses panic=unwind
-# for the test profile so `cargo test` is unaffected. Note this does NOT
-# disable `-fwasm-exceptions` on the emscripten target (Rust 1.93+ passes
-# it unconditionally); see `DEVELOPING.md`'s web build notes.
+# panic=unwind, deliberately diverging from upstream's panic="abort":
+# every binding error mlua surfaces to Lua goes through `lua_error` — a
+# longjmp on POSIX, an SEH unwind on Windows — that has to cross mlua's
+# `extern "C-unwind"` callback trampolines on its way back to the VM.
+# Under panic="abort" those frames are no-unwind, and Windows MSVC
+# escalates the very first foreign unwind across them: rustc's
+# "panic in a function that cannot unwind" guard fires and the process
+# aborts (the v2.2.4 API probe died this way on Windows on both Lua
+# backends at the first deliberate `buf:put` capacity error — the only
+# Err-return in the whole suite). With unwind the crossing is
+# well-defined on every platform per the FFI-unwind RFC, mlua's
+# catch_unwind regains its documented role of converting Rust panics in
+# callbacks into catchable Lua errors, and a bad API call degrades to a
+# Lua error / FAIL row instead of a dead process. Binaries grow slightly;
+# upstream's "smaller binaries" rationale loses to correctness here.
+# Note this does NOT disable `-fwasm-exceptions` on the emscripten target
+# (Rust 1.93+ passes it unconditionally); see DEVELOPING.md's web notes.
 [profile.dev]
-panic = "abort"
 # `usagi dev` runs the binary the developer built — at opt-level 0 that is a
 # debug engine, and every Lua->Rust crossing, FFI wrapper and vertex push in
 # the frame loop pays unoptimized-code cost (measured: draw-path CPU work
@@ -152,7 +164,6 @@ opt-level = 1
 opt-level = 2
 
 [profile.release]
-panic = "abort"
 # Thin LTO: lets the Rust FFI wrappers around raylib/Lua inline across
 # crate boundaries without the compile-time blowup of fat LTO (the
 # macOS universal job builds two arches, and the wasm job already pays
