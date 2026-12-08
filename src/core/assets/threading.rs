@@ -10,15 +10,20 @@
 //! on the main thread — threading the interpreter or the renderer is a
 //! different tier of work entirely (see README_DEV.md, Web notes).
 //!
-//! Capability, not assumption: a pthreads-linked wasm still cannot spawn
-//! workers when the browser lacks SharedArrayBuffer (old browsers, itch
-//! embeds without the COOP/COEP opt-in, the itch desktop app). Every spawn
-//! is gated behind [`thread_cap`], which consults
-//! `emscripten_has_threading_support()` on web — it reports whether the
-//! runtime can actually create threads, not how many cores the machine has.
-//! Below two threads the helpers run jobs inline, in order: the sequential
-//! fallback is the exact pre-pthreads code path, so a no-SAB browser boots
-//! identically to today, just without the parallel win.
+//! Capability, not assumption: pthread workers are handed their shared
+//! WebAssembly.Memory over postMessage, and a browser refuses that
+//! transfer unless the page is cross-origin isolated — Chromium rejects
+//! the handshake outright without COOP/COEP (Firefox only excepts
+//! localhost), which ends the runtime before any engine code runs, so
+//! `web/shell.html` probes transferability up front and surfaces the
+//! hosting fix on screen. The engine-side gate below remains the guard
+//! on every spawn the engine itself issues: `emscripten_has_threading_
+//! support()` (`!!globalThis.SharedArrayBuffer` in libatomic.js) reports
+//! whether the runtime can actually create threads, not how many cores
+//! the machine has, and `pthread_create` without it returns EAGAIN —
+//! which std surfaces as a spawn panic — so every spawn is gated behind
+//! [`thread_cap`]. Below two threads the helpers run jobs inline, in
+//! order: the sequential fallback is the exact pre-pthreads code path.
 //!
 //! Workers only ever run pure-CPU decode (`LoadImageFromMemory` — stb, no
 //! GL) and pure-Rust CPU work. GPU upload stays on the main thread; see
@@ -27,9 +32,11 @@
 #[cfg(target_os = "emscripten")]
 unsafe extern "C" {
     /// emscripten.h. `true` when the runtime can create pthread workers —
-    /// a `USE_PTHREADS` build without SharedArrayBuffer reports `false`,
-    /// and any spawn attempt would abort the wasm, so this gate is
-    /// load-bearing for the fallback.
+    /// it is `!!globalThis.SharedArrayBuffer` in emscripten's libatomic.js,
+    /// so a pthreads-linked wasm running on a page without SharedArrayBuffer
+    /// reports `false`, `pthread_create` returns EAGAIN, and std surfaces
+    /// that as a spawn panic — this gate keeps those paths on the inline
+    /// fallback instead.
     fn emscripten_has_threading_support() -> bool;
 }
 

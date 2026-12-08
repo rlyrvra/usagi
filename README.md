@@ -13,7 +13,7 @@ Usagi is free software originally created by [Brett Chalupa](https://brettchalup
 [Discord](https://usagiengine.com/discord) •
 [Quickstart Video](https://www.youtube.com/watch?v=0i1wIm6c6Rw)
 
-Latest release: **v2.2.4**. [View the changelog.](CHANGELOG.md)
+Latest release: **v2.2.6**. [View the changelog.](CHANGELOG.md)
 
 ## Contents
 

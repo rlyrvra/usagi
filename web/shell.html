@@ -173,28 +173,94 @@
     }
     _usagi_fetch_bundle();
 
-    // Decode-worker capability probe. The wasm runtime is built with
-    // `-sUSE_PTHREADS=1` so boot PNG decodes can run on pthread workers;
-    // workers need SharedArrayBuffer, which a page only gets when it is
-    // cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin` +
-    // `Cross-Origin-Embedder-Policy: require-corp`). The engine's
-    // `emscripten_has_threading_support()` already detects this and falls
-    // back to main-thread decode; this probe only surfaces WHY in the
-    // console, so hosting mistakes (missing headers, itch embed without
-    // the SharedArrayBuffer frame option) are one DevTools look away from
-    // a diagnosis instead of an unexplained slow boot. Non-fatal by
-    // design: without threads the game boots exactly as before.
-    if (typeof SharedArrayBuffer === "undefined" || !self.crossOriginIsolated) {
-      console.info(
-        "usagi: SharedArrayBuffer unavailable (crossOriginIsolated=" +
-          String(!!self.crossOriginIsolated) +
-          ") — asset decode stays on the main thread. " +
-          "To enable decode workers, serve this page with " +
-          "'Cross-Origin-Opener-Policy: same-origin' and " +
-          "'Cross-Origin-Embedder-Policy: require-corp' " +
-          "(on itch.io: Embed options > Frame options > SharedArrayBuffer support)."
-      );
+    // SharedArrayBuffer capability gate. The shipped runtime links with
+    // `-sUSE_PTHREADS=1` (.cargo/config.toml), so usagi.js hands each
+    // pthread worker its shared WebAssembly.Memory via postMessage during
+    // startup. Browsers disagree about where to cut that off:
+    // Chromium constructs shared memory on any page but REFUSES the
+    // worker transfer unless the page is cross-origin isolated
+    // (`Cross-Origin-Opener-Policy: same-origin` +
+    // `Cross-Origin-Embedder-Policy: require-corp`; on itch.io the
+    // "SharedArrayBuffer support" frame option) — the runtime dies
+    // mid-handshake on "SharedArrayBuffer transfer requires
+    // self.crossOriginIsolated" before any engine code runs. Firefox
+    // grants real SAB access on localhost without the headers. A
+    // memory-construction probe cannot tell those worlds apart, so probe
+    // the actual capability: hand a throwaway blob worker a shared
+    // memory and see whether it comes back. false = the runtime cannot
+    // boot here: keep the start button down and say what to do. null =
+    // the probe itself is unavailable (e.g. CSP blocks blob workers) —
+    // fail open and let the runtime try, exactly as before. (The
+    // engine's `emscripten_has_threading_support()` gate stays
+    // load-bearing for `pthread_create` at boot, but without a usable
+    // shared memory no page reaches the engine at all. If the runtime is
+    // ever shipped without pthreads, this gate needs a matching change.)
+    async function _usagi_probe_shared_memory() {
+      let mem;
+      try {
+        mem = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true });
+      } catch {
+        // The runtime creates its shared memory the same way; if this
+        // construction fails the runtime cannot boot. Say so.
+        return false;
+      }
+      let w;
+      try {
+        const src = "onmessage = function (e) { postMessage(!!e.data); };";
+        w = new Worker(
+          URL.createObjectURL(new Blob([src], { type: "application/javascript" })),
+        );
+      } catch {
+        // The probe itself is unavailable (e.g. CSP blocks blob workers):
+        // fail open and let the runtime try, exactly as before.
+        return null;
+      }
+      const ok = await new Promise((resolve) => {
+        w.onmessage = () => resolve(true);
+        w.onerror = () => resolve(false);
+        try {
+          // SharedArrayBuffers ride as message VALUES, never in the
+          // transfer list ("SharedArrayBuffer can not be in transfer
+          // list") — they are shared, not moved, and it is the structured
+          // clone that cross-origin isolation gates. This mirrors what
+          // the runtime does when it hands each pthread worker its memory.
+          w.postMessage(mem.buffer);
+        } catch {
+          resolve(false);
+        }
+        setTimeout(() => resolve(false), 3000);
+      });
+      w.terminate();
+      return ok;
     }
+    _usagi_probe_shared_memory().then((usable) => {
+      if (usable === false) {
+        console.error(
+          "usagi: shared memory unusable for pthread workers " +
+            "(crossOriginIsolated=" +
+            String(!!self.crossOriginIsolated) +
+            ") — this runtime links pthreads and cannot boot without it. " +
+            "Serve the page with 'Cross-Origin-Opener-Policy: same-origin' " +
+            "and 'Cross-Origin-Embedder-Policy: require-corp' (on itch.io: " +
+            "Embed options > Frame options > SharedArrayBuffer support).",
+        );
+        startBtn.textContent = "Needs SharedArrayBuffer";
+        subText.textContent =
+          "Serve with COOP/COEP headers (Cross-Origin-Opener-Policy: " +
+          "same-origin + Cross-Origin-Embedder-Policy: require-corp), " +
+          "or enable SharedArrayBuffer support in the itch.io frame options.";
+      } else {
+        console.info(
+          "usagi: SharedArrayBuffer " +
+            (usable === true
+              ? "transferable — boot decode workers enabled"
+              : "probe unavailable — letting the runtime try") +
+            " (crossOriginIsolated=" +
+            String(!!self.crossOriginIsolated) +
+            ")",
+        );
+      }
+    });
 
     var Module = {
       canvas: document.getElementById("canvas"),

@@ -545,12 +545,19 @@ engine compiles against any sola-raylib 6.4.x; the fork additionally carries
 its own `unsafe impl Send for Image` (plain MemAlloc buffer, no GL names)
 since the pthread patch.
 
-Capability, not assumption: without SharedArrayBuffer (old browsers, itch
-embeds without the frame opt-in, the itch desktop app)
-`emscripten_has_threading_support()` is false and every spawn is skipped —
-`decode_parallel` runs jobs inline in input order, the exact pre-pthreads
-path. `web/shell.html` prints one console.info line naming the missing
-header so hosting mistakes are diagnosable. Hosting for workers: send
+Capability, not assumption: pthread workers are handed their shared
+WebAssembly.Memory over postMessage, and a browser refuses that transfer
+unless the page is cross-origin isolated. Chromium is the strict one — it
+constructs shared memory on any page but rejects the worker handshake
+without the headers, killing the runtime before any engine code runs;
+Firefox grants real SAB access on localhost as a dev exception. Every
+`pthread_create` the engine itself issues stays gated behind
+`emscripten_has_threading_support()` (`decode_parallel` runs jobs inline
+below two capable threads, the exact pre-pthreads path) — but the
+user-facing story is set earlier, in `web/shell.html`: it probes shared-
+memory transferability with a throwaway blob worker and, on refusal,
+keeps the start button down and names the missing headers instead of
+dying on the handshake. Hosting for workers: send
 `Cross-Origin-Opener-Policy: same-origin` +
 `Cross-Origin-Embedder-Policy: require-corp`; on itch.io enable Embed
 options → Frame options → "SharedArrayBuffer support".

@@ -132,9 +132,18 @@ example-web name:
 Serve target/web/ locally on port 3535. Does NOT rebuild; pair with
 `just build-web` (one-time runtime build) and `just example-web <name>`
 (swap games without clobbering the runtime).
+
+--coop/--coep add `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. The pthreads runtime
+(cargo/web build links -sUSE_PTHREADS=1) cannot hand its workers the
+shared memory without those headers — Chromium rejects the worker
+handshake outright and web/shell.html will hold the game on a "Needs
+SharedArrayBuffer" overlay. plain-http serving was enough for the
+pre-pthreads runtime; it is not anymore. Requires simple-http-server
+new enough for the flags (cargo install simple-http-server).
 """)]
 serve-web:
-    simple-http-server --index --nocache -p ${PORT:=3535} target/web
+    simple-http-server --index --nocache --coop --coep -p ${PORT:=3535} target/web
 
 [doc("""
 Package the current local web runtime + a named example as an

@@ -30,12 +30,16 @@ rustflags = [
   # memory needs the 2GB address-space cap; emsdk 5.x supports growth with
   # pthreads (worker-side views update on grow). PTHREAD_POOL_SIZE
   # pre-spawns the workers before `main`, so the first decode pays no
-  # on-demand worker startup. Everything is capability-gated at runtime:
-  # `emscripten_has_threading_support()` is false on old browsers, itch
-  # embeds without the SharedArrayBuffer opt-in, and the itch desktop app
-  # (no COOP/COEP headers) — the decode helper then runs inline, the exact
-  # pre-pthreads path. Own hosting just sends
-  # `Cross-Origin-Opener-Policy: same-origin` +
+  # on-demand worker startup. The page decides capability before the
+  # runtime boots: emscripten hands each worker its shared memory over
+  # postMessage, and Chromium refuses that transfer unless the page is
+  # cross-origin isolated (COOP/COEP; Firefox only excepts localhost), so
+  # web/shell.html probes transferability up front and surfaces the
+  # hosting fix on screen — without the headers there is no boot at all,
+  # not a quiet degrade. `emscripten_has_threading_support()` stays as the
+  # guard on every pthread_create the engine itself issues (EAGAIN ->
+  # std would panic on spawn, so the gate is load-bearing). Own hosting
+  # just sends `Cross-Origin-Opener-Policy: same-origin` +
   # `Cross-Origin-Embedder-Policy: require-corp`; see DEVELOPING.md.
   "-C", "link-arg=-sUSE_PTHREADS=1",
   "-C", "link-arg=-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency",

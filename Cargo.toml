@@ -1,7 +1,7 @@
-# Cargo.toml (v2.9)
+# Cargo.toml (v3.0)
 [package]
 name = "usagi"
-version = "2.2.5"
+version = "2.2.6"
 edition = "2024"
 license = "Unlicense"
 authors = ["Brett Chalupa <brett@brettchalupa.com>"]

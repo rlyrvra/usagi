@@ -3,6 +3,26 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.2.6 - December 08, 2026
+
+Fixes:
+- The whole pre-js is now gated on `typeof importScripts !==
+"function"` — the worker probe (the pre-js evaluates before the runtime
+declares its environment vars, and `importScripts` exists only inside
+classic worker scopes). Audio focus is main-thread DOM work; workers skip
+it and boot cleanly. Main-thread behavior is unchanged.
+
+**Fix**: `web/shell.html` now probes the actual capability — shared-memory
+construction, then a throwaway blob worker that must **receive the memory as
+a message value** (SABs cannot ride the transfer list:
+`SharedArrayBuffer can not be in transfer list` — that detail matters; a
+construction-only probe false-negatives on Chromium). On refusal the shell
+holds the game on a "Needs SharedArrayBuffer" overlay naming the missing
+headers instead of a dead page. Probe-unavailable environments (CSP blocks
+blob workers) fail open exactly as before. The stale claims in
+`.cargo/config.toml`, `core/assets/threading.rs`, `DEVELOPING.md` and
+`README_DEV.md` are corrected.
+
 ## v2.2.4 - v2.2.5 - December 07, 2026
 
 Features:
