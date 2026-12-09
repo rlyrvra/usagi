@@ -45,6 +45,12 @@ luajit = ["mlua/luajit"]
 # the linux-aarch64 release for better compat.
 gles = ["sola-raylib/opengl_es_20"]
 
+[lints.rust]
+# `has_compute` is emitted by src/build.rs (desktop Windows/Linux, not the
+# `gles` ES2 build — see the build.rs header). Declaring it here stops
+# unexpected_cfgs from firing on every gpu.rs gate.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(has_compute)'] }
+
 [dependencies]
 mlua = { version = "0.11", features = ["vendored", "serde"] }
 serde_json = "1"

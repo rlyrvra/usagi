@@ -19,6 +19,7 @@ the deep technical story, see `DEVELOPING.md` (Android Build Notes).
 - [If something goes wrong](#if-something-goes-wrong)
 - [The short version](#the-short-version)
 
+
 ## What you can do
 
 One command turns your game into a single app file:
@@ -208,6 +209,15 @@ like on desktop and web.
 That's Android warning about apps outside the Play Store — normal for every
 sideloaded game. Tap "install anyway". To avoid it for your players,
 publish through Play (see above).
+
+## GPU compute note
+
+The engine's GPU compute API (`gfx.compute_dispatch`, `gfx.gpu_points_draw` —
+see "GPU Compute" in `README.md`) is desktop-only: Android's GLES2 driver stack
+can't run it, and `gfx.gpu_caps().compute` reports `false` here. A well-behaved
+game probes that flag and falls back to its CPU path, which is what the bundled
+`examples/gpu_particles` demo does. Nothing else about Android games changes —
+the API exists, it just refuses politely instead of computing.
 
 ## The short version
 

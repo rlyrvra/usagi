@@ -13,6 +13,7 @@ invariants see `README_DEV.md`; for the player/game-maker Android guide see
 - [Docs](#docs)
 - [Local](#local)
 - [Adding Lua API Bindings](#adding-lua-api-bindings)
+- [GPU Compute Internals (`core/api/gfx/gpu.rs`)](#gpu-compute-internals-coreapigfxgpurs)
 - [Testing the Web Build Locally](#testing-the-web-build-locally)
 - [CI (`.github/workflows/ci.yml`)](#ci-githubworkflowsciyml)
 - [Releases (`.github/workflows/release.yml`)](#releases-githubworkflowsreleaseyml)
@@ -252,6 +253,68 @@ the scope alongside the `scope.create_function` call.
 If the new binding accepts something mlua's typed conversion can't easily
 express (an `Option<T>`, a serializable `LuaValue`, a multi-type union), use
 `"any"` for that arg and let the Rust closure handle the variant.
+
+## GPU Compute Internals (`core/api/gfx/gpu.rs`)
+
+The compute surface is desktop Windows/Linux only. Two facts force that shape:
+
+1. rlgl compiles the compute API (`rlLoadShader` with `RL_COMPUTE_SHADER`,
+   `rlLoadShaderProgramCompute`, `rlComputeShaderDispatch`, the SSBO functions,
+   `rlBindImageTexture`) only under `GRAPHICS_API_OPENGL_43` — every one of
+   them is a `#if defined(GRAPHICS_API_OPENGL_43)` block in rlgl.h. A GL 3.3
+   or ES2 raylib build doesn't even contain those symbols.
+2. glad loads the 4.3 entry points only for a 4.3+ context. macOS GL tops out
+   at 4.1, Android and Web are GLES2, and WebGL2 has no compute at all.
+
+The resulting contract, which any future GPU work must keep:
+
+- **The sola-raylib fork** (see its CHANGELOG, 6.4.4-zeafy) builds raylib with
+  `OPENGL_VERSION=4.3` for desktop Windows/Linux when no explicit GL feature is
+  selected; macOS stays 3.3, Android/Web stay GLES2, and `opengl_33`/`_21`/
+  `_es_20`/`_es_30` still override. The fork commit must be IN the build for
+  the desktop link to resolve the 4.3-only rlgl symbols — after updating the
+  fork, refresh the pin once: `cargo update -p sola-raylib` (a stale lock
+  leaves the desktop build failing at link with undefined
+  `rlLoadShaderBuffer` / `rlComputeShaderDispatch`).
+- **The engine's `src/build.rs`** emits the `has_compute` cfg flag for exactly
+  the same targets (desktop Windows/Linux, not the ES2 `gles` feature build).
+  That flag is the single source of the predicate inside `gpu.rs`; the fork's
+  build.rs is the single source on the C side. **Keep the two in sync** — if
+  one widens without the other, desktop builds either lose compute silently or
+  fail to link against missing rlgl symbols.
+- **Every GL-touching body in `gpu.rs` is cfg-split** into a
+  `#[cfg(has_compute)]` real implementation and a
+  `#[cfg(not(has_compute))]` stub that errors. This is what keeps the
+  Android/web link free of GL 4.3 symbol references — `cargo check
+  --target aarch64-linux-android` after touching `gpu.rs`, every time.
+- Extern rlgl declarations follow the `rlgl.rs`/`vb.rs` pattern (declarations
+  only, resolved from the statically linked raylib at final link). The glad
+  data symbols (`glad_glMemoryBarrier`, `glad_glDispatchCompute`, ...) are
+  checked for `None` before use — they are NULL until the context loads them.
+- Lua handles (`GpuProgram`, `Ssbo`) are GC-unloaded userdatas; an explicit
+  `*_unload` zeroes the id so a later GC drop never double-deletes.
+
+### Verifying compute headlessly (no GPU required)
+
+Mesa's llvmpipe is a full GL 4.5 core implementation including compute, so the
+whole pipeline can be exercised in a container:
+
+```sh
+# Start a virtual display (xvfb-run also works if xauth is installed).
+Xvfb :99 -screen 0 320x180x24 &            # one-time per shell
+# Then run the example against it; USAGI_RAYLIB_VERBOSE=1 adds the GL logs.
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+  USAGI_GPU_SMOKE=1 \
+  ./target/debug/usagi run examples/gpu_particles
+```
+
+The example's smoke mode asserts that the compute actually moved the particles
+(SSBO readback through `gfx.ssbo_read`) and that the draw rasterized (a dense
+`gfx.get_px` scan), prints `GPU-SMOKE PASS` / `FAIL`, and quits. Verified
+output on Mesa 25 (llvmpipe, GL 4.5 core): `GPU-SMOKE backend=gl43 gl=4.5
+compute=true count=100000 compute_moved=true rasterized=true` then `PASS`. Run
+it after any change to `gpu.rs`, the fork's GL version logic, or the
+points-draw shaders.
 
 ## Testing the Web Build Locally
 

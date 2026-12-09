@@ -1,7 +1,20 @@
-//! build.rs (v1.0)
+//! build.rs (v1.1)
 //!
-//! Android-only compile step: ships the engine's own **weak** definition of
-//! `sola_android_set_immersive`.
+//! Two jobs:
+//!
+//! 1. `has_compute` cfg flag (v1.1). Emits `--cfg has_compute` when the
+//!    target gets the GPU compute pipeline: desktop Windows/Linux, not the
+//!    ES2 `gles` build. This is the single place the platform predicate
+//!    lives — core/api/gfx/gpu.rs compiles its real GL bodies against
+//!    `#[cfg(has_compute)]` and its stubs against `#[cfg(not(has_compute))]`.
+//!    It mirrors the sola-raylib fork's build.rs desktop default
+//!    (`OPENGL_VERSION=4.3` for desktop Windows/Linux when no GL feature is
+//!    selected): that is what makes rlgl compile the compute API in and glad
+//!    load the 4.3 entry points. Keep the two in sync (DEVELOPING.md
+//!    documents both sites); if the fork predicate ever widens or shrinks,
+//!    update the branch below to match.
+//! 2. Android-only compile step: ships the engine's own **weak** definition of
+//!    `sola_android_set_immersive`.
 //!
 //! Why this exists (v1.5 of core/platform/android.rs): the JNI bridge lives
 //! in the sola-raylib fork's glue block (appended to the vendored
@@ -34,11 +47,24 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    emit_has_compute();
     let target = std::env::var("TARGET").unwrap_or_default();
     if !target.contains("android") {
         return;
     }
     compile_immersive_fallback();
+}
+
+/// Emits the `has_compute` cfg flag. See the module header for why this is
+/// the single source of the predicate.
+fn emit_has_compute() {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // cargo exposes enabled features as CARGO_FEATURE_<SCREAMING_NAME> env
+    // vars; the `gles` feature (linux-aarch64 release) forces the ES2 build.
+    let gles = std::env::var("CARGO_FEATURE_GLES").is_ok();
+    if (target_os == "windows" || target_os == "linux") && !gles {
+        println!("cargo:rustc-cfg=has_compute");
+    }
 }
 
 // `cc` is a target-gated build-dependency

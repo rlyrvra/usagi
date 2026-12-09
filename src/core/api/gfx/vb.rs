@@ -106,7 +106,9 @@ thread_local! {
 /// (`rlMatrixMultiply(RLGL.State.modelview, RLGL.State.projection)`).
 /// Implemented here (same float ops as raymath's scalar MatrixMultiply)
 /// because raymath is header-only and not exported as a library symbol.
-fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::Matrix {
+/// Shared with the gpu.rs points draw, which computes the same MVP for its
+/// own program.
+pub(super) fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::Matrix {
     let l = [
         left.m0, left.m1, left.m2, left.m3, left.m4, left.m5, left.m6, left.m7, left.m8, left.m9,
         left.m10, left.m11, left.m12, left.m13, left.m14, left.m15,

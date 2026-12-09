@@ -19,6 +19,7 @@ detail behind something `README.md` summarizes.
   - [Audio (SFX & Music)](#audio-sfx--music)
   - [Recolor Cache](#recolor-cache)
   - [Draw Buffers](#draw-buffers)
+  - [GPU Compute (desktop Windows/Linux)](#gpu-compute-desktop-windowslinux)
   - [Web (Emscripten) Constraints](#web-emscripten-constraints)
 - [Configuration Reference](#configuration-reference)
 - [Baseline Version](#baseline-version)
@@ -121,6 +122,50 @@ The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell cal
 - Buffers are pinned for the session in the Lua registry (`create_registry_value`): the address stays valid even if the game drops its last reference, so a cached `float*` can never dangle mid-frame. Capacity is fixed at creation; `count` is validated against capacity before any draw.
 - Validation errors (`put` out of range, `pack` of a non-multiple-of-4 length or over capacity) fire before any draw work, same as the count check on the draw path.
 
+### GPU Compute (desktop Windows/Linux)
+
+`core/api/gfx/gpu.rs` exposes rlgl's compute pipeline to Lua: `gfx.gpu_caps` /
+`compute_load` / `compute_uniform` / `compute_dispatch`, the SSBO API
+(`ssbo_create` / `write` / `read` / `copy` / `size` / `unload`), and
+`gpu_points_draw` — a stock vertex-pulling program that renders N quads in one
+draw call straight from a binding-0 SSBO (layout: 6 f32 per particle, x y r g b
+a). The design constraints:
+
+- **Availability is cfg-split, not runtime-only.** rlgl compiles the compute
+  API only under `GRAPHICS_API_OPENGL_43`, and the GL 4.3 symbols would be
+  missing from the raylib static lib on GL 3.3 / ES2 builds — an unconditional
+  reference would break the Android/web link. The engine's `build.rs` emits
+  `has_compute` for desktop Windows/Linux (mirroring the fork's desktop GL 4.3
+  default); every GL body in `gpu.rs` has a `#[cfg(has_compute)]`
+  implementation and a `#[cfg(not(has_compute))]` stub, so stub targets never
+  emit a 4.3 symbol reference. The Lua surface is identical everywhere: the
+  stub arm raises a catchable error naming the backend, and `gpu_caps().compute`
+  is the documented probe.
+- **The fork is the context story.** The sola-raylib fork's build.rs picks
+  `OPENGL_VERSION=4.3` for desktop Windows/Linux (CMake's fallback was 3.3,
+  which compiles compute out and would leave glad's 4.3 entry points NULL).
+  macOS (GL ≤ 4.1), Android/Web (GLES2), and the `gles` feature build stay
+  untouched. `DEVELOPING.md` documents the sync requirement between the fork
+  default and the engine's `has_compute` flag.
+- **GL state discipline mirrors `vb.rs`.** Dispatches bind their program +
+  SSBOs, barrier, dispatch, then restore the default program and unbind; the
+  points draw flushes raylib's pending batch first (painter's order), barriers,
+  draws through the engine's stock program with the render target's current
+  MVP, and restores. The resting GL state after every call matches what
+  raylib's own draws leave behind.
+- **Barriers live in the engine.** A storage barrier sits between every
+  compute write and its consumers (next dispatch, `ssbo_read`, the points
+  draw) — games never issue `glMemoryBarrier` from Lua.
+- **Handles are GC-unloaded userdatas.** `GpuProgram` / `Ssbo` delete their GL
+  object on drop; an explicit `*_unload` zeroes the id first, so unload +
+  drop never double-deletes. Creation paths that fail mid-build release
+  everything they allocated before erroring.
+- **Headless verification.** Mesa llvmpipe (GL 4.5 core, compute included)
+  runs the whole pipeline under xvfb; `examples/gpu_particles` ships a smoke
+  mode (`USAGI_GPU_SMOKE=1`) that asserts compute movement via `ssbo_read`
+  and rasterization via `get_px`, then prints `GPU-SMOKE PASS/FAIL`. See
+  `DEVELOPING.md` for the exact command.
+
 ### Web (Emscripten) Constraints
 
 - No CLI, tools, update, or capture.
@@ -163,6 +208,6 @@ Ordered by expected value, not urgency. Each item names what it unlocks and what
 
 **2. wgpu / WebGPU renderer in sola-raylib.** WebGPU is shipped by default in all four engine lines (Chrome/Edge 113+, Firefox 141+ Windows / 145+ Apple Silicon, Safari 26), roughly 89% coverage with gaps on Linux desktops, Windows-on-ARM, older Android. raylib itself has no WebGPU backend; the community discussion (raysan5/raylib #4505) sketches the split needed: core modules + pluggable graphics backend. wgpu targets Dawn/wgpu-native through the converging `webgpu.h`, so the same backend can serve native later.
 
-Honest assessment for Usagi: the renderer is already one draw call per batch; the emscripten GL→WebGL translation overhead sits mostly on rare calls now. A wgpu backend is worth it for (a) removing the GL shim entirely, (b) compute (parties/particles), (c) longevity — not for an immediate frame-rate jump. Effort: large (an rlgl-equivalent surface in sola-raylib, texture/shader stack rework, `gles`-feature-style parity). Sequence it after a WebGL2 measurement so the comparison baseline is fair.
+Honest assessment for Usagi: the renderer is already one draw call per batch; the emscripten GL→WebGL translation overhead sits mostly on rare calls now. A wgpu backend is worth it for (a) removing the GL shim entirely, (b) compute on **web** — desktop Windows/Linux got it through the GL 4.3 path (`core/api/gfx/gpu.rs`; WebGL2 has no compute, so web is the gap the wgpu backend would close), (c) longevity — not for an immediate frame-rate jump. Effort: large (an rlgl-equivalent surface in sola-raylib, texture/shader stack rework, `gles`-feature-style parity). Sequence it after a WebGL2 measurement so the comparison baseline is fair.
 
 **3. Threading the remaining web decode targets.** PNG decode (the named-image batch) runs on pthread workers today. OGG/Vorbis decode and `usagi.save` / `usagi.load` stay on the main thread: raudio's global device state is not thread-safe for concurrent decode calls, and localStorage is a main-thread-only API. Both are moveable with real engineering — an off-thread vorbis decode that hands PCM to the audio thread, and an IDBFS-backed async save — and both are C-tier changes to subsystems that currently work everywhere, so they wait for a need (a game whose boot is audio-bound) rather than for curiosity.

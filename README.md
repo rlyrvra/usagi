@@ -105,6 +105,10 @@ This section describes where the fork stands relative to the official engine; it
 - **Scoped-focused, not constraint-focused.** 320x180 default resolution, 16x16
   default sprite grid, a single `sprites.png` for textures — and named images,
   custom palettes, and custom fonts when a game needs them.
+- **GPU compute on desktop.** Compile a compute shader, run the heavy sim on
+  the GPU, draw a million particles in one call (`gfx.compute_dispatch` +
+  `gfx.gpu_points_draw`, desktop Windows/Linux; every other target gets the
+  same API surface with a documented CPU fallback — see "GPU Compute").
 
 Bring your own sound effects, sprite editor, and music tools.
 
@@ -395,6 +399,20 @@ buf:put(slot, x, y)
 buf:pack(bytes)
 gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
 gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, rotation, tint, alpha)
+
+--- GPU compute (desktop Windows/Linux only; probe with gfx.gpu_caps().compute)
+
+gfx.gpu_caps()
+gfx.compute_load(glsl430_source)
+gfx.compute_uniform(prog, name, value)
+gfx.compute_dispatch(prog, gx, gy, gz, buffers)
+gfx.ssbo_create(size_bytes, init, usage)
+gfx.ssbo_write(ssbo, offset_bytes, data)
+gfx.ssbo_read(ssbo, count_bytes, offset_bytes)
+gfx.ssbo_copy(src, dst, count_bytes, src_off, dst_off)
+gfx.ssbo_size(ssbo)
+gfx.ssbo_unload(ssbo)
+gfx.gpu_points_draw(ssbo, count, size, mode)
 
 -- Palette (PICO-8, 16 colors)
 
@@ -961,6 +979,91 @@ end
 
 Both backends expose the identical API; only the fill mechanism differs, and
 that difference lives in the engine, not in your game code.
+
+#### GPU Compute
+
+For workloads that outgrow the CPU — the particle system that wants a million
+agents, field sims, curl noise — the engine exposes the GPU's compute pipeline:
+`gfx.compute_load` compiles a compute shader, `gfx.ssbo_create` hands you a
+shader storage buffer, `gfx.compute_dispatch` runs the sim entirely on the GPU,
+and `gfx.gpu_points_draw` renders the result in **one draw call** (the GPU
+expands one quad per particle straight from the buffer — the CPU never touches
+the geometry). `examples/gpu_particles` is the full walk-through: a
+million-particle galaxy at one dispatch + one draw call per frame.
+
+Platform support, and how to write against it:
+
+| Platform | Backend reported by `gfx.gpu_caps().backend` | Compute |
+| --- | --- | --- |
+| Windows / Linux desktop | `gl43` (GL 4.3) | yes |
+| macOS | `gl33` (GL tops out at 4.1) | no |
+| Android | `gles2` | no |
+| Web | `webgl2` (WebGL2 has no compute) | no |
+| `gles` build (linux-aarch64) | `gles2` | no |
+
+The Lua surface is identical everywhere. On the "no" platforms every GPU call
+raises a **catchable Lua error** naming the backend, so the pattern is one
+probe plus a CPU fallback:
+
+```lua
+local caps = gfx.gpu_caps()
+local gpu = caps.compute and pcall(function()
+  prog = gfx.compute_load(usagi.read_text("compute/particles.cs"))
+  state = gfx.ssbo_create(count * 24)
+  ...
+end)
+
+function _draw(dt)
+  if gpu then
+    gfx.compute_uniform(prog, "u_dt", dt)
+    gfx.compute_dispatch(prog, groups, 1, 1, { state })
+    gfx.gpu_points_draw(state, count, 2.0)
+  else
+    -- CPU fallback: the pre-GPU path, unchanged
+  end
+end
+```
+
+- `gfx.gpu_caps()` — `{ backend, gl, compute, compute_invocations,
+  compute_group }`. `gl` is the context version ("4.5" etc.) on desktop;
+  `compute_invocations` / `compute_group` size your workgroups against the
+  driver's limits. Call it once in `_init` and cache the result.
+- `gfx.compute_load(source)` — compile a GLSL 430 compute shader from a
+  string (`usagi.read_text` a `.cs` file). Errors (catchable) when the driver
+  rejects it; the GL compiler log prints to stdout.
+- `gfx.compute_uniform(prog, name, value)` — set a uniform: number = float,
+  2/3/4-length table = vec2/3/4.
+- `gfx.compute_dispatch(prog, gx, gy, gz, buffers?)` — run `gx*gy*gz`
+  workgroups. `buffers` is an optional array of SSBOs: entry 1 binds to
+  `binding = 0`, entry 2 to `binding = 1`, up to 8. An all-zero group count is
+  a no-op.
+- `gfx.ssbo_create(size_bytes, init?, usage?)` — allocate storage. `size_bytes`
+  is a multiple of 4 (std430 float arrays); `init` fills the head from a
+  `string.pack` blob (LuaJIT: build it with the FFI — see the example); `usage`
+  is `"stream"` / `"dynamic"` (default) / `"static"`, a GL performance hint
+  only.
+- `gfx.ssbo_write(ssbo, offset, data)` — upload a `string.pack` blob at a
+  4-byte-aligned offset.
+- `gfx.ssbo_read(ssbo, count, offset?)` — read bytes back as a string
+  (`string.unpack` to decode). Readbacks stall the GPU pipeline: use them for
+  debugging and one-shot results, not the per-frame loop — the draw path reads
+  the buffer directly on the GPU.
+- `gfx.ssbo_copy(src, dst, count, src_off?, dst_off?)` — GPU-to-GPU copy (the
+  backbone of ping-pong double-buffered sims).
+- `gfx.ssbo_size(ssbo)` / `gfx.ssbo_unload(ssbo)` — capacity query / explicit
+  delete. Handles are also GC-unloaded, so an unload before dropping the last
+  reference is optional, never required.
+- `gfx.gpu_points_draw(ssbo, count, size, mode?)` — the output path. Reads the
+  SSBO in the vertex shader; layout contract (binding 0, std430): **6 f32 per
+  particle at `index * 6` — `x`, `y` (quad center, game-space pixels) then
+  `r`, `g`, `b`, `a` (0..1)**. `size` is the quad edge in game pixels; `mode`
+  is 0 = square (default) or 1 = circle. Call it inside `_draw` like every
+  other `gfx` draw.
+
+Barriers are handled by the engine — every dispatch orders the previous one's
+writes, and draws/readbacks order the latest writes — so there is no
+`glMemoryBarrier` to call from Lua. Colors in the SSBO are plain 0..1 floats
+and bypass the palette; `gpu_points_draw` blends like every other draw.
 
 ### `input`
 

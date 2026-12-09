@@ -663,3 +663,131 @@ function gfx.sspr_batch_buf(buf, count, sx, sy, sw, sh, dw, dh,
 function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
                                 flip_x, flip_y, rotation, tint, alpha) end
 
+
+-- ---------------------------------------------------------------------------
+-- GPU compute (desktop Windows/Linux; see gfx.gpu_caps)
+-- ---------------------------------------------------------------------------
+
+---Runtime GPU capability probe. Call once in `_init` and cache the
+---result. `compute` is the gate for every other GPU call: when it is
+---`false` (macOS, Android, web, the `gles` ES2 build) the compute/SSBO
+---functions raise a catchable Lua error naming the backend, so keep a
+---CPU fallback path for those targets.
+---@class Usagi.GpuCaps
+---@field backend string           "gl43" | "gl33" | "gles2" | "webgl2"
+---@field gl string|nil            context version, e.g. "4.5" (desktop only)
+---@field compute boolean          true when the compute pipeline is usable
+---@field compute_invocations integer|nil  GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS
+---@field compute_group integer[]|nil      GL_MAX_COMPUTE_WORK_GROUP_SIZE per axis
+---@return Usagi.GpuCaps
+function gfx.gpu_caps() end
+
+---Compiles a compute shader from GLSL 430 source and returns a program
+---handle. Raises a catchable error when compute is unavailable or the
+---shader fails to compile/link (the GL compiler log prints to stdout).
+---Wrap in `pcall` for graceful degradation. Unload with
+---`gfx.compute_unload` or just let the handle drop.
+---Requires `#version 430 core`; declare storage with
+---`layout(std430, binding = N) buffer Name { float data[]; };` where N
+---matches the slot in `gfx.compute_dispatch`'s buffer list.
+---@param source string  GLSL 430 compute source (`#version 430 core`)
+---@return userdata program
+function gfx.compute_load(source) end
+
+---Deletes a compute program returned by `gfx.compute_load`. Handles are
+---also GC-unloaded, so an explicit unload before dropping the last
+---reference is optional.
+---@param program userdata  a program from `gfx.compute_load`
+function gfx.compute_unload(program) end
+
+---Sets a uniform on a compute program. Same value grammar as
+---`gfx.shader_uniform`: a number is a float, a 2/3/4-length numeric
+---table is vec2/3/4. Uniforms are program state — set them once in
+---`_init` or per frame before `gfx.compute_dispatch`.
+---@param program userdata  a program from `gfx.compute_load`
+---@param name     string    uniform name as declared in the shader source
+---@param value    number|number[]  float or vec2/vec3/vec4
+function gfx.compute_uniform(program, name, value) end
+
+---Dispatches a compute shader. `gx * gy * gz` workgroups run, each sized
+---by the shader's `layout(local_size_x = ...)` declaration; size groups
+---against `gfx.gpu_caps().compute_group` / `compute_invocations`.
+---`buffers` is an optional array of SSBOs; entry 1 binds to
+---`binding = 0`, entry 2 to `binding = 1`, and so on (up to 8). An
+---all-zero group count is a no-op. Barriers are handled by the engine:
+---every dispatch orders the previous one's writes, and draws/readbacks
+---order the latest writes, so no Lua-side `glMemoryBarrier` exists.
+---@param program userdata  a program from `gfx.compute_load`
+---@param gx number  workgroups along x (whole number >= 0)
+---@param gy number  workgroups along y (whole number >= 0)
+---@param gz number  workgroups along z (whole number >= 0)
+---@param buffers userdata[]|nil  SSBOs to bind at 0..n-1 for the dispatch
+function gfx.compute_dispatch(program, gx, gy, gz, buffers) end
+
+---Allocates a shader storage buffer (SSBO). `size_bytes` must be a whole
+---multiple of 4 (std430 float arrays). `init` optionally fills the start
+---of the buffer from a `string.pack` blob (little-endian `f` fields —
+---same packing as `buf:pack`); the rest zeroes. `usage` is a GL
+---performance hint: "stream" (GPU rewrites every frame), "dynamic"
+---(GPU rewrites sometimes; default) or "static" (GPU writes once).
+---Layout is yours: the only engine-fixed layout is the one
+---`gfx.gpu_points_draw` reads (see its doc).
+---@param size_bytes number      byte capacity, multiple of 4
+---@param init string|nil        `string.pack` blob for the buffer head
+---@param usage string|nil       "stream" | "dynamic" | "static"
+---@return userdata ssbo
+function gfx.ssbo_create(size_bytes, init, usage) end
+
+---Uploads a `string.pack` blob into an SSBO at `offset_bytes` (multiple
+---of 4). Errors when the span is unaligned, not a multiple of 4, or
+---past the buffer's end.
+---@param ssbo userdata        a buffer from `gfx.ssbo_create`
+---@param offset_bytes number  destination byte offset (multiple of 4)
+---@param data string          little-endian f32 blob from `string.pack`
+function gfx.ssbo_write(ssbo, offset_bytes, data) end
+
+---Reads `count_bytes` (multiple of 4) from an SSBO as a Lua string,
+---starting at `offset_bytes` (default 0). Decode with
+---`string.unpack("<f", ...)`. Readbacks synchronize the GPU and stall
+---the pipeline — use them for debugging and one-shot results, not the
+---per-frame loop (the draw path reads the SSBO directly on the GPU).
+---@param ssbo userdata        a buffer from `gfx.ssbo_create`
+---@param count_bytes number   how many bytes to read (multiple of 4)
+---@param offset_bytes number|nil  source byte offset (multiple of 4, default 0)
+---@return string data
+function gfx.ssbo_read(ssbo, count_bytes, offset_bytes) end
+
+---GPU-to-GPU copy between two SSBOs: `count_bytes` (multiple of 4) from
+---`src` at `src_offset_bytes` into `dst` at `dst_offset_bytes`. No CPU
+---round-trip — the backbone of ping-pong (double-buffered) sims.
+---@param src userdata         source buffer
+---@param dst userdata         destination buffer
+---@param count_bytes number   byte count (multiple of 4)
+---@param src_offset_bytes number|nil  default 0
+---@param dst_offset_bytes number|nil  default 0
+function gfx.ssbo_copy(src, dst, count_bytes, src_offset_bytes, dst_offset_bytes) end
+
+---Returns the byte capacity of an SSBO.
+---@param ssbo userdata  a buffer from `gfx.ssbo_create`
+---@return integer bytes
+function gfx.ssbo_size(ssbo) end
+
+---Deletes an SSBO. Handles are also GC-unloaded, so an explicit unload
+---before dropping the last reference is optional.
+---@param ssbo userdata  a buffer from `gfx.ssbo_create`
+function gfx.ssbo_unload(ssbo) end
+
+---Draws `count` particles as one draw call, reading the SSBO directly in
+--- the vertex shader (vertex pulling): the GPU expands one quad per
+---particle from `gl_VertexID`, positions and colors come from the
+---buffer, and the CPU never touches the geometry. Must be called inside
+---`_draw` like every other gfx draw. Requires `6 * count` bytes-worth of
+---floats in the buffer.
+---Layout contract (binding 0, std430): 6 f32 per particle at
+---`index * 6` — `x`, `y` (quad center, game-space pixels) then `r`,
+---`g`, `b`, `a` (0..1). Anything past `count` is ignored.
+---@param ssbo userdata  buffer holding the particle state
+---@param count number   particle count (whole number >= 0)
+---@param size number    quad edge in game-space pixels (0 skips the draw)
+---@param mode integer|nil  0 = square (default), 1 = circle
+function gfx.gpu_points_draw(ssbo, count, size, mode) end

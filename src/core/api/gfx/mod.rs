@@ -27,6 +27,7 @@ use std::rc::Rc;
 
 mod buffer;
 mod draw;
+mod gpu;
 mod query;
 mod rlgl;
 mod shape;
@@ -57,6 +58,9 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // Engine-owned draw buffers, both backends (see buffer.rs for the
     // safety model and the per-backend fill paths).
     buffer::register(lua, gfx_tbl, ctx)?;
+    // GPU compute surface (see gpu.rs for the platform story): identical Lua
+    // surface on every target, compute itself is desktop Windows/Linux only.
+    gpu::register(lua, gfx_tbl)?;
     swap::register(lua, gfx_tbl, ctx)?;
     Ok(())
 }

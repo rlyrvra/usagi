@@ -132,7 +132,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
- "itertools 0.13.0",
+ "itertools",
  "log",
  "prettyplease",
  "proc-macro2",
@@ -767,15 +767,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "itertools"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1389,7 +1380,7 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e1c39006ee96ffe7c83f656a5d20269366098a3feb35ad4a7c022e3784643cb"
 dependencies = [
- "itertools 0.10.5",
+ "itertools",
  "proc-macro2",
  "quote",
  "syn 1.0.109",
@@ -1728,7 +1719,7 @@ dependencies = [
 [[package]]
 name = "sola-raylib"
 version = "6.4.1"
-source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#01332ade3c987d8230863e3aa296a7d8ea7b4c0f"
+source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#f503547402c9ececc3ca1f5b785ab39857a97fbd"
 dependencies = [
  "cfg-if",
  "paste",
@@ -1740,7 +1731,7 @@ dependencies = [
 [[package]]
 name = "sola-raylib-sys"
 version = "6.4.1"
-source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#01332ade3c987d8230863e3aa296a7d8ea7b4c0f"
+source = "git+https://github.com/rlyrvra/sola-raylib?branch=main#f503547402c9ececc3ca1f5b785ab39857a97fbd"
 dependencies = [
  "bindgen",
  "cc",
