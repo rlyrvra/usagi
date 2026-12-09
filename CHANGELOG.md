@@ -3,9 +3,51 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.3.0 - December 10, 2026
+
+Features:
+
+| Lua draw | CPU twin | SSBO row (f32, in field order) |
+| --- | --- | --- |
+| `gfx.gpu_pxs_draw(ssbo, count)` | `gfx.pxs` | `x, y, slot, alpha` |
+| `gfx.gpu_lines_draw(ssbo, count)` | `gfx.lines` | `x1, y1, x2, y2, slot, alpha` |
+| `gfx.gpu_rects_fill_draw(ssbo, count)` | `gfx.rects_fill` | `x, y, w, h, slot, alpha` |
+| `gfx.gpu_circs_fill_draw(ssbo, count)` | `gfx.circs_fill` | `x, y, r, slot, alpha` |
+| `gfx.gpu_tris_fill_draw(ssbo, count)` | `gfx.tris_fill` | `x1, y1, x2, y2, x3, y3, slot, alpha` |
+| `gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha)` | `gfx.sspr_batch_buf` (rotation 0) | `x, y` per sprite |
+
+## Image binding (your followup 2, answered)
+
+`gfx.sheet_bind(unit, access?, format?)` / `gfx.image_bind(name, unit, ...)`
+/ `gfx.image_unbind(unit)` wrap `rlBindImageTexture(id, index, format,
+readonly)` — the rlgl GL43-only export, declared in gpu.rs's extern block and
+cfg-gated like every other GL body (stub targets never reference it). Details:
+
+- `access`: "read" (GL_READ_ONLY, default) or "read_write" (the write path).
+- `format`: "auto" (the texture's recorded PixelFormat) or an uncompressed
+  raylib format name (`r8g8b8a8`, `r32`, ...); compressed formats are
+  rejected — they have no image-unit mapping. The shader's
+  `layout(rgba8, binding = N) uniform image2D ...` qualifier must match.
+- Units 0..=7 (the GL 4.3 minimum). Bindings persist until unbound (bind
+  once, dispatch many), and a missing image NAME errors instead of leaving
+  the unit stale — `gfx.img`'s silent no-op is draw semantics, not bind
+  semantics.
+- The GPU barrier widened to `SHADER_STORAGE | SHADER_IMAGE_ACCESS |
+  TEXTURE_FETCH` bits and every dispatch now barriers AFTER the dispatch too,
+  so compute image writes are visible to raylib's own draws (`gfx.spr` /
+  `gfx.img`) without any Lua-side barrier.
+See: `examples/gpu_particles`, `examples/dandelion.lua`
+
+Fixes:
+
+Touch slot renumbering dragged balls onto other active fingers
+feat: 1-based input.MAX_TOUCHES = 8, release frame keeps last position
+docs: README, LuaLS stubs, and touch example for the new API
+
 ## v2.2.6 - December 08, 2026
 
 Fixes:
+
 - The whole pre-js is now gated on `typeof importScripts !==
 "function"` — the worker probe (the pre-js evaluates before the runtime
 declares its environment vars, and `importScripts` exists only inside

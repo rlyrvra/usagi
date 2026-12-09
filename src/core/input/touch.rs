@@ -86,7 +86,7 @@ impl FingerTracker {
         let mut out = [TouchSlot::default(); MAX_TOUCHES];
 
         // Existing slots: match by finger id, never by raw array position.
-        for i in 0..MAX_TOUCHES {
+        for (i, out_slot) in out.iter_mut().enumerate() {
             let Some(f) = self.fingers[i].as_mut() else {
                 continue;
             };
@@ -98,7 +98,7 @@ impl FingerTracker {
                     f.y = p.y;
                     let repressed = f.freeing;
                     f.freeing = false;
-                    out[i] = TouchSlot {
+                    *out_slot = TouchSlot {
                         occupied: true,
                         held: true,
                         pressed: repressed,
@@ -115,7 +115,7 @@ impl FingerTracker {
                     // Lifted this frame: report released with the last
                     // position we saw; the slot frees next frame.
                     f.freeing = true;
-                    out[i] = TouchSlot {
+                    *out_slot = TouchSlot {
                         occupied: true,
                         held: false,
                         pressed: false,
