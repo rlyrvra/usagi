@@ -233,12 +233,14 @@ function input.set_mouse_visible(visible) end
 ---@return boolean
 function input.mouse_visible() end
 
----Maximum simultaneous touch points the engine will report. Matches
----raylib's `MAX_TOUCH_POINTS`; 10 on shipped platforms.
+---Maximum number of finger slots the engine tracks. Matches raylib's
+---`MAX_TOUCH_POINTS` (8 in shipped builds). Slots are 1-based: loop
+---`for i = 1, input.MAX_TOUCHES` and guard each read on the position
+---result, because slots can gap — see `input.touch`.
 ---@return integer
-input.MAX_TOUCHES = 10
+input.MAX_TOUCHES = 8
 
----Number of active touch points this frame. Returns `0` on non-touch
+---Number of fingers currently down this frame. Returns `0` on non-touch
 ---devices and on any frame with no active touches — games must handle
 ---`0` gracefully. Positions are in game-space pixels (same inversion
 ---as `input.mouse`); touches landing on the letterbox bars yield
@@ -246,32 +248,44 @@ input.MAX_TOUCHES = 10
 ---@return integer
 function input.touch_count() end
 
----Position of touch `idx` this frame, in game-space pixels. `idx` is
----0-based (matches raylib's `GetTouchPosition`). Returns `(nil, nil)`
----when `idx >= input.touch_count()`, so a loop without a count guard
----fails gracefully.
+---Game-space position of the finger in slot `idx`. Slots are 1-based and
+---stable: a finger keeps its slot while it is down, and other fingers
+---lifting never renumbers it (the engine tracks fingers by their
+---per-finger id, not by raylib's raw slot array). A new finger takes the
+---lowest free slot, so a single-finger game can just read slot 1.
+---Returns `(nil, nil)` when the slot is empty; slots can gap, so loop
+---over `1..input.MAX_TOUCHES` guarding on the result instead of
+---indexing by `input.touch_count()`. On the release frame the slot
+---still reports its last position, then frees the frame after.
+---
+---An index outside `1..input.MAX_TOUCHES` (including `0`) also reads as
+---no touch, so an off-by-one cannot crash the game.
 ---
 ---On web, raylib synthesizes mouse events from touch. A tap fires
----`input.mouse_pressed(input.MOUSE_LEFT)` **and** `input.touch_pressed(0)`.
+---`input.mouse_pressed(input.MOUSE_LEFT)` **and** `input.touch_pressed(1)`.
 ---Games that branch on touch should treat `input.mouse_*` as touch-mediated
 ---on web, not as a separate pointer.
----@param idx integer  0-based touch index
+---@param idx integer  1-based finger slot
 ---@return integer|nil x
 ---@return integer|nil y
 function input.touch(idx) end
 
----True while touch `idx` is held. `false` for out-of-range indices and
----on non-touch devices.
----@param idx integer  0-based touch index
+---True while the finger in slot `idx` is held. `false` for empty slots,
+---out-of-range indices, and non-touch devices.
+---@param idx integer  1-based finger slot
 ---@return boolean
 function input.touch_held(idx) end
 
----True the frame touch `idx` first went down. `false` for out-of-range.
----@param idx integer  0-based touch index
+---True the frame the finger in slot `idx` first lands. `false` for empty
+---slots and out-of-range indices.
+---@param idx integer  1-based finger slot
 ---@return boolean
 function input.touch_pressed(idx) end
 
----True the frame touch `idx` first went up. `false` for out-of-range.
----@param idx integer  0-based touch index
+---True the frame the finger in slot `idx` lifts. The slot still reports
+---its last position through `input.touch(idx)` on that frame, so a
+---release handler can act at the exact spot without caching positions.
+---`false` for empty slots and out-of-range indices.
+---@param idx integer  1-based finger slot
 ---@return boolean
 function input.touch_released(idx) end

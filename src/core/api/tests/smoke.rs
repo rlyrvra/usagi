@@ -122,6 +122,21 @@ fn script_can_call_full_api_under_scope() {
         )?;
         input.set("mouse_scroll", scope.create_function(|_, ()| Ok(0.0f32))?)?;
         input.set("key_held", scope.create_function(|_, _k: u32| Ok(false))?)?;
+        input.set("MAX_TOUCHES", 8i32)?;
+        input.set("touch_count", scope.create_function(|_, ()| Ok(0u32))?)?;
+        input.set(
+            "touch",
+            scope.create_function(|_, _i: u32| Ok((None::<i32>, None::<i32>)))?,
+        )?;
+        input.set("touch_held", scope.create_function(|_, _i: u32| Ok(false))?)?;
+        input.set(
+            "touch_pressed",
+            scope.create_function(|_, _i: u32| Ok(false))?,
+        )?;
+        input.set(
+            "touch_released",
+            scope.create_function(|_, _i: u32| Ok(false))?,
+        )?;
         input.set(
             "key_pressed",
             scope.create_function(|_, _k: u32| Ok(false))?,
@@ -204,6 +219,15 @@ fn script_can_call_full_api_under_scope() {
             assert(type(input.key_held(input.KEY_F1)) == "boolean")
             assert(type(input.key_pressed(input.KEY_BACKTICK)) == "boolean")
             assert(type(input.key_released(input.KEY_SPACE)) == "boolean")
+            assert(input.MAX_TOUCHES == 8)
+            assert(type(input.touch_count()) == "number")
+            assert(type(input.touch_held(1)) == "boolean")
+            assert(type(input.touch_pressed(input.MAX_TOUCHES)) == "boolean")
+            assert(type(input.touch_released(input.MAX_TOUCHES)) == "boolean")
+            local tx, ty = input.touch(1)
+            assert(tx == nil and ty == nil, "no finger means no position")
+            local zx, zy = input.touch(0)
+            assert(zx == nil and zy == nil, "1-based API: index 0 is empty")
             input.set_mouse_visible(false)
             input.set_mouse_visible(true)
             assert(type(input.mouse_visible()) == "boolean")

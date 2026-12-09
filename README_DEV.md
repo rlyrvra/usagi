@@ -48,7 +48,7 @@ src/
  │   ├── assets/                # Script, sprite, audio, font loading
  │   │   └── threading.rs       # Capability-gated parallel decode
  │   ├── config/                # Project config parsing and merging
- │   ├── input/                 # Abstract input actions, keymap/padmap, mouse
+ │   ├── input/                 # Abstract input actions, keymap/padmap, mouse, finger tracker
  │   ├── palette/               # Color palette management
  │   ├── persistence/           # game_id, save, settings, keymap, pad_map
  │   ├── vfs/                   # Virtual File System (disk and bundle backends)
@@ -153,9 +153,11 @@ a). The design constraints:
   draws through the engine's stock program with the render target's current
   MVP, and restores. The resting GL state after every call matches what
   raylib's own draws leave behind.
-- **Barriers live in the engine.** A storage barrier sits between every
-  compute write and its consumers (next dispatch, `ssbo_read`, the points
-  draw) — games never issue `glMemoryBarrier` from Lua.
+- **Barriers live in the engine.** A GPU barrier (storage + image-access +
+  texture-fetch bits) sits between every compute-side write and its consumers
+  (next dispatch, `ssbo_read`, any GPU draw, and raylib's own texture
+  sampling — the post-dispatch barrier covers consumers the engine does not
+  control) — games never issue `glMemoryBarrier` from Lua.
 - **Handles are GC-unloaded userdatas.** `GpuProgram` / `Ssbo` delete their GL
   object on drop; an explicit `*_unload` zeroes the id first, so unload +
   drop never double-deletes. Creation paths that fail mid-build release
@@ -163,8 +165,49 @@ a). The design constraints:
 - **Headless verification.** Mesa llvmpipe (GL 4.5 core, compute included)
   runs the whole pipeline under xvfb; `examples/gpu_particles` ships a smoke
   mode (`USAGI_GPU_SMOKE=1`) that asserts compute movement via `ssbo_read`
-  and rasterization via `get_px`, then prints `GPU-SMOKE PASS/FAIL`. See
-  `DEVELOPING.md` for the exact command.
+  and rasterization via `get_px`, then prints `GPU-SMOKE PASS/FAIL`, and
+  `examples/dandelion.lua` ships the draw-family equivalent
+  (`USAGI_DANDELION_SMOKE=1`, prints `DANDELION-SMOKE PASS/FAIL`). See
+  `DEVELOPING.md` for the exact commands.
+
+#### GPU Batch Draws + Image Binding (v2.0 of `gpu.rs`)
+
+The stock batch draw family is the engine-syntax twin of the CPU geometric
+batches (`gfx.gpu_pxs_draw` / `gpu_lines_draw` / `gpu_rects_fill_draw` /
+`gpu_circs_fill_draw` / `gpu_tris_fill_draw`) plus the rotation-0 sprite twin
+of `sspr_batch_buf` (`gfx.gpu_sspr_draw`). Design notes:
+
+- **The SSBO row IS the Lua batch entry flattened** (see the stride consts
+  + their doc comment in `gpu.rs`): one f32 per field, in the same field
+  order the CPU batch tables use. Colors are palette slots, not raw floats —
+  the generated shaders embed a `batch_color` lookup that mirrors
+  `palette::lookup` + `shape_color` (slot 0 white, out-of-range magenta,
+  alpha multiplies the slot's alpha).
+- **The ACTIVE palette is baked into each program** as a `u_pal[N]` uniform
+  array, uploaded once at first-draw build time (the palette is fixed per
+  session — `palette.png` loads before any Lua runs). The array is capped at
+  `MAX_PALETTE_SLOTS` (224, the GL 4.3 uniform-vector minimum with margin);
+  a longer palette errors on first draw with the CPU fallback named.
+- **One builder, six families.** `build_stock_program` compiles a VS/FS pair
+  and a VAO whose single attribute is a per-vertex float INDEX into the
+  instance's record (0..5 quads, 0..2 triangles, 0..1 line endpoints).
+  Divisor stays 0 — the points draw's llvmpipe lesson (see
+  `GPU-NOTES`/commit history): divisor 1 walks the index table past its six
+  entries and every later instance degenerates, and attribute-LESS draws
+  rasterize nothing on llvmpipe.
+- **Sprite UVs reuse `rlgl.rs::batch_uv`**, so negative source extents flip
+  exactly like the CPU path, and the texture protocol (rlSetTexture /
+  rlActiveTextureSlot / rlEnableTexture, reset after) mirrors `vb.rs`'s
+  flush — the same discipline DrawTexturePro keeps.
+- **Image binding** (`gfx.sheet_bind` / `gfx.image_bind` /
+  `gfx.image_unbind`) wraps `rlBindImageTexture` (compiled only under
+  GL 4.3; the call site is has_compute-gated like every other GL body).
+  Bindings persist until unbound, `unit` is validated 0..=7 (the GL 4.3
+  minimum of 8 image units), and `format` accepts "auto" (the texture's
+  recorded PixelFormat) or the uncompressed raylib format names — compressed
+  formats have no image-unit mapping and are rejected. Bind errors name the
+  missing image instead of leaving the unit stale (`gfx.img`'s silent
+  no-op is a draw semantics, not a bind semantics).
 
 ### Web (Emscripten) Constraints
 

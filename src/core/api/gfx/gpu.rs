@@ -1,10 +1,29 @@
-//! core/api/gfx/gpu.rs (v1.0)
+//! core/api/gfx/gpu.rs (v2.0)
 //!
 //! The GPU compute surface: `gfx.gpu_caps`, the compute-shader API
-//! (`gfx.compute_load` / `gfx.compute_unload` / `gfx.compute_dispatch`), the
-//! shader-storage-buffer API (`gfx.ssbo_create` / `ssbo_write` / `ssbo_read`
-//! / `ssbo_copy` / `ssbo_size` / `ssbo_unload`) and `gfx.gpu_points_draw` —
-//! the one-draw-call point batch the compute output lands in.
+//! (`gfx.compute_load` / `gfx.compute_unload` / `gfx.compute_uniform` /
+//! `gfx.compute_dispatch`), the shader-storage-buffer API (`gfx.ssbo_create`
+//! / `ssbo_write` / `ssbo_read` / `ssbo_copy` / `ssbo_size` / `ssbo_unload`),
+//! `gfx.gpu_points_draw` — the one-draw-call point batch the compute output
+//! lands in — and the v2.0 additions that round out the GPU draw story:
+//!
+//! - The **stock batch draw family** (`gfx.gpu_pxs_draw` / `gpu_lines_draw` /
+//!   `gpu_rects_fill_draw` / `gpu_circs_fill_draw` / `gpu_tris_fill_draw` /
+//!   `gpu_sspr_draw`): the geometric + homogeneous-sprite batch primitives,
+//!   vertex-pulled from an SSBO in one draw call each. These are the
+//!   engine-syntax twins of the CPU batch calls (`gfx.pxs`, `gfx.lines`, ...,
+//!   `gfx.sspr_batch_buf`): the SSBO row is the Lua batch entry flattened to
+//!   floats, colors are **palette slots** (resolved through the active
+//!   palette exactly like `gfx.px` / `shape_color`), the trailing alpha is
+//!   the same 0..1 multiplier, positions round the same way, and filled
+//!   triangles apply the same winding fix. That is the sync contract — a
+//!   particle system written against `gfx.pxs` moves to the GPU by packing
+//!   the same fields into a buffer, nothing else changes.
+//! - **Image binding** (`gfx.sheet_bind` / `gfx.image_bind` /
+//!   `gfx.image_unbind`): attaches an engine texture to an image unit so a
+//!   compute shader can read/write texels GPU-side (image load/store) — the
+//!   `rlBindImageTexture` path, with the GPU barrier widened to cover image
+//!   and texture-fetch ordering.
 //!
 //! Platform story (why the cfg gates look like this):
 //! - rlgl compiles the compute pipeline only under `GRAPHICS_API_OPENGL_43`
@@ -42,19 +61,30 @@
 //!   context share it); `dispatch`/`draw` restore the program binding and
 //!   unbind their SSBOs — the resting GL state after each call matches the
 //!   state raylib's own draws leave behind.
-//! - Draw order is painter's order: `gpu_points_draw` flushes raylib's
-//!   pending batch before its own draw, exactly like the vb.rs batch path.
+//! - Draw order is painter's order: every GPU draw flushes raylib's pending
+//!   batch before its own draw, exactly like the vb.rs batch path.
 //! - Barriers sit between every compute write and its later consumers:
-//!   dispatches barrier before reading, `ssbo_read` barriers before the
-//!   readback, and `gpu_points_draw` barriers before the draw. Games never
-//!   issue barriers from Lua.
+//!   dispatches barrier before AND after the dispatch (the second one orders
+//!   the dispatch's image/SSBO writes against raylib's own draws, which never
+//!   barrier), `ssbo_read` barriers before the readback, and every GPU draw
+//!   barriers before the draw. Games never issue barriers from Lua.
 //! - At most 8 SSBOs bind per dispatch (GL 4.3 guarantees
-//!   `GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS >= 8`).
+//!   `GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS >= 8`) and at most 8 image units
+//!   per session (`GL_MAX_IMAGE_UNITS >= 8`).
+//! - The stock batch programs bake the ACTIVE palette into a `u_pal` uniform
+//!   array at first-draw build time (the palette is fixed per session —
+//!   `palette.png` loads before any Lua runs). The array is capped at 224
+//!   vec4s, the GL 4.3 per-stage uniform-vector minimum, with margin for
+//!   `u_mvp`; a longer palette errors on first draw with the CPU fallback
+//!   named.
 
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
 use mlua::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use super::GfxCtx;
 
 // ---------------------------------------------------------------------------
 // GL plumbing. Declared the same way gfx/rlgl.rs and gfx/vb.rs declare their
@@ -104,6 +134,20 @@ mod gl {
             srcOffset: u32,
             count: u32,
         );
+        /// Image load/store binding (rlgl.h "Buffer management", compiled only
+        /// under `GRAPHICS_API_OPENGL_43`). `format` is a raylib
+        /// `PIXELFORMAT_*` enum value — rlGetGlTextureFormats maps it to the
+        /// GL internal format; `readonly` picks `GL_READ_ONLY` vs
+        /// `GL_READ_WRITE`. `id == 0` unbinds the unit.
+        pub(super) fn rlBindImageTexture(id: u32, index: u32, format: i32, readonly: bool);
+
+        // Texture-binding protocol (rlgl.h "Texture management functions",
+        // also used by vb.rs's batch flush): the tracker set + unit-0 bind
+        // mirror DrawTexturePro's bookkeeping, so a GPU sprite draw followed
+        // by raylib draws keeps the same texture-state discipline.
+        pub(super) fn rlSetTexture(id: u32);
+        pub(super) fn rlActiveTextureSlot(slot: i32);
+        pub(super) fn rlEnableTexture(id: u32);
 
         // Vertex-array path for the instanced points draw (the reference
         // pattern: one static corner attribute, one particle per instance).
@@ -153,6 +197,48 @@ const USAGE_STREAM: i32 = 0x88E2;
 const USAGE_DYNAMIC: i32 = 0x88EA;
 const USAGE_STATIC: i32 = 0x88E6;
 
+/// raylib `PIXELFORMAT_*` values (raylib.h PixelFormat enum order) — the
+/// uncompressed family only. `rlBindImageTexture` maps these to GL internal
+/// formats via rlGetGlTextureFormats; the compressed formats (14+) have no
+/// image-unit mapping, so they are rejected at parse time. Used by the image
+/// format parser on every target.
+const PF_GRAYSCALE: i32 = 1;
+const PF_GRAY_ALPHA: i32 = 2;
+const PF_R5G6B5: i32 = 3;
+const PF_R8G8B8: i32 = 4;
+const PF_R5G5B5A1: i32 = 5;
+const PF_R4G4B4A4: i32 = 6;
+const PF_R8G8B8A8: i32 = 7;
+const PF_R32: i32 = 8;
+const PF_R32G32B32: i32 = 9;
+const PF_R32G32B32A32: i32 = 10;
+const PF_R16: i32 = 11;
+const PF_R16G16B16: i32 = 12;
+const PF_R16G16B16A16: i32 = 13;
+
+/// SSBO row length (f32s per entry) for each stock batch draw. The row IS
+/// the Lua batch entry flattened, in the same field order:
+/// `pxs`      {x, y, c, a}                          -> 4
+/// `lines`    {x1, y1, x2, y2, c, a}                -> 6
+/// `rects_fill` {x, y, w, h, c, a}                  -> 6
+/// `circs_fill` {x, y, r, c, a}                     -> 5
+/// `tris_fill`  {x1, y1, x2, y2, x3, y3, c, a}      -> 8
+/// `sspr`     (x, y) — source rect/tint/alpha are   -> 2
+///            per-call args, exactly like sspr_batch_buf
+const STRIDE_PXS: usize = 4;
+const STRIDE_LINES: usize = 6;
+const STRIDE_RECTS: usize = 6;
+const STRIDE_CIRCS: usize = 5;
+const STRIDE_TRIS: usize = 8;
+const STRIDE_SPRS: usize = 2;
+
+/// Cap on the baked `u_pal` uniform array (slots, not floats). GL 4.3's
+/// per-stage minimum is 224 uniform vectors in the fragment stage; 224 with
+/// `u_mvp` (4 more) also stays under the vertex-stage minimum of 256. A
+/// palette beyond this errors on first draw instead of failing to link.
+#[cfg_attr(not(has_compute), allow(dead_code))]
+const MAX_PALETTE_SLOTS: usize = 224;
+
 #[cfg(has_compute)]
 mod consts {
     /// `GL_COMPUTE_SHADER` == rlgl's `RL_COMPUTE_SHADER`.
@@ -161,9 +247,16 @@ mod consts {
     pub(super) const RL_UNIFORM_INT: i32 = 4;
     /// `RL_FLOAT` — the corner attribute's component type.
     pub(super) const RL_FLOAT: i32 = 0x1406;
-    /// `GL_SHADER_STORAGE_BARRIER_BIT` — orders compute SSBO writes against
-    /// later SSBO reads/draws.
+    /// `GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
+    /// GL_TEXTURE_FETCH_BARRIER_BIT` — orders every compute-side write (SSBO
+    /// stores AND image stores) against every later consumer this frame: SSBO
+    /// reads, other dispatches, GPU draws, and raylib's own texture sampling
+    /// (a compute-written image drawn with `gfx.img`). The extra bits are
+    /// no-ops when no image work happened, so one barrier serves the whole
+    /// GPU surface.
     pub(super) const GL_SHADER_STORAGE_BARRIER_BIT: u32 = 0x2000;
+    pub(super) const GL_SHADER_IMAGE_ACCESS_BARRIER_BIT: u32 = 0x0004;
+    pub(super) const GL_TEXTURE_FETCH_BARRIER_BIT: u32 = 0x0008;
     /// `GL_MAX_COMPUTE_WORK_GROUP_SIZE` / `..._INVOCATIONS` / version queries.
     pub(super) const GL_MAX_COMPUTE_WORK_GROUP_SIZE: u32 = 0x91BF;
     pub(super) const GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS: i32 = 0x90EB;
@@ -173,8 +266,8 @@ mod consts {
 #[cfg(has_compute)]
 use consts::{
     GL_COMPUTE_SHADER, GL_MAJOR_VERSION, GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
-    GL_MAX_COMPUTE_WORK_GROUP_SIZE, GL_MINOR_VERSION, GL_SHADER_STORAGE_BARRIER_BIT, RL_FLOAT,
-    RL_UNIFORM_INT,
+    GL_MAX_COMPUTE_WORK_GROUP_SIZE, GL_MINOR_VERSION, GL_SHADER_IMAGE_ACCESS_BARRIER_BIT,
+    GL_SHADER_STORAGE_BARRIER_BIT, GL_TEXTURE_FETCH_BARRIER_BIT, RL_FLOAT, RL_UNIFORM_INT,
 };
 
 // ---------------------------------------------------------------------------
@@ -400,14 +493,18 @@ fn parse_compute_uniform(value: &LuaValue) -> Result<(i32, [f32; 4], i32), Strin
     Err("uniform value must be a number or a 2/3/4-length numeric table".to_string())
 }
 
-/// The storage barrier, issued between a compute write and any later
-/// consumer. Only referenced from the has_compute GL bodies.
+/// The GPU barrier, issued between a compute-side write (SSBO or image) and
+/// any later consumer. Only referenced from the has_compute GL bodies.
 #[cfg(has_compute)]
-fn storage_barrier() {
+fn gpu_barrier() {
     // SAFETY: main thread with a live context; loaded on GL 4.3.
     unsafe {
         if let Some(barrier) = gl::glad_glMemoryBarrier {
-            barrier(GL_SHADER_STORAGE_BARRIER_BIT);
+            barrier(
+                GL_SHADER_STORAGE_BARRIER_BIT
+                    | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+                    | GL_TEXTURE_FETCH_BARRIER_BIT,
+            );
         }
     }
 }
@@ -515,6 +612,116 @@ fn validate_count(fn_name: &str, count: f64) -> Result<u32, String> {
         return Err(format!("{fn_name}: count exceeds the u32 byte range"));
     }
     Ok(count as u32)
+}
+
+/// Validates a stock batch draw's entry count against the buffer size and
+/// the draw-call instance limit. The count grammar matches the existing GPU
+/// surface (finite, whole, >= 0) and the byte math mirrors
+/// `gpu_points_draw`'s 6-floats-per-particle check, generalized to the
+/// family's stride + topology. Returns the entry count.
+fn validate_batch_count(
+    fn_name: &str,
+    count: f64,
+    stride: usize,
+    verts_per_instance: usize,
+    buf_size: u32,
+) -> Result<usize, String> {
+    if !count.is_finite() || count < 0.0 {
+        return Err(format!(
+            "{fn_name}: count must be a finite number >= 0, got {count}"
+        ));
+    }
+    if count.fract() != 0.0 {
+        return Err(format!(
+            "{fn_name}: count must be a whole number of entries, got {count}"
+        ));
+    }
+    let count = count as usize;
+    let floats_needed = count * stride;
+    if floats_needed > buf_size as usize / 4 {
+        return Err(format!(
+            "{fn_name}: {count} entries need {} bytes ({stride} floats each) \
+             but the buffer holds {buf_size}",
+            floats_needed * 4
+        ));
+    }
+    // rlDrawVertexArrayInstanced takes an i32 instance count and an i32
+    // first-vertex vertex count; both products must stay in range.
+    if count as u64 > i32::MAX as u64 || count as u64 * verts_per_instance as u64 > i32::MAX as u64
+    {
+        return Err(format!(
+            "{fn_name}: {count} entries exceed the draw-call instance limit"
+        ));
+    }
+    Ok(count)
+}
+
+/// Maps the optional `access` string to `rlBindImageTexture`'s readonly
+/// flag: "read" is GL_READ_ONLY (the safe default — a compute shader can
+/// load texels but not store), "read_write" is GL_READ_WRITE (the write
+/// path; GL has no write-only mode on this rlgl wrapper).
+fn parse_access(fn_name: &str, access: Option<&str>) -> Result<bool, String> {
+    match access {
+        None => Ok(true),
+        Some("read") => Ok(true),
+        Some("read_write") => Ok(false),
+        Some(other) => Err(format!(
+            "{fn_name}: access must be \"read\" or \"read_write\", got \"{other}\""
+        )),
+    }
+}
+
+/// Maps an image format name to the raylib `PIXELFORMAT_*` value
+/// rlBindImageTexture expects. "auto" resolves to the texture's own recorded
+/// format at the call site. Only the uncompressed family is accepted: the
+/// compressed formats have no GL image-unit mapping, so binding one would
+/// silently produce an invalid image.
+fn parse_pixel_format(fn_name: &str, format: &str) -> Result<i32, String> {
+    let pf = match format {
+        "grayscale" => PF_GRAYSCALE,
+        "gray_alpha" => PF_GRAY_ALPHA,
+        "r5g6b5" => PF_R5G6B5,
+        "r8g8b8" => PF_R8G8B8,
+        "r5g5b5a1" => PF_R5G5B5A1,
+        "r4g4b4a4" => PF_R4G4B4A4,
+        "r8g8b8a8" => PF_R8G8B8A8,
+        "r32" => PF_R32,
+        "r32g32b32" => PF_R32G32B32,
+        "r32g32b32a32" => PF_R32G32B32A32,
+        "r16" => PF_R16,
+        "r16g16b16" => PF_R16G16B16,
+        "r16g16b16a16" => PF_R16G16B16A16,
+        other => {
+            return Err(format!(
+                "{fn_name}: format must be \"auto\" or an uncompressed pixel format \
+                 (grayscale, gray_alpha, r5g6b5, r8g8b8, r5g5b5a1, r4g4b4a4, r8g8b8a8, \
+                 r32, r32g32b32, r32g32b32a32, r16, r16g16b16, r16g16b16a16), got \"{other}\""
+            ));
+        }
+    };
+    Ok(pf)
+}
+
+/// The ACTIVE palette as normalized f32 RGBA, slot 1..=len in order — the
+/// exact colors `palette::color` resolves for those slots (slot 0's true
+/// white and the magenta out-of-range sentinel are resolved in the shader,
+/// mirroring palette::lookup's branch order). GL-independent, so the unit
+/// tests run it without a context.
+#[cfg_attr(not(has_compute), allow(dead_code))]
+fn palette_f32() -> Vec<[f32; 4]> {
+    let pal = crate::core::palette::active_snapshot();
+    let len = pal.len();
+    (1..=len as i32)
+        .map(|slot| {
+            let c = pal.lookup(slot);
+            [
+                c.r as f32 / 255.0,
+                c.g as f32 / 255.0,
+                c.b as f32 / 255.0,
+                c.a as f32 / 255.0,
+            ]
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -920,7 +1127,7 @@ fn read_ssbo(id: u32, offset: u32, len: u32) -> LuaResult<Vec<u8>> {
     // SAFETY: main thread, live context; span validated. The barrier orders
     // this read after any compute write this frame.
     unsafe {
-        storage_barrier();
+        gpu_barrier();
         gl::rlReadShaderBuffer(id, out.as_mut_ptr().cast(), len, offset);
     }
     Ok(out)
@@ -959,8 +1166,12 @@ fn dispatch_groups(program: u32, bufs: &[BoundSsbo], gx: u32, gy: u32, gz: u32) 
         }
         // Orders the PREVIOUS compute's writes against this dispatch's reads
         // (the write-after-read hazard the GL spec requires the app to order).
-        storage_barrier();
+        gpu_barrier();
         gl::rlComputeShaderDispatch(gx, gy, gz);
+        // Orders THIS dispatch's writes (SSBO stores and image stores) against
+        // everything that reads them later this frame — including raylib's
+        // own draws, which never issue barriers themselves.
+        gpu_barrier();
         for b in bufs {
             gl::rlBindShaderBuffer(0, b.binding);
         }
@@ -993,7 +1204,7 @@ fn draw_points(points: &PointsState, ssbo: u32, verts: i32, size: f32, mode: i32
         // like the vb.rs batch path.
         gl::rlDrawRenderBatchActive();
         // Orders this frame's compute writes against the draw that reads them.
-        storage_barrier();
+        gpu_barrier();
         gl::rlBindShaderBuffer(ssbo, 0);
         gl::rlEnableVertexArray(points.vao);
         gl::rlEnableShader(points.program);
@@ -1024,10 +1235,642 @@ fn draw_points(points: &PointsState, ssbo: u32, verts: i32, size: f32, mode: i32
 fn draw_points(_points: &PointsState, _ssbo: u32, _verts: i32, _size: f32, _mode: i32) {}
 
 // ---------------------------------------------------------------------------
+// The stock batch draw family (v2.0). The engine-syntax twins of the CPU
+// geometric/sprite batches: one SSBO of flattened Lua batch entries in, one
+// instanced draw call out, colors resolved through the ACTIVE palette.
+//
+// Structure notes:
+// - One shared builder (`build_stock_program`) compiles a VS/FS pair and a
+//   VAO whose only attribute is a per-vertex FLOAT INDEX into the instance's
+//   record (0..6 for the quad families' corner table, 0..2 for triangles,
+//   0..1 for line endpoints). Divisor stays 0 — the reference points draw
+//   learned this the hard way (divisor 1 walks the corner table past its six
+//   entries and every later instance draws degenerate), and attribute-LESS
+//   vertex pulling draws nothing at all on llvmpipe.
+// - The palette prelude (`batch_vs_prelude`) generates the SSBO binding, the
+//   u_mvp/u_pal uniforms and the `batch_color` lookup — the shader-side twin
+//   of palette::lookup + shape_color: slot 0 true white, out-of-range
+//   magenta, alpha multiplies the slot's own alpha. u_pal is UPLOADED ONCE
+//   at build time; the palette is fixed per session (palette.png loads
+//   before any Lua runs).
+// - Each family owns one thread-local cache via the `stock_slot!` macro,
+//   mirroring the POINTS cache: errors cache too, so a program that failed
+//   to link once reaches Lua as an error every call instead of silently
+//   drawing nothing.
+// ---------------------------------------------------------------------------
+
+/// A stock batch program: VAO + program + the two shared uniform locations.
+/// Extra per-family locations are resolved into `extra` by name at build
+/// time (index-position semantics are the family's own; -1 = the driver
+/// stripped the uniform, and the draw skips the set — the same tolerance the
+/// points program applies to its u_mvp/u_size/u_mode).
+#[cfg_attr(not(has_compute), allow(dead_code))]
+#[derive(Clone)]
+struct StockState {
+    vao: u32,
+    program: u32,
+    loc_mvp: i32,
+    extra: Vec<i32>,
+}
+
+/// The shared VS prelude for every stock batch program: the SSBO (binding 0,
+/// std430 float array), the MVP and palette uniforms, and `batch_color` —
+/// the shader twin of palette::lookup + shape_color's alpha multiply.
+#[cfg_attr(not(has_compute), allow(dead_code))]
+fn batch_vs_prelude(pal_len: usize) -> String {
+    format!(
+        "#version 430 core
+layout(std430, binding = 0) readonly restrict buffer Batch {{
+    float data[]; // the Lua batch entries, flattened to floats
+}};
+uniform mat4 u_mvp;
+uniform vec4 u_pal[{pal_len}];
+// palette::lookup + shape_color as one function: slot 0 is true white,
+// out-of-range is the magenta sentinel, and the trailing alpha (0..1)
+// multiplies the slot's own alpha.
+vec4 batch_color(int slot, float alpha) {{
+    vec4 c;
+    if (slot == 0) {{
+        c = vec4(1.0);
+    }} else if (slot >= 1 && slot < {pal_len}) {{
+        c = u_pal[slot - 1];
+    }} else {{
+        c = vec4(1.0, 0.0, 1.0, 1.0);
+    }}
+    c.a *= clamp(alpha, 0.0, 1.0);
+    return c;
+}}
+layout(location = 0) in float a_vert; // the vertex's index within the instance
+"
+    )
+}
+
+/// The quad families' corner table, in vb.rs's quad emission order (TL, BL,
+/// BR, TL, BR, TR) — same winding and triangle split as every other engine
+/// quad.
+#[cfg_attr(not(has_compute), allow(dead_code))]
+const QUAD_CORNERS_GLSL: &str = "const vec2 CORNERS[6] = vec2[6](
+    vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0),
+    vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(1.0, 0.0));";
+
+/// Fragment stages. The palette resolves in the vertex stage, so there are
+/// only three shapes across the whole family: plain, circle-discard, and the
+/// sprite's textured multiply (which matches raylib's default FS:
+/// texelColor * vertexColor).
+#[cfg_attr(not(has_compute), allow(dead_code))]
+const PLAIN_FS: &[u8] = b"#version 430 core
+in vec4 v_color;
+out vec4 frag_color;
+void main() {
+    frag_color = v_color;
+}\0";
+
+#[cfg_attr(not(has_compute), allow(dead_code))]
+const CIRCLE_FS: &[u8] = b"#version 430 core
+in vec4 v_color;
+in vec2 v_uv;
+out vec4 frag_color;
+void main() {
+    if (dot(v_uv - 0.5, v_uv - 0.5) > 0.25) {
+        discard;
+    }
+    frag_color = v_color;
+}\0";
+
+#[cfg_attr(not(has_compute), allow(dead_code))]
+const SPRITE_FS: &[u8] = b"#version 430 core
+in vec4 v_color;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+out vec4 frag_color;
+void main() {
+    frag_color = texture(u_tex, v_uv) * v_color;
+}\0";
+
+/// Builds a stock batch program: VS/FS from generated sources, a VAO whose
+/// single attribute is the `verts_per_instance`-entry vertex-index float
+/// table (divisor 0, the load-bearing lesson from the points draw), and the
+/// palette uploaded once. `extras` names per-family uniforms resolved into
+/// StockState::extra in order.
+#[cfg(has_compute)]
+fn build_stock_program(
+    fn_name: &str,
+    vs: &str,
+    fs: &[u8],
+    verts_per_instance: usize,
+    extras: &[&str],
+) -> Result<StockState, String> {
+    let pal = palette_f32();
+    if pal.is_empty() {
+        return Err(format!("{fn_name}: the active palette has no slots"));
+    }
+    if pal.len() > MAX_PALETTE_SLOTS {
+        return Err(format!(
+            "{fn_name}: the active palette has {} colors but GPU batch draws \
+             support up to {MAX_PALETTE_SLOTS} (the GL 4.3 uniform-array minimum); \
+             keep a CPU fallback (gfx.pxs / gfx.lines / ...) for this palette",
+            pal.len()
+        ));
+    }
+    let cvs = std::ffi::CString::new(vs)
+        .map_err(|e| format!("{fn_name}: generated vertex source contains a NUL byte: {e}"))?;
+    let cfs = std::ffi::CString::new(&fs[..fs.len() - 1])
+        .map_err(|e| format!("{fn_name}: fragment source contains an interior NUL byte: {e}"))?;
+    // SAFETY: main thread with a live context (first draw ran after
+    // InitWindow); the sources are NUL-terminated for the duration of the
+    // call.
+    let program = unsafe { gl::rlLoadShaderProgram(cvs.as_ptr(), cfs.as_ptr()) };
+    if program == 0 {
+        return Err(format!(
+            "{fn_name}: the stock batch program failed to compile/link \
+             (see the GL log above; GL 4.3 is required)"
+        ));
+    }
+    let vao = unsafe { gl::rlLoadVertexArray() };
+    if vao == 0 {
+        // SAFETY: as above; the program id came from a successful link.
+        unsafe { gl::rlUnloadShaderProgram(program) };
+        return Err(format!(
+            "{fn_name}: vertex arrays are unavailable on this context"
+        ));
+    }
+    // The index table: one float per vertex, 0..verts_per_instance, restarted
+    // from the first entry for every instance (divisor 0 — see the section
+    // comment). The VAO captures the buffer binding like the points draw's
+    // does; the VBO id is not retained (the VAO keeps it alive, and the
+    // program/VAO/VBO trio lives for the process like the other engine GL
+    // singletons).
+    let indices: Vec<f32> = (0..verts_per_instance).map(|i| i as f32).collect();
+    // SAFETY: as above; inside the VAO's bind scope.
+    unsafe {
+        gl::rlEnableVertexArray(vao);
+        gl::rlEnableVertexAttribute(0);
+        let _vbo =
+            gl::rlLoadVertexBuffer(indices.as_ptr().cast(), (indices.len() * 4) as i32, false);
+        gl::rlSetVertexAttribute(0, 1, RL_FLOAT, false, 0, 0);
+        gl::rlDisableVertexArray();
+    }
+    let loc = |name: &str| {
+        let c = std::ffi::CString::new(name).expect("uniform names have no NULs");
+        // SAFETY: as above; program came from a successful link.
+        unsafe { gl::rlGetLocationUniform(program, c.as_ptr()) }
+    };
+    let loc_mvp = loc("u_mvp");
+    let loc_pal = loc("u_pal");
+    let extra = extras.iter().map(|n| loc(n)).collect();
+    // Upload the palette once. glUniform4fv with the array's base location
+    // fills the whole u_pal[N] in one call; the location is not retained
+    // (the upload happens at build time and the palette is fixed per
+    // session).
+    let mut flat = Vec::with_capacity(pal.len() * 4);
+    for c in &pal {
+        flat.extend_from_slice(c);
+    }
+    // SAFETY: as above; the program is bound for the uniform set and the
+    // default program is restored right after (rlSetUniform requires the
+    // program to be in use).
+    unsafe {
+        gl::rlEnableShader(program);
+        gl::rlSetUniform(
+            loc_pal,
+            flat.as_ptr().cast(),
+            RL_UNIFORM_VEC4,
+            pal.len() as i32,
+        );
+        gl::rlEnableShader(gl::rlGetShaderIdDefault());
+    }
+    Ok(StockState {
+        vao,
+        program,
+        loc_mvp,
+        extra,
+    })
+}
+
+/// Declares a family's lazily-built program slot: one thread-local cache and
+/// an `ensure_*` loader, mirroring the POINTS cache above (a program that
+/// failed to build once caches the error and reports it every call).
+macro_rules! stock_slot {
+    ($slot:ident, $ensure:ident, $variant:ident) => {
+        thread_local! {
+            static $slot: RefCell<Option<Result<StockState, String>>> =
+                const { RefCell::new(None) };
+        }
+        fn $ensure() -> Result<StockState, String> {
+            $slot.with(|c| {
+                if let Some(cached) = c.borrow().as_ref() {
+                    return cached.clone();
+                }
+                let built = build_batch_program(&Family::$variant);
+                *c.borrow_mut() = Some(built.clone());
+                built
+            })
+        }
+    };
+}
+
+/// Per-family shader assembly and GL topology. One enum keeps the six
+/// families' shared structure in one place; the `stock_slot!` slots carry
+/// the matching thread-local (the macro reads `Family::$slot`, so slot names
+/// and enum variants must stay paired).
+#[cfg_attr(not(has_compute), allow(dead_code))]
+enum Family {
+    /// {x, y, c, a} per entry: a 1x1 quad anchored at the ROUNDED (x, y) —
+    /// the pixel draw_pixel fills, not a centered particle quad.
+    Pxs,
+    /// {x1, y1, x2, y2, c, a}: one GL_LINES segment per entry with rounded
+    /// endpoints — the exact primitives raylib's DrawLine submits, so
+    /// rasterization (and its 1px diagonal artifacts) match the CPU path.
+    Lines,
+    /// {x, y, w, h, c, a}: a quad from the rounded top-left over the rounded
+    /// size, matching draw_rectangle's [x, x+w) coverage.
+    Rects,
+    /// {x, y, r, c, a}: a 2r quad centered on the rounded (x, y), fragment
+    /// stage discards outside the inscribed disc (the GPU side is a true
+    /// disc where raylib's DrawCircle fans a 36-gon — sub-pixel edge
+    /// differences are possible, coverage intent is identical).
+    Circs,
+    /// {x1, y1, x2, y2, x3, y3, c, a}: one GL_TRIANGLES per entry with
+    /// rounded verts and the SAME winding fix as gfx.tri_fill (the two verts
+    /// swap in the shader so callers pass points in any order).
+    Tris,
+    /// (x, y) per entry: a textured quad, tinted per CALL through
+    /// batch_color (the sspr_batch_buf contract — one source rect, one
+    /// tint, many destinations). Source-rect UVs are precomputed Rust-side
+    /// with rlgl.rs's batch_uv, so negative source extents flip exactly like
+    /// the CPU path.
+    Sprs,
+}
+
+#[cfg_attr(not(has_compute), allow(dead_code))]
+impl Family {
+    /// (SSBO row stride, vertices per instance, uniform names resolved into
+    /// StockState::extra).
+    fn shape(&self) -> (usize, usize, &'static [&'static str]) {
+        match self {
+            Family::Pxs => (STRIDE_PXS, 6, &[]),
+            Family::Lines => (STRIDE_LINES, 2, &[]),
+            Family::Rects => (STRIDE_RECTS, 6, &[]),
+            Family::Circs => (STRIDE_CIRCS, 6, &[]),
+            Family::Tris => (STRIDE_TRIS, 3, &[]),
+            Family::Sprs => (
+                STRIDE_SPRS,
+                6,
+                &["u_uv", "u_size", "u_slot", "u_alpha", "u_tex"],
+            ),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Family::Pxs => "gfx.gpu_pxs_draw",
+            Family::Lines => "gfx.gpu_lines_draw",
+            Family::Rects => "gfx.gpu_rects_fill_draw",
+            Family::Circs => "gfx.gpu_circs_fill_draw",
+            Family::Tris => "gfx.gpu_tris_fill_draw",
+            Family::Sprs => "gfx.gpu_sspr_draw",
+        }
+    }
+
+    fn vs(&self, pal_len: usize) -> String {
+        let prelude = batch_vs_prelude(pal_len);
+        match self {
+            Family::Pxs => format!(
+                "{prelude}{QUAD_CORNERS_GLSL}
+out vec4 v_color;
+void main() {{
+    int b = gl_InstanceID * 4;
+    vec2 pos = round(vec2(data[b + 0], data[b + 1]));
+    v_color = batch_color(int(data[b + 2]), data[b + 3]);
+    // 1x1 quad with its TOP-LEFT at the rounded position — draw_pixel's
+    // exact coverage (a centered quad would straddle two pixels).
+    vec2 world = pos + CORNERS[int(a_vert)];
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+            Family::Lines => format!(
+                "{prelude}
+out vec4 v_color;
+void main() {{
+    int b = gl_InstanceID * 6;
+    vec2 p1 = round(vec2(data[b + 0], data[b + 1]));
+    vec2 p2 = round(vec2(data[b + 2], data[b + 3]));
+    v_color = batch_color(int(data[b + 4]), data[b + 5]);
+    // GL_LINES, the same primitive DrawLine emits for gfx.line.
+    vec2 world = int(a_vert) == 1 ? p2 : p1;
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+            Family::Rects => format!(
+                "{prelude}{QUAD_CORNERS_GLSL}
+out vec4 v_color;
+void main() {{
+    int b = gl_InstanceID * 6;
+    vec2 pos = round(vec2(data[b + 0], data[b + 1]));
+    vec2 size = round(vec2(data[b + 2], data[b + 3]));
+    v_color = batch_color(int(data[b + 4]), data[b + 5]);
+    vec2 world = pos + CORNERS[int(a_vert)] * size;
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+            Family::Circs => format!(
+                "{prelude}{QUAD_CORNERS_GLSL}
+out vec4 v_color;
+out vec2 v_uv;
+void main() {{
+    int b = gl_InstanceID * 5;
+    vec2 pos = round(vec2(data[b + 0], data[b + 1]));
+    float r = data[b + 2];
+    v_color = batch_color(int(data[b + 3]), data[b + 4]);
+    vec2 c = CORNERS[int(a_vert)];
+    v_uv = c;
+    vec2 world = pos + (c - 0.5) * (2.0 * r);
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+            Family::Tris => format!(
+                "{prelude}
+out vec4 v_color;
+void main() {{
+    int b = gl_InstanceID * 8;
+    vec2 p1 = round(vec2(data[b + 0], data[b + 1]));
+    vec2 p2 = round(vec2(data[b + 2], data[b + 3]));
+    vec2 p3 = round(vec2(data[b + 4], data[b + 5]));
+    float slot = data[b + 6];
+    float alpha = data[b + 7];
+    // shape.rs's winding fix, shader-side: raylib culls back faces, so a
+    // triangle whose screen-space cross is positive gets two verts swapped
+    // and the caller may pass points in any order.
+    float cr = (p2.x - p1.x) * (p3.y - p1.y) - (p3.x - p1.x) * (p2.y - p1.y);
+    if (cr > 0.0) {{
+        vec2 t = p2;
+        p2 = p3;
+        p3 = t;
+    }}
+    v_color = batch_color(int(slot), alpha);
+    int vi = int(a_vert);
+    vec2 world = vi == 0 ? p1 : (vi == 1 ? p2 : p3);
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+            Family::Sprs => format!(
+                "{prelude}{QUAD_CORNERS_GLSL}
+uniform vec4 u_uv;   // (u_left, u_right, v_top, v_bottom) — batch_uv's output
+uniform vec2 u_size; // destination quad size (dw, dh)
+uniform int u_slot;  // tint slot, resolved per CALL like sspr_batch_buf's tint
+uniform float u_alpha;
+out vec4 v_color;
+out vec2 v_uv;
+void main() {{
+    int b = gl_InstanceID * 2;
+    vec2 pos = round(vec2(data[b + 0], data[b + 1]));
+    vec2 c = CORNERS[int(a_vert)];
+    v_uv = vec2(mix(u_uv.x, u_uv.y, c.x), mix(u_uv.z, u_uv.w, c.y));
+    v_color = batch_color(u_slot, u_alpha);
+    vec2 world = pos + c * u_size;
+    gl_Position = u_mvp * vec4(world, 0.0, 1.0);
+}}"
+            ),
+        }
+    }
+
+    fn fs(&self) -> &'static [u8] {
+        match self {
+            Family::Circs => CIRCLE_FS,
+            Family::Sprs => SPRITE_FS,
+            _ => PLAIN_FS,
+        }
+    }
+}
+
+#[cfg(has_compute)]
+fn build_batch_program(family: &Family) -> Result<StockState, String> {
+    let (stride, verts, extras) = family.shape();
+    let _ = stride;
+    let pal_len = palette_f32().len().min(MAX_PALETTE_SLOTS);
+    let vs = family.vs(pal_len.max(1));
+    build_stock_program(family.name(), &vs, family.fs(), verts, extras)
+}
+
+#[cfg(not(has_compute))]
+fn build_batch_program(_family: &Family) -> Result<StockState, String> {
+    Err("unreachable: require_compute gates every caller".to_string())
+}
+
+stock_slot!(PXS, ensure_pxs, Pxs);
+stock_slot!(LINES, ensure_lines, Lines);
+stock_slot!(RECTS, ensure_rects, Rects);
+stock_slot!(CIRCS, ensure_circs, Circs);
+stock_slot!(TRIS, ensure_tris, Tris);
+stock_slot!(SPRS, ensure_sprs, Sprs);
+
+/// Shared draw prologue: painter's-order flush, barrier, SSBO at binding 0,
+/// VAO, program, MVP. SAFETY: inside a render pass (`with_draw` contract),
+/// main thread, live context.
+#[cfg(has_compute)]
+unsafe fn stock_draw_begin(st: &StockState, ssbo: u32) {
+    // SAFETY: caller contract (render pass active, main thread, live
+    // context); every call below is a plain rlgl state move.
+    unsafe {
+        gl::rlDrawRenderBatchActive();
+        gpu_barrier();
+        gl::rlBindShaderBuffer(ssbo, 0);
+        gl::rlEnableVertexArray(st.vao);
+        gl::rlEnableShader(st.program);
+        gl::rlSetUniformMatrix(
+            st.loc_mvp,
+            super::vb::matrix_multiply(&gl::rlGetMatrixModelview(), &gl::rlGetMatrixProjection()),
+        );
+    }
+}
+
+/// Shared draw epilogue: the resting state matches what raylib's own draws
+/// leave behind (default program rebound, SSBO unbound, VAO unbound).
+#[cfg(has_compute)]
+unsafe fn stock_draw_end(st: &StockState) {
+    let _ = st;
+    // SAFETY: caller contract; plain rlgl state moves restoring the resting
+    // state raylib's own draws leave behind.
+    unsafe {
+        gl::rlDisableVertexArray();
+        gl::rlBindShaderBuffer(0, 0);
+        gl::rlEnableShader(gl::rlGetShaderIdDefault());
+    }
+}
+
+/// Skips a uniform the driver optimized out (the points draw's tolerance,
+/// GPU_NOTES finding 2).
+#[cfg(has_compute)]
+fn has_loc(loc: i32) -> bool {
+    loc >= 0
+}
+
+/// Index positions into StockState::extra for the sprite family (see
+/// Family::Sprs::shape's extras list).
+#[cfg_attr(not(has_compute), allow(dead_code))]
+mod sspr_loc {
+    pub(super) const UV: usize = 0;
+    pub(super) const SIZE: usize = 1;
+    pub(super) const SLOT: usize = 2;
+    pub(super) const ALPHA: usize = 3;
+    pub(super) const TEX: usize = 4;
+}
+
+/// The sprite family's per-call uniforms (the sspr_batch_buf trailing args,
+/// pre-resolved Rust-side). Geometric families pass the DEFAULT — draw_batch
+/// only reads it on the Sprs variant.
+#[cfg_attr(not(has_compute), allow(dead_code))]
+#[derive(Clone, Copy)]
+struct SprArgs {
+    /// (u_left, u_right, v_top, v_bottom) — batch_uv's output.
+    uv: [f32; 4],
+    /// Destination quad size (dw, dh), already abs'd.
+    size: [f32; 2],
+    /// Tint palette slot.
+    slot: i32,
+    /// Tint alpha multiplier.
+    alpha: f32,
+    /// The sheet texture's GL id.
+    tex_id: u32,
+}
+
+#[cfg_attr(not(has_compute), allow(dead_code))]
+impl Default for SprArgs {
+    fn default() -> Self {
+        Self {
+            uv: [0.0; 4],
+            size: [0.0; 2],
+            slot: 0,
+            alpha: 0.0,
+            tex_id: 0,
+        }
+    }
+}
+
+#[cfg(has_compute)]
+fn draw_batch(family: &Family, st: &StockState, ssbo: u32, count: usize, spr: SprArgs) {
+    let (_, verts, _) = family.shape();
+    let verts = verts as i32;
+    // SAFETY: stock_draw_begin/end carry the contract; the per-family sets
+    // between them run with this program bound.
+    unsafe {
+        stock_draw_begin(st, ssbo);
+        if family_matches(family, Family::Sprs) {
+            if has_loc(st.extra[sspr_loc::UV]) {
+                gl::rlSetUniform(
+                    st.extra[sspr_loc::UV],
+                    spr.uv.as_ptr().cast(),
+                    RL_UNIFORM_VEC4,
+                    1,
+                );
+            }
+            if has_loc(st.extra[sspr_loc::SIZE]) {
+                gl::rlSetUniform(
+                    st.extra[sspr_loc::SIZE],
+                    spr.size.as_ptr().cast(),
+                    RL_UNIFORM_VEC2,
+                    1,
+                );
+            }
+            if has_loc(st.extra[sspr_loc::SLOT]) {
+                gl::rlSetUniform(
+                    st.extra[sspr_loc::SLOT],
+                    std::ptr::from_ref(&spr.slot).cast(),
+                    RL_UNIFORM_INT,
+                    1,
+                );
+            }
+            if has_loc(st.extra[sspr_loc::ALPHA]) {
+                gl::rlSetUniform(
+                    st.extra[sspr_loc::ALPHA],
+                    std::ptr::from_ref(&spr.alpha).cast(),
+                    RL_UNIFORM_FLOAT,
+                    1,
+                );
+            }
+            // The sampler reads unit 0; the texture protocol (tracker set,
+            // explicit unit-0 bind, tracker reset after) mirrors vb.rs's
+            // flush, which is what DrawTexturePro does per texture change.
+            if has_loc(st.extra[sspr_loc::TEX]) {
+                gl::rlSetUniform(
+                    st.extra[sspr_loc::TEX],
+                    std::ptr::from_ref(&RL_TEXTURE_UNIT0).cast(),
+                    RL_UNIFORM_INT,
+                    1,
+                );
+            }
+            gl::rlSetTexture(spr.tex_id);
+            gl::rlActiveTextureSlot(0);
+            gl::rlEnableTexture(spr.tex_id);
+        }
+        gl::rlDrawVertexArrayInstanced(0, verts, count as i32);
+        if family_matches(family, Family::Sprs) {
+            gl::rlSetTexture(0);
+        }
+        stock_draw_end(st);
+    }
+}
+
+/// Compares enum variants without PartialEq on the data-carrying enum (the
+/// matcher only needs the variant tag).
+#[cfg_attr(not(has_compute), allow(dead_code))]
+fn family_matches(a: &Family, b: Family) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(&b)
+}
+
+#[cfg(not(has_compute))]
+fn draw_batch(_family: &Family, _st: &StockState, _ssbo: u32, _count: usize, _spr: SprArgs) {}
+
+/// Sampler uniform value: texture unit 0 (GL_TEXTURE0 == unit 0).
+#[cfg(has_compute)]
+const RL_TEXTURE_UNIT0: i32 = 0;
+
+// ---------------------------------------------------------------------------
+// Image binding (rlBindImageTexture): compute shaders read/write engine
+// textures in place. Bindings persist until explicitly unbound (a
+// ping-pong loop binds once and dispatches many times); the dispatch's
+// post-barrier orders image writes against later consumers.
+// ---------------------------------------------------------------------------
+
+/// Resolves + validates one image-unit binding. GL-free until the final
+/// call; every error names the calling Lua function.
+fn bind_image(
+    fn_name: &str,
+    tex_id: u32,
+    tex_format: i32,
+    unit: f64,
+    access: Option<&str>,
+    format: Option<&str>,
+) -> LuaResult<()> {
+    if !unit.is_finite() || unit.fract() != 0.0 || !(0.0..=7.0).contains(&unit) {
+        return Err(mlua::Error::external(format!(
+            "{fn_name}: unit must be a whole number in 0..=7 \
+             (GL 4.3 guarantees 8 image units), got {unit}"
+        )));
+    }
+    let unit = unit as u32;
+    let readonly = parse_access(fn_name, access).map_err(mlua::Error::external)?;
+    let pf = match format {
+        None | Some("auto") => tex_format,
+        Some(name) => parse_pixel_format(fn_name, name).map_err(mlua::Error::external)?,
+    };
+    // SAFETY: main thread, live context (require_compute gate above);
+    // rlBindImageTexture maps `pf` through rlGetGlTextureFormats and binds
+    // (or unbinds, for id 0).
+    #[cfg(has_compute)]
+    unsafe {
+        gl::rlBindImageTexture(tex_id, unit, pf, readonly);
+    }
+    #[cfg(not(has_compute))]
+    let _ = (tex_id, unit, pf, readonly);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Lua surface
 // ---------------------------------------------------------------------------
 
-pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable) -> LuaResult<()> {
+pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
     let gpu_caps = lua.create_function(|lua_, ()| {
         let caps = probe();
         let tbl = lua_.create_table()?;
@@ -1372,6 +2215,227 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable) -> LuaResult<()> {
         )?,
     )?;
 
+    // ---- stock batch draw family -------------------------------------------
+    // One closure shape per topology; the sprite family additionally pulls
+    // the sheet texture + batch_uv (the sspr_batch_buf contract, minus
+    // rotation — the GPU sprite batch is the homogeneous rotation-0 field).
+    macro_rules! batch_draw {
+        ($key:literal, $fname:literal, $variant:ident, $ensure:ident, $stride:expr, $verts:expr) => {{
+            let f = lua.create_function(|_, (buf, count): (LuaAnyUserData, f64)| {
+                require_compute($fname)?;
+                let s = buf.borrow::<Ssbo>()?;
+                let id = s.id();
+                if id == 0 {
+                    return Err(mlua::Error::external(format!(
+                        "{}: the ssbo has been unloaded",
+                        $fname
+                    )));
+                }
+                let n = validate_batch_count($fname, count, $stride, $verts, s.size())
+                    .map_err(mlua::Error::external)?;
+                if n == 0 {
+                    return Ok(()); // nothing to draw; skip the program build too
+                }
+                let st = $ensure().map_err(mlua::Error::external)?;
+                with_draw(|_| {
+                    draw_batch(&Family::$variant, &st, id, n, SprArgs::default());
+                })
+            })?;
+            gfx_tbl.set($key, wrap(lua, f, $fname, &["userdata", "number"])?)?;
+        }};
+    }
+    batch_draw!(
+        "gpu_pxs_draw",
+        "gfx.gpu_pxs_draw",
+        Pxs,
+        ensure_pxs,
+        STRIDE_PXS,
+        6
+    );
+    batch_draw!(
+        "gpu_lines_draw",
+        "gfx.gpu_lines_draw",
+        Lines,
+        ensure_lines,
+        STRIDE_LINES,
+        2
+    );
+    batch_draw!(
+        "gpu_rects_fill_draw",
+        "gfx.gpu_rects_fill_draw",
+        Rects,
+        ensure_rects,
+        STRIDE_RECTS,
+        6
+    );
+    batch_draw!(
+        "gpu_circs_fill_draw",
+        "gfx.gpu_circs_fill_draw",
+        Circs,
+        ensure_circs,
+        STRIDE_CIRCS,
+        6
+    );
+    batch_draw!(
+        "gpu_tris_fill_draw",
+        "gfx.gpu_tris_fill_draw",
+        Tris,
+        ensure_tris,
+        STRIDE_TRIS,
+        3
+    );
+
+    let spr_rc = Rc::clone(ctx.sprites);
+    let gpu_sspr_draw = lua.create_function(
+        move |_,
+              (buf, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint_idx, alpha): (
+            LuaAnyUserData,
+            f64,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            bool,
+            bool,
+            i32,
+            f32,
+        )| {
+            require_compute("gfx.gpu_sspr_draw")?;
+            let s = buf.borrow::<Ssbo>()?;
+            let id = s.id();
+            if id == 0 {
+                return Err(mlua::Error::external(
+                    "gfx.gpu_sspr_draw: the ssbo has been unloaded",
+                ));
+            }
+            let n = validate_batch_count("gfx.gpu_sspr_draw", count, STRIDE_SPRS, 6, s.size())
+                .map_err(mlua::Error::external)?;
+            if n == 0 {
+                return Ok(());
+            }
+            // Missing sheet is a silent no-op, exactly like sspr_batch_buf's
+            // empty branch (an asset state, not an API misuse).
+            let (tex_id, uv) = {
+                let sprites = spr_rc.borrow();
+                match sprites.texture() {
+                    None => return Ok(()),
+                    Some(tex) => (
+                        tex.id,
+                        super::rlgl::batch_uv(
+                            tex.width as f32,
+                            tex.height as f32,
+                            sx,
+                            sy,
+                            if flip_x { -sw } else { sw },
+                            if flip_y { -sh } else { sh },
+                        ),
+                    ),
+                }
+            };
+            let st = ensure_sprs().map_err(mlua::Error::external)?;
+            with_draw(|_| {
+                draw_batch(
+                    &Family::Sprs,
+                    &st,
+                    id,
+                    n,
+                    SprArgs {
+                        uv: [uv.0, uv.1, uv.2, uv.3],
+                        size: [dw.abs(), dh.abs()],
+                        slot: tint_idx,
+                        alpha,
+                        tex_id,
+                    },
+                );
+            })
+        },
+    )?;
+    gfx_tbl.set(
+        "gpu_sspr_draw",
+        wrap(
+            lua,
+            gpu_sspr_draw,
+            "gfx.gpu_sspr_draw",
+            &[
+                "userdata", "number", "number", "number", "number", "number", "number", "number",
+                "boolean", "boolean", "number", "number",
+            ],
+        )?,
+    )?;
+
+    // ---- image binding (rlBindImageTexture) ---------------------------------
+    let spr_rc = Rc::clone(ctx.sprites);
+    let sheet_bind = lua.create_function(
+        move |_, (unit, access, format): (f64, Option<String>, Option<String>)| {
+            require_compute("gfx.sheet_bind")?;
+            let sprites = spr_rc.borrow();
+            let tex = sprites.texture().ok_or_else(|| {
+                mlua::Error::external("gfx.sheet_bind: the sprite sheet is not loaded")
+            })?;
+            bind_image(
+                "gfx.sheet_bind",
+                tex.id,
+                tex.format,
+                unit,
+                access.as_deref(),
+                format.as_deref(),
+            )
+        },
+    )?;
+    gfx_tbl.set(
+        "sheet_bind",
+        wrap(lua, sheet_bind, "gfx.sheet_bind", &["number", "any", "any"])?,
+    )?;
+
+    let img_rc = Rc::clone(ctx.images);
+    let image_bind = lua.create_function(
+        move |_, (name, unit, access, format): (LuaString, f64, Option<String>, Option<String>)| {
+            require_compute("gfx.image_bind")?;
+            let name = name.to_string_lossy();
+            let images = img_rc.borrow();
+            let tex = &images
+                .get(&name)
+                .ok_or_else(|| {
+                    mlua::Error::external(format!(
+                        "gfx.image_bind: no image named \"{name}\" (gfx.img silently \
+                         skips a missing image; a bind cannot — it would leave the \
+                         unit stale)"
+                    ))
+                })?
+                .texture;
+            bind_image(
+                "gfx.image_bind",
+                tex.id,
+                tex.format,
+                unit,
+                access.as_deref(),
+                format.as_deref(),
+            )
+        },
+    )?;
+    gfx_tbl.set(
+        "image_bind",
+        wrap(
+            lua,
+            image_bind,
+            "gfx.image_bind",
+            &["string", "number", "any", "any"],
+        )?,
+    )?;
+
+    let image_unbind = lua.create_function(|_, unit: f64| {
+        require_compute("gfx.image_unbind")?;
+        // Texture id 0 unbinds the unit; the format/access args only need to
+        // parse (the GL call ignores them for id 0).
+        bind_image("gfx.image_unbind", 0, PF_R8G8B8A8, unit, Some("read"), None)
+    })?;
+    gfx_tbl.set(
+        "image_unbind",
+        wrap(lua, image_unbind, "gfx.image_unbind", &["number"])?,
+    )?;
+
     Ok(())
 }
 
@@ -1382,7 +2446,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable) -> LuaResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_compute_uniform, parse_usage, validate_count, validate_groups, validate_span,
+        STRIDE_CIRCS, STRIDE_LINES, STRIDE_PXS, STRIDE_RECTS, STRIDE_SPRS, STRIDE_TRIS,
+        palette_f32, parse_access, parse_compute_uniform, parse_pixel_format, parse_usage,
+        validate_batch_count, validate_count, validate_groups, validate_span,
     };
     use mlua::prelude::*;
 
@@ -1497,5 +2563,108 @@ mod tests {
         assert!(err.contains(">= 0"), "{err}");
         let err = validate_count("t", 1e11).unwrap_err();
         assert!(err.contains("u32 byte range"), "{err}");
+    }
+
+    /// Batch entry counts: whole non-negative counts inside the buffer and
+    /// instance limit pass; fractional/negative/non-finite error; the byte
+    /// math multiplies the family stride; zero passes (the documented
+    /// skip-the-draw no-op).
+    #[test]
+    fn batch_count_validation() {
+        // 100 pxs entries into a 4-float-per-entry buffer of 1600 bytes.
+        assert_eq!(
+            validate_batch_count("t", 100.0, STRIDE_PXS, 6, 1600).unwrap(),
+            100
+        );
+        // Zero is valid (no-op).
+        assert_eq!(
+            validate_batch_count("t", 0.0, STRIDE_PXS, 6, 1600).unwrap(),
+            0
+        );
+        // A prefix of a bigger buffer draws fine.
+        assert_eq!(
+            validate_batch_count("t", 10.0, STRIDE_TRIS, 3, 1600).unwrap(),
+            10
+        );
+        // Fractional.
+        let err = validate_batch_count("t", 1.5, STRIDE_PXS, 6, 1600).unwrap_err();
+        assert!(err.contains("whole number"), "{err}");
+        // Negative.
+        let err = validate_batch_count("t", -2.0, STRIDE_PXS, 6, 1600).unwrap_err();
+        assert!(err.contains(">= 0"), "{err}");
+        // Non-finite.
+        let err = validate_batch_count("t", f64::NAN, STRIDE_PXS, 6, 1600).unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+        // Over the buffer: 100 lines need 6*100*4 = 2400 bytes > 1600.
+        let err = validate_batch_count("t", 100.0, STRIDE_LINES, 2, 1600).unwrap_err();
+        assert!(err.contains("6 floats each"), "{err}");
+        assert!(err.contains("but the buffer holds 1600"), "{err}");
+        // Instance limit: 400M sprite positions fit a max-size SSBO
+        // (400M * 2 * 4 bytes <= u32::MAX) but their 6-vert quads exceed the
+        // i32 instance math.
+        let err = validate_batch_count("t", 4e8, STRIDE_SPRS, 6, u32::MAX).unwrap_err();
+        assert!(err.contains("instance limit"), "{err}");
+    }
+
+    /// Image access strings: "read" and "read_write" pass, nil defaults to
+    /// read, anything else errors naming the caller.
+    #[test]
+    fn access_parsing() {
+        assert!(parse_access("gfx.image_bind", None).unwrap());
+        assert!(parse_access("gfx.image_bind", Some("read")).unwrap());
+        assert!(!parse_access("gfx.sheet_bind", Some("read_write")).unwrap());
+        let err = parse_access("gfx.sheet_bind", Some("write")).unwrap_err();
+        assert!(err.contains("gfx.sheet_bind"), "{err}");
+        assert!(err.contains("read_write"), "{err}");
+    }
+
+    /// Image format strings: the uncompressed raylib PixelFormat names map to
+    /// their enum values; compressed/unknown names error with the accepted
+    /// list named.
+    #[test]
+    fn pixel_format_parsing() {
+        assert_eq!(
+            parse_pixel_format("t", "r8g8b8a8").unwrap(),
+            super::PF_R8G8B8A8
+        );
+        assert_eq!(
+            parse_pixel_format("t", "grayscale").unwrap(),
+            super::PF_GRAYSCALE
+        );
+        assert_eq!(parse_pixel_format("t", "r32").unwrap(), super::PF_R32);
+        let err = parse_pixel_format("t", "dxt5").unwrap_err();
+        assert!(err.contains("auto"), "{err}");
+        assert!(err.contains("r16g16b16a16"), "{err}");
+    }
+
+    /// The SSBO row strides are the Lua batch entries flattened: one float
+    /// per field, in the documented field order. Locked so the shader code
+    /// (which indexes rows by these strides) cannot drift from the docs.
+    #[test]
+    fn stride_contract() {
+        // pxs {x, y, c, a}
+        assert_eq!(STRIDE_PXS, 4);
+        // lines {x1, y1, x2, y2, c, a}
+        assert_eq!(STRIDE_LINES, 6);
+        // rects_fill {x, y, w, h, c, a}
+        assert_eq!(STRIDE_RECTS, 6);
+        // circs_fill {x, y, r, c, a}
+        assert_eq!(STRIDE_CIRCS, 5);
+        // tris_fill {x1, y1, x2, y2, x3, y3, c, a}
+        assert_eq!(STRIDE_TRIS, 8);
+        // sspr (x, y)
+        assert_eq!(STRIDE_SPRS, 2);
+    }
+
+    /// The palette snapshot normalizes the ACTIVE palette's slots 1..=len to
+    /// 0..1 RGBA (default: the 16-color Pico-8 palette; slot 1 is black).
+    #[test]
+    fn palette_snapshot() {
+        let pal = palette_f32();
+        assert_eq!(pal.len(), 16);
+        assert_eq!(pal[0], [0.0, 0.0, 0.0, 1.0]);
+        // Slot 8 is the Pico-8 "WHITE" (255, 241, 232) — true white lives in
+        // slot 0, which the shader resolves itself, not via this array.
+        assert_eq!(pal[7], [1.0, 241.0 / 255.0, 232.0 / 255.0, 1.0]);
     }
 }

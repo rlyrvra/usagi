@@ -1,8 +1,14 @@
 -- Touch playground. Demonstrates both touch APIs:
 --
---   1. input.touch(i) — raw positions, held/pressed/released (always live)
+--   1. input.touch(i) — stable 1-based finger slots with raw positions
+--      (always live)
 --   2. virtual on-screen buttons that inject into the action pipeline
 --      (config-gated by show_touch_controls)
+--
+-- Finger slots never renumber: a finger keeps its slot while it is down,
+-- and other fingers lifting never shift it. A new finger takes the lowest
+-- free slot. Slots can gap, so loop 1..input.MAX_TOUCHES and guard each
+-- read on the position result.
 --
 -- A yellow cursor moves with LEFT/RIGHT/UP/DOWN from any source:
 -- keyboard, gamepad, or the virtual D-pad. BTN1 fires a sparkle burst.
@@ -18,7 +24,6 @@ State = State or {
   cursor_x = 0, cursor_y = 0,
   sparkles = {}, score = 0, t = 0,
   touches_seen = 0,
-  active = {},        -- index -> {x, y}; last known position of each held touch
   ghosts = {},        -- {x, y, life, max_life, color, r0, r_speed}
 }
 
@@ -54,7 +59,6 @@ function _init()
   State.score = 0
   State.t = 0
   State.touches_seen = 0
-  State.active = {}
   State.ghosts = {}
 end
 
@@ -82,32 +86,28 @@ function _update(dt)
     spawn_sparkles(State.cursor_x, State.cursor_y)
   end
 
-  -- Track touch state per index. input.touch(i) returns nil for indices
-  -- at or above touch_count, so a released touch's position vanishes the
-  -- same frame it lifts. We keep the last-known position in `State.active`
-  -- so the release ghost has somewhere to spawn.
+  -- Raw touch reads. Slots are 1-based and stable per finger: a finger
+  -- keeps its slot while it is down, other fingers lifting never
+  -- renumbers it, and an empty slot reads (nil, nil). Slots can gap, so
+  -- loop 1..input.MAX_TOUCHES and guard on the position result, not on
+  -- touch_count().
+  --
+  -- The release frame still reports the last position the finger had, so
+  -- release ghosts spawn exactly where the finger left off — no caching
+  -- needed on our side.
   --
   -- Note: InputSwallow masks touch_held / _pressed / _released while the
   -- pause menu is open or just closed, so a release during a pause exit
   -- is invisible to Lua. That matches mouse/key behavior and is correct.
-  for i = 0, input.MAX_TOUCHES - 1 do
+  for i = 1, input.MAX_TOUCHES do
     local tx, ty = input.touch(i)
-    if tx then
-      State.active[i] = { x = tx, y = ty }
-    end
 
     if input.touch_pressed(i) then
-      local p = State.active[i]
-      if p then add_ghost(p.x, p.y, gfx.COLOR_GREEN) end
+      add_ghost(tx, ty, gfx.COLOR_GREEN)
     end
 
     if input.touch_released(i) then
-      local p = State.active[i]
-      if p then add_ghost(p.x, p.y, gfx.COLOR_RED) end
-      State.active[i] = nil
-    elseif not tx then
-      -- Touch vanished without a release event (focus loss, etc.).
-      State.active[i] = nil
+      add_ghost(tx, ty, gfx.COLOR_RED)
     end
   end
 
@@ -155,11 +155,11 @@ function _draw(dt)
   gfx.rect_fill(State.cursor_x - c, State.cursor_y - c, c * 2, c * 2, gfx.COLOR_YELLOW)
   gfx.rect(State.cursor_x - c - 1, State.cursor_y - c - 1, c * 2 + 2, c * 2 + 2, gfx.COLOR_WHITE)
 
-  -- Active touch circles: draw at every live touch position, with index
-  -- label. This is the raw API — the touch landing here does NOT need to
-  -- be on a virtual button to show up.
+  -- Active finger slots: draw at every live touch position, with the slot
+  -- label. This is the raw API — the finger does NOT need to be on a
+  -- virtual button to show up. Slots can gap, so iterate all of them.
   local tc = input.touch_count()
-  for i = 0, tc - 1 do
+  for i = 1, input.MAX_TOUCHES do
     local tx, ty = input.touch(i)
     if tx then
       local held = input.touch_held(i)

@@ -1,4 +1,4 @@
-//! core/api/input.rs (v1.1)
+//! core/api/input.rs (v1.2)
 //!
 //! Persistent `input.*` registration and the shared cells behind it. The
 //! session samples raylib once per frame into `InputBridge.state`; the Lua
@@ -166,13 +166,10 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
 
     let s = Rc::clone(&bridge.state);
     let touch = lua.create_function(move |_, idx: u32| {
-        let state = s.get();
-        if idx < state.touch_count() {
-            let (x, y) = state.touch_position(idx);
-            Ok((Some(x), Some(y)))
-        } else {
-            Ok((None::<i32>, None::<i32>))
-        }
+        Ok(match s.get().touch_position(idx) {
+            Some((x, y)) => (Some(x), Some(y)),
+            None => (None, None),
+        })
     })?;
     input.set("touch", wrap(lua, touch, "input.touch", &["number"])?)?;
 

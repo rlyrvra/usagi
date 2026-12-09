@@ -58,9 +58,10 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // Engine-owned draw buffers, both backends (see buffer.rs for the
     // safety model and the per-backend fill paths).
     buffer::register(lua, gfx_tbl, ctx)?;
-    // GPU compute surface (see gpu.rs for the platform story): identical Lua
-    // surface on every target, compute itself is desktop Windows/Linux only.
-    gpu::register(lua, gfx_tbl)?;
+    // GPU compute + batch draw surface (see gpu.rs for the platform story):
+    // identical Lua surface on every target, GPU work itself is desktop
+    // Windows/Linux only (GL 4.3).
+    gpu::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
     Ok(())
 }

@@ -1,67 +1,73 @@
-//! core/input/tests/touch.rs (v1.1)
+//! core/input/tests/touch.rs (v2.0)
 //!
-//! `TouchEdgeTracker` snapshot/prev semantics, `InputState` touch accessors
-//! with a directly-constructed state, and the `InputSwallow` touch-bit mask.
-//! Descendant privacy on `InputState` / `InputSwallow` fields lets these
-//! construct literals without visibility widening. 6 tests.
+//! `InputState` touch accessors with directly-constructed states (1-based
+//! Lua indexing, occupied-through-release slots, gap-friendly reads) and the
+//! `InputSwallow` touch-bit mask. The `FingerTracker` state machine itself
+//! is tested in `core/input/touch.rs`. Descendant privacy on `InputState` /
+//! `InputSwallow` fields lets these construct literals without visibility
+//! widening. 6 tests.
 
-use crate::input::{InputState, InputSwallow, MAX_TOUCHES, TouchEdgeTracker};
+use crate::input::{InputState, InputSwallow, MAX_TOUCHES};
 
-#[test]
-fn touch_edge_tracker_starts_with_zero_prev() {
-    let t = TouchEdgeTracker::new();
-    assert_eq!(t.prev_held(), 0);
-}
-
-#[test]
-fn touch_edge_tracker_snapshot_updates_prev() {
-    let mut t = TouchEdgeTracker::new();
-    t.snapshot(0b101);
-    assert_eq!(t.prev_held(), 0b101);
-    t.snapshot(0b010);
-    assert_eq!(t.prev_held(), 0b010);
-}
+/// 8 `(0, 0)` pairs — the empty-slot tail for position literals.
+const EMPTY_SLOTS: [(i32, i32); MAX_TOUCHES] = [(0, 0); MAX_TOUCHES];
 
 #[test]
-fn input_state_touch_bits_and_positions() {
+fn input_state_touch_reads_are_one_based() {
+    let mut positions = EMPTY_SLOTS;
+    positions[0] = (10, 20); // slot 1: held finger
+    positions[1] = (30, 40); // slot 2: lifted this frame, last position kept
     let state = InputState {
-        touch_count: 2,
-        touch_positions: [
-            (10, 20),
-            (30, 40),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-            (0, 0),
-        ],
+        touch_count: 1,
+        touch_positions: positions,
         touch_held: 0b01,
         touch_pressed: 0b01,
-        touch_released: 0,
+        touch_released: 0b10,
         ..Default::default()
     };
-    assert_eq!(state.touch_count(), 2);
-    assert_eq!(state.touch_position(0), (10, 20));
-    assert_eq!(state.touch_position(1), (30, 40));
-    assert!(state.touch_held(0));
-    assert!(!state.touch_held(1));
-    assert!(state.touch_pressed(0));
-    assert!(!state.touch_released(0));
+    assert_eq!(state.touch_count(), 1);
+    // Slot 1 (Lua index 1): held and pressed.
+    assert_eq!(state.touch_position(1), Some((10, 20)));
+    assert!(state.touch_held(1));
+    assert!(state.touch_pressed(1));
+    assert!(!state.touch_released(1));
+    // Slot 2 (Lua index 2): released with last position still readable.
+    assert_eq!(state.touch_position(2), Some((30, 40)));
+    assert!(!state.touch_held(2));
+    assert!(state.touch_released(2));
 }
 
 #[test]
-fn input_state_touch_accessors_are_false_out_of_range() {
+fn input_state_touch_accessors_read_empty_and_out_of_range() {
     let state = InputState::default();
-    // Above MAX_TOUCHES
-    assert!(!state.touch_held(MAX_TOUCHES as u32));
-    assert!(!state.touch_pressed(MAX_TOUCHES as u32));
-    assert!(!state.touch_released(MAX_TOUCHES as u32));
-    assert_eq!(state.touch_position(MAX_TOUCHES as u32), (0, 0));
-    // No touches
+    // No touches at all.
+    assert_eq!(state.touch_position(1), None);
     assert_eq!(state.touch_count(), 0);
+    // The API is 1-based: index 0 is out of range, not the first finger.
+    assert_eq!(state.touch_position(0), None);
+    assert!(!state.touch_held(0));
+    assert!(!state.touch_pressed(0));
+    assert!(!state.touch_released(0));
+    // One past MAX_TOUCHES reads as no touch, same as an unknown action.
+    let past = (MAX_TOUCHES as u32) + 1;
+    assert_eq!(state.touch_position(past), None);
+    assert!(!state.touch_held(past));
+    assert!(!state.touch_pressed(past));
+    assert!(!state.touch_released(past));
+}
+
+#[test]
+fn input_state_touch_position_needs_an_edge_bit() {
+    // A stored position without any held/pressed/released bit reads as an
+    // empty slot — that is the shape swallow-masking leaves behind.
+    let mut positions = EMPTY_SLOTS;
+    positions[0] = (10, 20);
+    let state = InputState {
+        touch_positions: positions,
+        ..Default::default()
+    };
+    assert_eq!(state.touch_position(1), None);
+    assert!(!state.touch_held(1));
 }
 
 #[test]
@@ -80,6 +86,11 @@ fn swallow_apply_masks_all_touch_bits() {
     assert_eq!(state.touch_held, 0b10);
     assert_eq!(state.touch_pressed, 0b10);
     assert_eq!(state.touch_released, 0b00);
+    // The swallowed slot reads empty to Lua, position and all; the
+    // surviving slot keeps reporting (its position is the default zero
+    // pair because this literal sets no positions).
+    assert_eq!(state.touch_position(1), None);
+    assert_eq!(state.touch_position(2), Some((0, 0)));
 }
 
 #[test]
@@ -99,4 +110,13 @@ fn swallow_update_capture_replaces_and_drain_intersects() {
     };
     swallow.update(&state2, false);
     assert_eq!(swallow.touch_held, 0b01);
+}
+
+#[test]
+fn touch_held_mask_is_the_raw_slot_mask() {
+    let state = InputState {
+        touch_held: 0b1010,
+        ..Default::default()
+    };
+    assert_eq!(state.touch_held_mask(), 0b1010);
 }

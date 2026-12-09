@@ -9,6 +9,9 @@
 --   lua55   -> string.pack blob into gfx.buffer via buf:pack,
 --              gfx.sspr_batch_buf
 --   no buf  -> flat positions table, gfx.sspr_batch
+--   GPU     -> the same pairs packed into an SSBO, gfx.gpu_sspr_draw —
+--              one draw call for the whole field, zero per-sprite vertex
+--              work on the CPU (GL 4.3 desktop only; the sim is unchanged)
 -- buf:put (one crossing per sprite) turned out slower than the table path
 -- on lua55; buf:pack is the bulk analog. Set USE_FFI = false on LuaJIT to
 -- compare against the pack fill.
@@ -17,6 +20,7 @@
 --   left/right       move the spawner crosshair
 --   btn1 (Z / pad-A) spawn a batch  (held)
 --   btn2 (X / pad-B) remove a batch (held)
+--   btn3 (C / pad-X) toggle the GPU-drawn batch (GL 4.3 desktop only)
 
 -- Set false to force the pack fill on LuaJIT and compare.
 local USE_FFI = true
@@ -87,6 +91,13 @@ function _init()
   -- _init runs, and LuaJIT-ness is gated on `ffi`. The old file-scope
   -- `gfx.buffer ~= nil` check never flipped on for either reason.
   State.use_buf = gfx.buffer ~= nil
+  -- GPU-drawn batch support (GL 4.3 desktop): one SSBO of (x, y) pairs,
+  -- one gpu_sspr_draw per frame. Toggleable at runtime with BTN3.
+  State.gpu_available = gfx.gpu_caps().compute
+  State.gpu_on = State.gpu_available
+  if State.gpu_available then
+    State.ssbo = gfx.ssbo_create(MAX_BUNNIES * 2 * 4, nil, "stream")
+  end
   if State.use_buf then
     -- Capacity is fixed for the buffer's lifetime, so the pointer caches.
     State.buf = gfx.buffer(MAX_BUNNIES * 2)
@@ -126,6 +137,13 @@ function _update(dt)
   elseif input.held(input.BTN2) then
     despawn_batch()
     State.cooldown = BTN_COOLDOWN
+  end
+
+  -- BTN3 flips who expands the quads: CPU vertex emission (sspr_batch*)
+  -- or the GPU batch draw (one call for the whole field). The sim, the
+  -- fill mechanics and the pair blob are identical either way.
+  if input.pressed(input.BTN3) and State.gpu_available then
+    State.gpu_on = not State.gpu_on
   end
 
   -- Localize for the hot loop.
@@ -179,6 +197,9 @@ function _draw(_)
   local bs = State.bunnies
   local n = State.count
   local floor = math.floor
+  -- The packed (x, y) pair blob, kept when the GPU path is active: every
+  -- fill mode already builds exactly the bytes an SSBO row needs.
+  local blob = nil
 
   if State.use_buf then
     if State.mode == "FFI" then
@@ -189,6 +210,9 @@ function _draw(_)
         local k = (i - 1) * 2
         p[k] = floor(b.x)
         p[k + 1] = floor(b.y)
+      end
+      if State.gpu_on and n > 0 then
+        blob = ffi.string(p, n * 8)
       end
     else -- "pack"
       -- buf:pack path: build f32 pairs in the flat table, string.pack in
@@ -211,9 +235,12 @@ function _draw(_)
           cnt == PACK_CHUNK and PACK_FMT or "<" .. ("f"):rep(cnt * 2),
           table.unpack(parts, (i - 1) * 2 + 1, j * 2))
       end
-      State.buf:put(table.concat(chunks, "", 1, ci))
+      blob = table.concat(chunks, "", 1, ci)
+      if not State.gpu_on then
+        State.buf:put(blob)
+      end
     end
-    if n > 0 then
+    if n > 0 and not State.gpu_on then
       gfx.sspr_batch_buf(State.buf, n, SPRITE_SX, SPRITE_SY, S, S, S, S,
                          false, false, 0, gfx.COLOR_TRUE_WHITE, 1.0)
     end
@@ -231,9 +258,33 @@ function _draw(_)
       positions[k] = nil
     end
     if n > 0 then
-      gfx.sspr_batch(SPRITE_SX, SPRITE_SY, S, S, positions, S, S,
-                     false, false, 0, gfx.COLOR_TRUE_WHITE, 1.0)
+      if State.gpu_on then
+        -- Chunked pack (a single call with 600k varargs would overflow
+        -- the Lua stack), then one SSBO upload.
+        local chunks, ci = {}, 0
+        for i = 1, n, PACK_CHUNK do
+          local j = i + PACK_CHUNK - 1
+          if j > n then j = n end
+          local cnt = j - i + 1
+          ci = ci + 1
+          chunks[ci] = string.pack(
+            cnt == PACK_CHUNK and PACK_FMT or "<" .. ("f"):rep(cnt * 2),
+            table.unpack(positions, (i - 1) * 2 + 1, j * 2))
+        end
+        blob = table.concat(chunks, "", 1, ci)
+      else
+        gfx.sspr_batch(SPRITE_SX, SPRITE_SY, S, S, positions, S, S,
+                       false, false, 0, gfx.COLOR_TRUE_WHITE, 1.0)
+      end
     end
+  end
+
+  -- GPU draw path: one SSBO upload + ONE draw call for the whole field —
+  -- the CPU never expands a single quad.
+  if State.gpu_on and n > 0 then
+    gfx.ssbo_write(State.ssbo, 0, blob)
+    gfx.gpu_sspr_draw(State.ssbo, n, SPRITE_SX, SPRITE_SY, S, S, S, S,
+                      false, false, gfx.COLOR_TRUE_WHITE, 1.0)
   end
 
   -- Spawner crosshair on the horizontal track: one batched line list.
@@ -249,7 +300,8 @@ function _draw(_)
     { 0, usagi.GAME_H - 14, 100, 14, gfx.COLOR_WHITE },
   })
   gfx.texts({
-    { "Bunnies: " .. n .. " (" .. State.mode .. ") | "
+    { "Bunnies: " .. n .. " (" .. State.mode
+        .. (State.gpu_on and "+GPU" or "") .. ") | "
         .. floor(State.fps) .. " fps",
       4, usagi.GAME_H - 12, gfx.COLOR_BLACK },
   })

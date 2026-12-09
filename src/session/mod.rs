@@ -185,9 +185,9 @@ struct Session {
     /// `action_pressed` / `action_released` so menus can be navigated
     /// with the stick (edge-detected, just like the d-pad).
     axis_edges: input::AxisEdgeTracker,
-    /// Previous-frame touch mask for edge detection. `snapshot` runs after
-    /// `InputState::sample`, mirroring `AxisEdgeTracker`.
-    touch_edges: input::TouchEdgeTracker,
+    /// Finger tracker feeding `InputState::sample`. Roll happens inside the
+    /// sample (one per frame); slots are 1-based and stable per finger id.
+    touch_tracker: input::FingerTracker,
     /// Virtual touch-control buttons drawn over the frame. `None` when the
     /// v4.4 `show_touch_controls` selection excludes this device (or the
     /// `touch_*.png` sprites are missing — the overlay degrades to nothing).

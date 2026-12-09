@@ -1,4 +1,4 @@
-//! core/input/state.rs (v1.3)
+//! core/input/state.rs (v1.4)
 //!
 //! Per-frame sampling and the snapshot accessors. The `InputState` struct
 //! itself lives in the parent so its private fields stay reachable to the
@@ -6,8 +6,8 @@
 //! behavior. `sample` polls raylib once; closures read the stored snapshot.
 
 use super::{
-    AxisEdgeTracker, BINDINGS, GamepadFamily, InputSource, InputState, KEY_TABLE, MAX_TOUCHES,
-    TouchEdgeTracker, action_down, action_pressed, action_released, current_gamepad_family,
+    AxisEdgeTracker, BINDINGS, FingerTracker, GamepadFamily, InputSource, InputState, KEY_TABLE,
+    MAX_TOUCHES, RawTouch, action_down, action_pressed, action_released, current_gamepad_family,
     detect_source, key_bit_index, mapping_for, mouse_button_from_u32, pad_family,
     point_in_game_area, screen_to_game,
 };
@@ -28,14 +28,15 @@ pub struct SampleConfig {
     pub rotation: u16,
 }
 
-/// State-side context for `InputState::sample`: override maps, the previous
-/// axis snapshot, and the previous source/pad so glyphs stay stable when idle.
-#[derive(Copy, Clone)]
+/// State-side context for `InputState::sample`: override maps, the mutable
+/// finger tracker (rolls its per-frame state during the sample), and the
+/// previous source/pad so glyphs stay stable when idle. Holds a `&mut`, so
+/// it moves into `sample` by value and cannot be copied.
 pub struct SampleContext<'a> {
     pub keymap: &'a Keymap,
     pub pad_map: &'a PadMap,
     pub axes: &'a AxisEdgeTracker,
-    pub prev_touch: &'a TouchEdgeTracker,
+    pub touch: &'a mut FingerTracker,
     pub virtual_actions: VirtualActions,
     pub prior_source: InputSource,
     pub prior_pad: Option<i32>,
@@ -67,7 +68,7 @@ impl InputState {
             keymap,
             pad_map,
             axes,
-            prev_touch,
+            touch,
             virtual_actions,
             prior_source,
             prior_pad,
@@ -99,19 +100,55 @@ impl InputState {
         let (mx, my) = screen_to_game(m.x, m.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
         let mouse_over = rl.is_cursor_on_screen() && point_in_game_area(mx, my, res);
 
-        let touch_count_raw = rl.get_touch_point_count().clamp(0, MAX_TOUCHES as u32);
+        // Read raylib's raw touch points once per frame: (finger id, window
+        // position) pairs. Raylib's raw slots renumber when a finger lifts,
+        // so slot identity comes from the tracker (keyed on the finger id),
+        // never from the raw array position. Game-space conversion happens
+        // here, when the snapshot is built; the tracker stays in window px.
+        let raw_count = rl.get_touch_point_count().min(MAX_TOUCHES as u32);
+        let mut raw = [RawTouch::default(); MAX_TOUCHES];
+        for i in 0..raw_count {
+            let p = rl.get_touch_position(i);
+            raw[i as usize] = RawTouch {
+                id: rl.get_touch_point_id(i),
+                x: p.x,
+                y: p.y,
+            };
+        }
+        let slots = touch.update(&raw[..raw_count as usize]);
+
         let mut touch_positions = [(0i32, 0i32); MAX_TOUCHES];
         let mut touch_held = 0u32;
-        for i in 0..touch_count_raw {
-            let p = rl.get_touch_position(i);
-            let (gx, gy) =
-                screen_to_game(p.x, p.y, sw, sh, res, pixel_perfect, screen_fit, rotation);
-            touch_positions[i as usize] = (gx, gy);
-            touch_held |= 1u32 << i;
+        let mut touch_pressed = 0u32;
+        let mut touch_released = 0u32;
+        let mut touch_count = 0u32;
+        for (i, slot) in slots.iter().enumerate() {
+            if !slot.occupied {
+                continue;
+            }
+            let (gx, gy) = screen_to_game(
+                slot.x,
+                slot.y,
+                sw,
+                sh,
+                res,
+                pixel_perfect,
+                screen_fit,
+                rotation,
+            );
+            touch_positions[i] = (gx, gy);
+            let bit = 1u32 << i;
+            if slot.held {
+                touch_held |= bit;
+                touch_count += 1;
+            }
+            if slot.pressed {
+                touch_pressed |= bit;
+            }
+            if slot.released {
+                touch_released |= bit;
+            }
         }
-        let prev_touch_mask = prev_touch.prev_held();
-        let touch_pressed = touch_held & !prev_touch_mask;
-        let touch_released = !touch_held & prev_touch_mask;
 
         let (last_source, fired_pad) = detect_source(rl, keymap, pad_map, prior_source);
         let last_pad = fired_pad.or(prior_pad);
@@ -163,7 +200,7 @@ impl InputState {
             last_source,
             last_pad,
             gamepad_family,
-            touch_count: touch_count_raw,
+            touch_count,
             touch_positions,
             touch_held,
             touch_pressed,
@@ -275,27 +312,49 @@ impl InputState {
         self.touch_count
     }
 
-    pub fn touch_position(&self, idx: u32) -> (i32, i32) {
-        if (idx as usize) >= MAX_TOUCHES {
-            return (0, 0);
+    /// Game-space position of the finger in 1-based slot `idx`. `Some` on
+    /// the press, held, and release frames (the release frame carries the
+    /// last position the finger had); `None` for empty slots, which includes
+    /// out-of-range indices and `0` — the API is 1-based, and `0` reads as
+    /// no touch instead of crashing or clamping.
+    pub fn touch_position(&self, idx: u32) -> Option<(i32, i32)> {
+        let i = idx.checked_sub(1)? as usize;
+        if i >= MAX_TOUCHES {
+            return None;
         }
-        self.touch_positions[idx as usize]
+        // A slot occupied by the tracker always carries at least one edge
+        // bit; empty slots carry none (swallow-masking zeroes the bits, so
+        // masked slots read empty exactly as pause semantics want).
+        let occupied = self.touch_held | self.touch_pressed | self.touch_released;
+        if occupied & (1u32 << i) == 0 {
+            return None;
+        }
+        Some(self.touch_positions[i])
     }
 
     pub fn touch_held(&self, idx: u32) -> bool {
-        (idx as usize) < MAX_TOUCHES && self.touch_held & (1u32 << idx) != 0
+        match idx.checked_sub(1) {
+            Some(i) if (i as usize) < MAX_TOUCHES => self.touch_held & (1u32 << i) != 0,
+            _ => false,
+        }
     }
 
     pub fn touch_pressed(&self, idx: u32) -> bool {
-        (idx as usize) < MAX_TOUCHES && self.touch_pressed & (1u32 << idx) != 0
+        match idx.checked_sub(1) {
+            Some(i) if (i as usize) < MAX_TOUCHES => self.touch_pressed & (1u32 << i) != 0,
+            _ => false,
+        }
     }
 
     pub fn touch_released(&self, idx: u32) -> bool {
-        (idx as usize) < MAX_TOUCHES && self.touch_released & (1u32 << idx) != 0
+        match idx.checked_sub(1) {
+            Some(i) if (i as usize) < MAX_TOUCHES => self.touch_released & (1u32 << i) != 0,
+            _ => false,
+        }
     }
 
-    /// Raw held mask for the session's `TouchEdgeTracker::snapshot`. Not
-    /// exposed to Lua; the tracker needs the whole mask at once.
+    /// Raw held mask for the pause-menu swallow. Not exposed to Lua; the
+    /// swallow needs the whole mask at once. Bits are indexed by slot - 1.
     pub fn touch_held_mask(&self) -> u32 {
         self.touch_held
     }

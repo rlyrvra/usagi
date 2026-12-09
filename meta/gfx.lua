@@ -791,3 +791,118 @@ function gfx.ssbo_unload(ssbo) end
 ---@param size number    quad edge in game-space pixels (0 skips the draw)
 ---@param mode integer|nil  0 = square (default), 1 = circle
 function gfx.gpu_points_draw(ssbo, count, size, mode) end
+
+
+-- ---------------------------------------------------------------------------
+-- GPU batch draws (desktop Windows/Linux; see gfx.gpu_caps)
+-- ---------------------------------------------------------------------------
+
+---The GPU twins of the CPU geometric batches (`gfx.pxs`, `gfx.lines`,
+---`gfx.rects_fill`, `gfx.circs_fill`, `gfx.tris_fill`): one SSBO of
+---flattened batch entries in, ONE draw call out, colors resolved through
+---the active palette exactly like the CPU path (slot 0 = true white,
+---out-of-range = magenta, the trailing alpha 0..1 multiplies the slot's
+---own alpha). Positions round the same way, filled triangles get the same
+---winding fix, and draw order is painter's order like every engine draw.
+---Must be called inside `_draw`; requires GL 4.3 (probe
+---`gfx.gpu_caps().compute` and keep the CPU batch call as fallback).
+---The SSBO row is the Lua batch entry flattened, in field order:
+---  gpu_pxs_draw        {x, y, c, a}                     -> 4 floats/entry
+---  gpu_lines_draw      {x1, y1, x2, y2, c, a}           -> 6 floats/entry
+---  gpu_rects_fill_draw {x, y, w, h, c, a}               -> 6 floats/entry
+---  gpu_circs_fill_draw {x, y, r, c, a}                 -> 5 floats/entry
+---  gpu_tris_fill_draw  {x1, y1, x2, y2, x3, y3, c, a}   -> 8 floats/entry
+---Entries past `count` are ignored; `count` 0 skips the draw. Pack the
+---rows with `string.pack("<f...", ...)` (lua55, chunked) or the FFI float
+---array (LuaJIT), then `gfx.ssbo_write` once per kind per frame.
+---@param ssbo userdata  buffer holding the flattened entries (binding 0)
+---@param count number   entry count (whole number >= 0)
+function gfx.gpu_pxs_draw(ssbo, count) end
+
+---GPU twin of `gfx.lines`: 1px lines with rounded endpoints, GL_LINES —
+---the same primitives raylib's DrawLine submits. See `gfx.gpu_pxs_draw`
+---for the row layout and platform story.
+---@param ssbo userdata
+---@param count number
+function gfx.gpu_lines_draw(ssbo, count) end
+
+---GPU twin of `gfx.rects_fill`: filled rects from the rounded top-left
+---over the rounded (w, h). See `gfx.gpu_pxs_draw`.
+---@param ssbo userdata
+---@param count number
+function gfx.gpu_rects_fill_draw(ssbo, count) end
+
+---GPU twin of `gfx.circs_fill`: a true disc of radius `r` centered on the
+---rounded (x, y) (raylib's CPU circle fans a 36-gon — sub-pixel edge
+---pixels can differ, coverage intent is identical). See
+---`gfx.gpu_pxs_draw`.
+---@param ssbo userdata
+---@param count number
+function gfx.gpu_circs_fill_draw(ssbo, count) end
+
+---GPU twin of `gfx.tris_fill`: filled triangles, verts rounded, winding
+---fixed shader-side so callers pass points in any order. See
+---`gfx.gpu_pxs_draw`.
+---@param ssbo userdata
+---@param count number
+function gfx.gpu_tris_fill_draw(ssbo, count) end
+
+---GPU twin of `gfx.sspr_batch_buf` at rotation 0: one source rect, one
+---tint, `count` destinations from an SSBO of flat (x, y) pairs — one
+---draw call for the whole sprite field. The texture, source-rect UVs
+---(negative `sw`/`sh` flip exactly like the CPU path) and tint resolve
+---through the same palette lookup as the geometric GPU batches. Rotation
+---stays on the CPU path. Requires GL 4.3; see `gfx.gpu_pxs_draw`.
+---@param ssbo userdata   buffer of (x, y) pairs — the `gfx.buffer` layout
+---@param count number    sprite count (whole number >= 0)
+---@param sx number       source rect x
+---@param sy number       source rect y
+---@param sw number       source rect width (negative flips X)
+---@param sh number       source rect height (negative flips Y)
+---@param dw number       destination width
+---@param dh number       destination height
+---@param flip_x boolean
+---@param flip_y boolean
+---@param tint number     palette slot (0 = true white, the identity tint)
+---@param alpha number    0..1 opacity multiplier
+function gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha) end
+
+
+-- ---------------------------------------------------------------------------
+-- GPU image binding (desktop Windows/Linux; see gfx.gpu_caps)
+-- ---------------------------------------------------------------------------
+
+---Binds the root sprite sheet's texture to an image unit so a compute
+---shader can read or write its texels in place (image load/store). The
+---shader declares the image at the matching unit:
+---`layout(rgba8, binding = N) uniform image2D u_img;` — the layout format
+---qualifier must match the texture's GL internal format (the default
+---`"auto"` uses the texture's own recorded format; pass an explicit
+---format name when the driver's auto-mapping is not image-compatible).
+---`access` is "read" (GL_READ_ONLY, the safe default) or "read_write"
+---(the write path). `format` is "auto" (default) or one of the
+---uncompressed raylib pixel-format names: grayscale, gray_alpha, r5g6b5,
+---r8g8b8, r5g5b5a1, r4g4b4a4, r8g8b8a8, r32, r32g32b32, r32g32b32a32,
+---r16, r16g16b16, r16g16b16a16. Up to 8 units (0..7). Bindings persist
+---until `gfx.image_unbind` — unbind when the compute work is done. The
+---engine barriers every dispatch, so compute image writes are visible to
+---later draws (`gfx.spr` / `gfx.img`) and later dispatches without any
+---Lua-side barrier. Requires GL 4.3.
+---@param unit number     image unit 0..7 (whole number)
+---@param access string|nil  "read" (default) | "read_write"
+---@param format string|nil  "auto" (default) | uncompressed format name
+function gfx.sheet_bind(unit, access, format) end
+
+---Binds a named image's texture to an image unit (see `gfx.sheet_bind`
+---for the full contract). Errors when no image is loaded under `name` —
+---unlike `gfx.img`, which silently skips a missing image, a bind cannot
+---silently leave the unit stale.
+---@param name string     image name as loaded into `gfx.img`
+---@param unit number     image unit 0..7 (whole number)
+---@param access string|nil  "read" (default) | "read_write"
+---@param format string|nil  "auto" (default) | uncompressed format name
+function gfx.image_bind(name, unit, access, format) end
+
+---Unbinds an image unit (0..7). Safe to call on an already-unbound unit.
+---@param unit number  image unit 0..7
+function gfx.image_unbind(unit) end

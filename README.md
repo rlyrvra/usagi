@@ -38,6 +38,9 @@ Latest release: **v2.2.6**. [View the changelog.](CHANGELOG.md)
     - [Custom Fonts (`font.png`)](#custom-fonts-fontpng)
     - [Scaling Sprites](#scaling-sprites)
     - [Fill-Buffer Batching](#fill-buffer-batching)
+    - [GPU Compute](#gpu-compute)
+    - [GPU Batch Draws](#gpu-batch-draws)
+    - [GPU Image Binding](#gpu-image-binding)
   - [`input`](#input)
     - [Control Glyphs (Source-Aware)](#control-glyphs-source-aware)
     - [Mouse](#mouse)
@@ -109,6 +112,12 @@ This section describes where the fork stands relative to the official engine; it
   the GPU, draw a million particles in one call (`gfx.compute_dispatch` +
   `gfx.gpu_points_draw`, desktop Windows/Linux; every other target gets the
   same API surface with a documented CPU fallback — see "GPU Compute").
+- **GPU batch draws on desktop.** The engine-syntax twins of the CPU
+  geometric/sprite batches (`gfx.gpu_pxs_draw` & friends, palette slots +
+  alpha + rounding synced): a particle system offloads to the GPU by packing
+  its batch entries into an SSBO — one draw call per primitive kind per
+  frame, with compute-side image binding (`gfx.image_bind`) for GPU-written
+  textures — see "GPU Batch Draws" and "GPU Image Binding".
 
 Bring your own sound effects, sprite editor, and music tools.
 
@@ -414,6 +423,21 @@ gfx.ssbo_size(ssbo)
 gfx.ssbo_unload(ssbo)
 gfx.gpu_points_draw(ssbo, count, size, mode)
 
+--- GPU batch draws (GL 4.3 desktop; the SSBO row is the gfx batch entry flattened)
+
+gfx.gpu_pxs_draw(ssbo, count)
+gfx.gpu_lines_draw(ssbo, count)
+gfx.gpu_rects_fill_draw(ssbo, count)
+gfx.gpu_circs_fill_draw(ssbo, count)
+gfx.gpu_tris_fill_draw(ssbo, count)
+gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha)
+
+--- GPU image binding (GL 4.3 desktop; compute-side image load/store)
+
+gfx.sheet_bind(unit, access, format)
+gfx.image_bind(name, unit, access, format)
+gfx.image_unbind(unit)
+
 -- Palette (PICO-8, 16 colors)
 
 gfx.COLOR_BLACK, gfx.COLOR_DARK_BLUE, gfx.COLOR_DARK_PURPLE, gfx.COLOR_DARK_GREEN
@@ -450,6 +474,7 @@ input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD
 
 -- Input -- touch
 
+input.MAX_TOUCHES
 input.touch_count()
 input.touch(idx)
 input.touch_held(idx)
@@ -1061,9 +1086,86 @@ end
   other `gfx` draw.
 
 Barriers are handled by the engine — every dispatch orders the previous one's
-writes, and draws/readbacks order the latest writes — so there is no
-`glMemoryBarrier` to call from Lua. Colors in the SSBO are plain 0..1 floats
-and bypass the palette; `gpu_points_draw` blends like every other draw.
+writes AND its own writes against everything that reads them later (other
+dispatches, GPU draws, readbacks, and raylib's own texture sampling), so there
+is no `glMemoryBarrier` to call from Lua. Colors in the SSBO are plain 0..1
+floats and bypass the palette; `gpu_points_draw` blends like every other draw.
+
+#### GPU Batch Draws
+
+`gpu_points_draw` is the raw-color output path for compute sims. For
+**engine-syntax** batches — the ones a particle library like dandelion draws
+through — the same vertex-pulling construction ships as a family whose SSBO
+row is the matching CPU batch entry flattened to floats:
+
+| Lua draw | CPU twin | SSBO row (f32, in field order) |
+| --- | --- | --- |
+| `gfx.gpu_pxs_draw(ssbo, count)` | `gfx.pxs` | `x, y, slot, alpha` |
+| `gfx.gpu_lines_draw(ssbo, count)` | `gfx.lines` | `x1, y1, x2, y2, slot, alpha` |
+| `gfx.gpu_rects_fill_draw(ssbo, count)` | `gfx.rects_fill` | `x, y, w, h, slot, alpha` |
+| `gfx.gpu_circs_fill_draw(ssbo, count)` | `gfx.circs_fill` | `x, y, r, slot, alpha` |
+| `gfx.gpu_tris_fill_draw(ssbo, count)` | `gfx.tris_fill` | `x1, y1, x2, y2, x3, y3, slot, alpha` |
+
+The sync contract is the whole point:
+
+- **Colors are palette slots**, resolved through the ACTIVE palette exactly
+  like `gfx.px` / `shape_color`: slot 0 is true white, out-of-range slots are
+  the magenta sentinel, and the trailing alpha (0..1) multiplies the slot's
+  own alpha. Pack `alpha` as 1.0 for opaque.
+- **Geometry matches the CPU calls**: positions round the same way, pixels
+  anchor top-left (a 1x1 quad at the rounded position, not a centered quad),
+  rects cover `[x, x+w)`, circles are true discs of radius `r` (raylib's CPU
+  circle fans a 36-gon, so sub-pixel edge pixels can differ), and filled
+  triangles get the same winding fix, so vertex order is free.
+- **One draw call per kind per frame**: pack the rows (`string.pack` chunks
+  on lua55, an FFI float array on LuaJIT), `gfx.ssbo_write` once, call the
+  draw once. Entries past `count` are ignored; `count` 0 skips everything,
+  including the program build.
+- Requires GL 4.3 like the rest of the GPU surface (the same
+  `gfx.gpu_caps().compute` probe; the CPU batch call is the fallback twin).
+
+`examples/dandelion.lua` is the walk-through: a particle system whose five
+primitive kinds each land as ONE SSBO write + ONE draw call per frame, with
+the CPU batch path drawing the identical staging rows for comparison.
+
+The sprite batch has a GPU twin too — `gfx.gpu_sspr_draw(ssbo, count, sx, sy,
+sw, sh, dw, dh, flip_x, flip_y, tint, alpha)`, the rotation-0 shape of
+`gfx.sspr_batch_buf`: the SSBO holds flat `(x, y)` pairs (the same layout
+`gfx.buffer` uses), the source rect / flips / tint / alpha are per-call args,
+and the whole field draws in one call. Rotation stays on the CPU path.
+
+#### GPU Image Binding
+
+Compute shaders can read and write engine textures in place (image
+load/store — the `rlBindImageTexture` path):
+
+```lua
+gfx.image_bind("feedback", 0, "read_write")  -- unit 0, GL_READ_WRITE
+gfx.compute_dispatch(prog, groups, 1, 1)     -- shader: imageStore(img[0], ...)
+gfx.image_unbind(0)
+```
+
+- `gfx.sheet_bind(unit, access?, format?)` — bind the root sprite sheet's
+  texture to an image unit (0..7).
+- `gfx.image_bind(name, unit, access?, format?)` — bind a named image's
+  texture. Errors when no image is loaded under `name` — unlike `gfx.img`,
+  which silently skips a missing image, a bind cannot silently leave the
+  unit stale.
+- `gfx.image_unbind(unit)` — unbind. Bindings persist until unbound or
+  rebound (bind once, dispatch many times), and the engine's dispatch
+  barriers make the writes visible to later draws (`gfx.spr` / `gfx.img`)
+  and later dispatches with no Lua-side barrier.
+- `access` is `"read"` (GL_READ_ONLY, the safe default) or `"read_write"`
+  (the write path — GL's rlgl wrapper has no write-only mode).
+- `format` is `"auto"` (default — the texture's own recorded format) or an
+  uncompressed raylib pixel-format name (`grayscale`, `gray_alpha`, `r5g6b5`,
+  `r8g8b8`, `r5g5b5a1`, `r4g4b4a4`, `r8g8b8a8`, `r32`, `r32g32b32`,
+  `r32g32b32a32`, `r16`, `r16g16b16`, `r16g16b16a16`). The shader's image
+  declaration must match: `layout(rgba8, binding = 0) uniform image2D u_img;`
+  binds against `r8g8b8a8`. Compressed formats have no image-unit mapping and
+  are rejected.
+
+Requires GL 4.3, like every other GPU call.
 
 ### `input`
 
@@ -1150,11 +1252,30 @@ through the normal `input.pressed` / `held` / `released` API.
 
 For raw touch reads (multi-touch, custom UI):
 
-- `input.touch_count()` — number of active touches this frame.
-- `input.touch(idx)` — `x, y` of touch `idx` in game-space pixels.
-- `input.touch_held(idx)` — true while the touch is down.
-- `input.touch_pressed(idx)` — true the frame the touch began.
-- `input.touch_released(idx)` — true the frame the touch ended.
+- `input.MAX_TOUCHES` — 8, the number of finger slots the engine tracks
+  (raylib's `MAX_TOUCH_POINTS`); slots are 1-based.
+- `input.touch_count()` — number of fingers currently down this frame.
+- `input.touch(idx)` — `x, y` of the finger in slot `idx` in game-space
+  pixels, or `nil, nil` when that slot is empty. Slots can gap:
+  `input.touch(1)` and `input.touch(3)` may be live while
+  `input.touch(2)` is `nil`, so loop `1..input.MAX_TOUCHES` and guard on
+  the result rather than indexing by `touch_count()`.
+- `input.touch_held(idx)` — true while that finger stays down.
+- `input.touch_pressed(idx)` — true only on the frame the finger lands.
+- `input.touch_released(idx)` — true only on the frame the finger lifts;
+  `input.touch(idx)` still reports the finger's last position on that
+  frame, so a release handler can act at the exact spot.
+
+Finger slots are stable. The engine tracks fingers by their per-finger id
+(raylib's `GetTouchPointId`), never by raylib's raw slot array, which
+renumbers whenever a finger lifts — so a grabbed object keeps following
+the finger that grabbed it. A new finger takes the lowest free slot; a
+slot frees on the frame after its release, so it never flips from one
+finger to another mid-frame. Indices outside `1..input.MAX_TOUCHES`
+(including `0`) read as no touch (`nil` / `false`), the same way an
+unknown action reads false, and on non-touch devices (desktop) every
+touch read simply reports none without erroring. Taps that start and end
+between two frames are missed; that is inherent to per-frame sampling.
 
 #### Direct Keyboard (If You Really Need It)
 
@@ -2029,6 +2150,7 @@ Usagi is built with [Rust](https://rust-lang.org/).
 - [Brett Chalupa](https://github.com/brettchalupa) — Author of the Usagi Engine.
 - [Official Usagi Engine](https://github.com/brettchalupa/usagi) — Alignments
   from this fork come from the Official Usagi Engine.
+- [dandelion.lua](github.com/spad4/dandelion) — A similar fork is being maintained here. [examples/dandelion](examples/dandelion.lua)
 - [Usagi Engine Discord Community](https://usagiengine.com/discord) — Features
   and other helpful discussions are done here.
 

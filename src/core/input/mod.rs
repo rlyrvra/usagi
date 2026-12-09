@@ -1,4 +1,4 @@
-//! core/input/mod.rs (v4.7)
+//! core/input/mod.rs (v4.8)
 //!
 //! Abstract input actions. Lua references actions by integer ID (`input.LEFT`);
 //! each action is a union over keyboard keys, gamepad buttons, and analog-stick
@@ -58,13 +58,8 @@ pub use mouse::{
 };
 pub use source::InputSource;
 pub use state::{SampleConfig, SampleContext, VirtualActions};
-pub use touch::TouchEdgeTracker;
+pub use touch::{FingerTracker, MAX_TOUCHES, RawTouch, TouchSlot};
 pub use touch_overlay::TouchOverlay;
-
-/// Maximum simultaneous touch points polled per frame. Matches raylib's
-/// `MAX_TOUCH_POINTS` on shipped platforms. Fits in a u32 bitmask with
-/// headroom; widen to 16 if a future raylib build supports it.
-pub const MAX_TOUCHES: usize = 10;
 
 /// Analog-stick deadzone. Values within +/- this count as centered.
 const STICK_DEADZONE: f32 = 0.3;
@@ -284,17 +279,18 @@ pub struct InputState {
     /// stay stable. `None` until any pad has fired this session.
     last_pad: Option<i32>,
     gamepad_family: GamepadFamily,
-    /// Number of touch points active this frame, in `0..=MAX_TOUCHES`.
+    /// Number of fingers currently held, in `0..=MAX_TOUCHES`.
     touch_count: u32,
-    /// Game-space coords per touch point, indexed by raylib's `GetTouchPosition`
-    /// index. Slots at and above `touch_count` stay `(0, 0)` and are not
-    /// meaningful; Lua accessors guard on `touch_count` before reading.
+    /// Game-space coords per finger slot, indexed by slot - 1 (the Lua
+    /// accessors take the 1-based slot). A slot is filled on its press frame
+    /// and stays filled through its release frame with the last position
+    /// the finger had; empty slots stay `(0, 0)`.
     touch_positions: [(i32, i32); MAX_TOUCHES],
-    /// Bitmask: bit i = touch i held this frame.
+    /// Bitmask: bit i = finger slot i + 1 held this frame.
     touch_held: u32,
-    /// Bitmask: bit i = touch i went down this frame (edge against previous).
+    /// Bitmask: bit i = finger slot i + 1 went down this frame.
     touch_pressed: u32,
-    /// Bitmask: bit i = touch i went up this frame (edge against previous).
+    /// Bitmask: bit i = finger slot i + 1 lifted this frame.
     touch_released: u32,
 }
 

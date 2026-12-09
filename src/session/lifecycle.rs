@@ -286,7 +286,7 @@ impl Session {
 
         let input_bridge = InputBridge::new();
         let mut axis_edges = input::AxisEdgeTracker::new();
-        let mut touch_edges = input::TouchEdgeTracker::new();
+        let mut touch_tracker = input::FingerTracker::new();
         // Seed so `_init` reads real values, not zeroed defaults.
         input_bridge.state.set(input::InputState::sample(
             &rl,
@@ -300,7 +300,7 @@ impl Session {
                 keymap: &keymap,
                 pad_map: &pad_map,
                 axes: &axis_edges,
-                prev_touch: &touch_edges,
+                touch: &mut touch_tracker,
                 virtual_actions: input::VirtualActions::default(),
                 prior_source: input::InputSource::default(),
                 prior_pad: None,
@@ -308,7 +308,6 @@ impl Session {
         ));
         // So frame 1 edge-detects against frame 0, not zeros.
         axis_edges.snapshot(&rl);
-        touch_edges.snapshot(0);
 
         let game_id = resolved_game_id;
         let audio: Option<&'static RaylibAudio> = RaylibAudio::init_audio_device()
@@ -444,7 +443,7 @@ impl Session {
             input_bridge,
             gamepad_probe: input::GamepadProbe::new(),
             axis_edges,
-            touch_edges,
+            touch_tracker,
             touch_overlay,
             input_swallow: input::InputSwallow::new(),
             focus_paused: false,

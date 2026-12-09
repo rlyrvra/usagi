@@ -293,6 +293,12 @@ The resulting contract, which any future GPU work must keep:
   checked for `None` before use — they are NULL until the context loads them.
 - Lua handles (`GpuProgram`, `Ssbo`) are GC-unloaded userdatas; an explicit
   `*_unload` zeroes the id so a later GC drop never double-deletes.
+- The stock batch programs bake the ACTIVE palette into a generated `u_pal[N]`
+  uniform array (N = palette size at first draw, capped at 224 — the GL 4.3
+  uniform-vector minimum; a longer palette errors with the CPU fallback
+  named). If the palette-loading story ever becomes runtime-swappable, the
+  bake-at-build assumption in `build_stock_program` must be revisited — the
+  `palette_f32` snapshot and the one-time upload are its only coupling.
 
 ### Verifying compute headlessly (no GPU required)
 
@@ -315,6 +321,22 @@ output on Mesa 25 (llvmpipe, GL 4.5 core): `GPU-SMOKE backend=gl43 gl=4.5
 compute=true count=100000 compute_moved=true rasterized=true` then `PASS`. Run
 it after any change to `gpu.rs`, the fork's GL version logic, or the
 points-draw shaders.
+
+The stock batch draw family has its own smoke, exercising the six stock
+programs (palette lookup, vertex pulling, the sprite sampler) without any
+compute shader:
+
+```sh
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+  USAGI_DANDELION_SMOKE=1 \
+  ./target/debug/usagi run examples/dandelion.lua
+```
+
+It prints `DANDELION-SMOKE ... alive=<n> lit=<n>` then `DANDELION-SMOKE PASS`
+or `FAIL`. Run it after any change to the batch draw shaders, the palette
+prelude, or `build_stock_program`. `examples/bunnymark` exercises
+`gpu_sspr_draw` interactively (BTN3 flips CPU/GPU drawing — flip it under
+llvmpipe once to see both paths rasterize).
 
 ## Testing the Web Build Locally
 

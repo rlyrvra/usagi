@@ -173,7 +173,7 @@ impl Session {
                 keymap: &self.keymap,
                 pad_map: &self.pad_map,
                 axes: &self.axis_edges,
-                prev_touch: &self.touch_edges,
+                touch: &mut self.touch_tracker,
                 virtual_actions,
                 prior_source: prior_state.last_source(),
                 prior_pad: prior_state.last_pad(),
@@ -185,7 +185,6 @@ impl Session {
         self.input_bridge.state.set(sampled);
         // After this frame's pressed/released reads.
         self.axis_edges.snapshot(&self.rl);
-        self.touch_edges.snapshot(sampled.touch_held_mask());
         // Deferred from Lua; applied while `&mut rl` is free of the RT borrow.
         if let Some(visible) = self.input_bridge.pending_cursor.take() {
             input::set_mouse_visible(&mut self.rl, visible);
