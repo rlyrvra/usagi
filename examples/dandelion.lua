@@ -36,8 +36,13 @@
 --
 -- USAGI_DANDELION_SMOKE=1 turns the demo into a headless self-test: frames
 -- 1..20 run the default (GPU) backend, frames 21..40 run the CPU batch path
--- on the same staging rows — the sync proof. It asserts particles are alive
--- and BOTH backends rasterized (gfx.get_px scans), prints DANDELION-SMOKE
+-- on the same staging rows — the sync proof. It asserts particles are alive,
+-- BOTH backends rasterized (gfx.get_px scans) and the LINES family
+-- specifically rasterized on both legs — the generic non-black scan cannot
+-- catch a family that draws nothing (one silent family just means fewer lit
+-- pixels, still way over the threshold), so the line leg counts pixels in
+-- the line streaks' palette blue (41,173,255 at full alpha, dimmer as they
+-- fade) that no other species or HUD color produces. Prints DANDELION-SMOKE
 -- lines, and quits. Used by DEVELOPING.md's xvfb + llvmpipe recipe; harmless
 -- otherwise.
 
@@ -85,6 +90,7 @@ local smoke = {
   active = os.getenv("USAGI_DANDELION_SMOKE") == "1",
   done = false,
   lit_gpu = nil,
+  lines_gpu = nil,
 }
 
 local spawn_acc = 0
@@ -135,6 +141,25 @@ local function smoke_lit()
     for xx = 0, usagi.GAME_W - 1, 3 do
       local r, gg = gfx.get_px(xx, yy)
       if r and not (r == 0 and gg == 0) then
+        lit = lit + 1
+      end
+    end
+  end
+  return lit
+end
+
+-- The line-family probe: counts pixels in the streak color's blue (the
+-- pico-8 palette blue (41,173,255) scaled by the alpha fade). Only the
+-- line species draws blue; the HUD (white/gray/green/orange), the other
+-- species, and the dark-blue indigo (29,43,83 — blue channel 83 < 90) all
+-- fail the test, so a positive count is lines, and only lines. A scan
+-- stride of 2 keeps a 1px line catchable without scanning every pixel.
+local function smoke_lines()
+  local lit = 0
+  for yy = 0, usagi.GAME_H - 1, 2 do
+    for xx = 0, usagi.GAME_W - 1, 2 do
+      local r, gg, bb = gfx.get_px(xx, yy)
+      if bb and bb >= 90 and bb > r * 1.8 and bb > gg then
         lit = lit + 1
       end
     end
@@ -371,21 +396,29 @@ function _update(dt)
     gfx.get_px(0, 0) -- latch the snapshot early, mirroring gpu_particles
     if smoke.frames == 20 and gpu_ok and gpu_on then
       smoke.lit_gpu = smoke_lit()
+      smoke.lines_gpu = smoke_lines()
       gpu_on = false
       backend = "CPU"
     end
     if smoke.frames >= 40 then
       smoke.done = true
       local lit_cpu = smoke_lit()
+      local lines_cpu = smoke_lines()
       local ok_alive = alive > 100
       local ok_cpu = lit_cpu > 50
       local ok_gpu = (not gpu_ok) or (smoke.lit_gpu or 0) > 50
+      -- The lines probe: the CPU leg must always draw its streaks, and the
+      -- GPU leg must match (this is the regression gate for the family that
+      -- used to rasterize nothing).
+      local ok_lines = lines_cpu > 10
+        and ((not gpu_ok) or (smoke.lines_gpu or 0) > 10)
       print(string.format(
-        "DANDELION-SMOKE backend=%s gl=%s compute=%s alive=%d lit_gpu=%s lit_cpu=%d rate=%d",
+        "DANDELION-SMOKE backend=%s gl=%s compute=%s alive=%d lit_gpu=%s lit_cpu=%d lines_gpu=%s lines_cpu=%d rate=%d",
         caps.backend, caps.gl or "nil", tostring(caps.compute), alive,
         smoke.lit_gpu and tostring(smoke.lit_gpu) or "n/a", lit_cpu,
+        smoke.lines_gpu and tostring(smoke.lines_gpu) or "n/a", lines_cpu,
         RATES[rate_idx]))
-      if ok_alive and ok_cpu and ok_gpu then
+      if ok_alive and ok_cpu and ok_gpu and ok_lines then
         print("DANDELION-SMOKE PASS")
       else
         print("DANDELION-SMOKE FAIL")

@@ -178,6 +178,19 @@ mod gl {
             Option<unsafe extern "C" fn(pname: i32, data: *mut i32)>;
         pub(super) static glad_glGetIntegeri_v:
             Option<unsafe extern "C" fn(pname: u32, index: u32, data: *mut i32)>;
+
+        // glDrawArraysInstanced with an EXPLICIT primitive mode (GL 3.3 core,
+        // so the same glad loader populates it on the 4.3 context
+        // has_compute requires). rlgl's rlDrawVertexArrayInstanced hardcodes
+        // GL_TRIANGLES, which cannot draw the Lines family: 2 vertices per
+        // instance never form a triangle, so GL rasterizes nothing (the
+        // v2.3.0 bug where gfx.gpu_lines_draw silently drew zero lines while
+        // every 3/6-vertex family worked). raylib's own batch renderer draws
+        // RL_LINES records with glDrawArrays(GL_LINES, ...) — rlgl.h
+        // rlDrawRenderBatchActive — so this is the primitive DrawLine's
+        // immediate-mode path produces, and the CPU/GPU rasterization match.
+        pub(super) static glad_glDrawArraysInstanced:
+            Option<unsafe extern "C" fn(mode: u32, first: i32, count: i32, instances: i32)>;
     }
 }
 
@@ -247,6 +260,10 @@ mod consts {
     pub(super) const RL_UNIFORM_INT: i32 = 4;
     /// `RL_FLOAT` — the corner attribute's component type.
     pub(super) const RL_FLOAT: i32 = 0x1406;
+    /// `GL_LINES` — the Lines family's primitive (0x0001), the mode
+    /// rlgl's RL_LINES batches draw with and DrawLine emits. Kept next to
+    /// the glad symbol that needs it (see the extern-block comment).
+    pub(super) const GL_LINES: u32 = 0x0001;
     /// `GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
     /// GL_TEXTURE_FETCH_BARRIER_BIT` — orders every compute-side write (SSBO
     /// stores AND image stores) against every later consumer this frame: SSBO
@@ -265,7 +282,7 @@ mod consts {
 }
 #[cfg(has_compute)]
 use consts::{
-    GL_COMPUTE_SHADER, GL_MAJOR_VERSION, GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
+    GL_COMPUTE_SHADER, GL_LINES, GL_MAJOR_VERSION, GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
     GL_MAX_COMPUTE_WORK_GROUP_SIZE, GL_MINOR_VERSION, GL_SHADER_IMAGE_ACCESS_BARRIER_BIT,
     GL_SHADER_STORAGE_BARRIER_BIT, GL_TEXTURE_FETCH_BARRIER_BIT, RL_FLOAT, RL_UNIFORM_INT,
 };
@@ -375,12 +392,15 @@ fn finish_caps(caps: Caps) -> Caps {
 /// actually provides it. On the stub targets this is compile-time false; on
 /// desktop it is the glad pointer check (belt and braces — a GL 4.3 context
 /// loads them, but the check costs nothing and keeps a GL33 desktop build
-/// from dispatching into nothing).
+/// from dispatching into nothing). glDrawArraysInstanced is part of the same
+/// check because the GPU batch family draws through it (the explicit-mode
+/// call the Lines family needs); a context that cannot instance-draw cannot
+/// run the GPU surface either.
 #[cfg(has_compute)]
 fn compute_available_raw() -> bool {
     // SAFETY: reading a C-exported data symbol; valid for the process
     // lifetime (the statically linked raylib defines it).
-    unsafe { gl::glad_glDispatchCompute.is_some() }
+    unsafe { gl::glad_glDispatchCompute.is_some() && gl::glad_glDrawArraysInstanced.is_some() }
 }
 
 #[cfg(not(has_compute))]
@@ -1803,7 +1823,21 @@ fn draw_batch(family: &Family, st: &StockState, ssbo: u32, count: usize, spr: Sp
             gl::rlActiveTextureSlot(0);
             gl::rlEnableTexture(spr.tex_id);
         }
-        gl::rlDrawVertexArrayInstanced(0, verts, count as i32);
+        if family_matches(family, Family::Lines) {
+            // One GL_LINES segment per 2-vertex instance — the primitive
+            // DrawLine emits. rlDrawVertexArrayInstanced cannot be used
+            // here: it hardcodes GL_TRIANGLES, and 2 vertices never form a
+            // triangle, so GL rasterizes nothing (the v2.3.0 bug that drew
+            // zero lines). The glad symbol is guaranteed Some by the probe
+            // (compute_available_raw checks it; every caller passed
+            // require_compute), so the None arm is unreachable on a live
+            // context.
+            if let Some(draw) = gl::glad_glDrawArraysInstanced {
+                draw(GL_LINES, 0, verts, count as i32);
+            }
+        } else {
+            gl::rlDrawVertexArrayInstanced(0, verts, count as i32);
+        }
         if family_matches(family, Family::Sprs) {
             gl::rlSetTexture(0);
         }
