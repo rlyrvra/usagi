@@ -174,6 +174,11 @@ mod gl {
         // otherwise, which the probe treats as "no compute".
         pub(super) static glad_glDispatchCompute: Option<unsafe extern "C" fn(u32, u32, u32)>;
         pub(super) static glad_glMemoryBarrier: Option<unsafe extern "C" fn(barriers: u32)>;
+        /// GL 1.0 core, so present on every context glad loads. Used to
+        /// attribute uniform-setting failures to the exact call (see
+        /// set_compute_uniform) instead of leaving GL_INVALID_OPERATION
+        /// pending and silently drawing nothing.
+        pub(super) static glad_glGetError: Option<unsafe extern "C" fn() -> u32>;
         pub(super) static glad_glGetIntegerv:
             Option<unsafe extern "C" fn(pname: i32, data: *mut i32)>;
         pub(super) static glad_glGetIntegeri_v:
@@ -1074,7 +1079,28 @@ fn set_compute_uniform(program: u32, name: &str, kind: i32, vals: [f32; 4]) -> R
             ));
         }
         gl::rlEnableShader(program);
+        // GL errors are sticky: drain the flag before the set so the check
+        // after it attributes the error to THIS call. A mismatched glUniform*
+        // type — a float driven onto an `int` uniform, the classic silent
+        // trap — raises GL_INVALID_OPERATION here, and without the check the
+        // dispatch (and every later one) fails with 0x502 while the game
+        // sees nothing.
+        if let Some(get_error) = gl::glad_glGetError {
+            let _ = get_error();
+        }
         gl::rlSetUniform(loc, vals.as_ptr().cast(), kind, 1);
+        if let Some(get_error) = gl::glad_glGetError {
+            let e = get_error();
+            if e != 0 {
+                gl::rlEnableShader(gl::rlGetShaderIdDefault());
+                return Err(format!(
+                    "gfx.compute_uniform: GL error 0x{e:X} while setting uniform \"{name}\" \
+                     (most often a type mismatch: the Lua surface sends floats, so the \
+                     shader must declare float/vecN uniforms — an int/ivecN uniform \
+                     rejects them)"
+                ));
+            }
+        }
         gl::rlEnableShader(gl::rlGetShaderIdDefault());
     }
     Ok(())
