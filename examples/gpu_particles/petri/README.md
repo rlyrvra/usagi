@@ -43,7 +43,7 @@ result.
 ## What becomes POSSIBLE once the GPU_IMPROVEMENTS.md plans land
 
 The demo is deliberately only built from what v2.3.0 ships. The plans in
-`docs/GPU_IMPROVEMENTS.md` (this repo's roadmap for the GPU surface) unlock
+`GPU_IMPROVEMENTS.md` (the fork's roadmap for the GPU surface) unlock
 the next tiers:
 
 - **Screen-bound compute post-processing** (`bind the render target` plan):

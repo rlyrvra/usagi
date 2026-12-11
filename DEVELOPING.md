@@ -332,11 +332,28 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   ./target/debug/usagi run examples/dandelion.lua
 ```
 
-It prints `DANDELION-SMOKE ... alive=<n> lit=<n>` then `DANDELION-SMOKE PASS`
-or `FAIL`. Run it after any change to the batch draw shaders, the palette
-prelude, or `build_stock_program`. `examples/bunnymark` exercises
-`gpu_sspr_draw` interactively (BTN3 flips CPU/GPU drawing — flip it under
-llvmpipe once to see both paths rasterize).
+It prints `DANDELION-SMOKE ... alive=<n> lit_gpu=<n> lit_cpu=<n>
+lines_gpu=<n> lines_cpu=<n>` then `DANDELION-SMOKE PASS` or `FAIL`. The
+smoke gates the lines family specifically (a palette-blue pixel probe —
+the generic non-black scan cannot catch one silent family among six). Run
+it after any change to the batch draw shaders, the palette prelude, or
+`build_stock_program`. `examples/bunnymark` exercises `gpu_sspr_draw`
+interactively (BTN3 flips CPU/GPU drawing — flip it under llvmpipe once to
+see both paths rasterize).
+
+The image-binding path (compute imageStore into a live engine texture) has
+its own smoke: `examples/gpu_particles/petri` drives a Gray-Scott reaction
+grid through SSBO ping-pong and presents through `gfx.image_bind` +
+`gfx.img`:
+
+```sh
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+  USAGI_PETRI_SMOKE=1 \
+  ./target/debug/usagi run examples/gpu_particles/petri
+```
+
+It prints `PETRI-SMOKE ...` then `PASS` / `FAIL`. Run it after any change
+to the dispatch barrier protocol, image binding, or the named-image upload.
 
 ## Testing the Web Build Locally
 
