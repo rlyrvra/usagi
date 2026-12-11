@@ -521,9 +521,9 @@ local function run_update_probes()
     return true, ("%d,%d"):format(x, y)
   end)
   probe("upd", "input.touch_held/pressed/released", function()
-    if input.touch_held(0) == nil then return false end
-    if input.touch_pressed(0) == nil then return false end
-    if input.touch_released(0) == nil then return false end
+    if input.touch_held(1) == nil then return false end
+    if input.touch_pressed(1) == nil then return false end
+    if input.touch_released(1) == nil then return false end
     return true
   end)
 
@@ -887,7 +887,7 @@ function _update(dt)
     end
   end
   -- BTN1 / tap flips pages after the suite has run.
-  if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(0)) then
+  if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(1)) then
     State.page = State.page + 1
   end
 end

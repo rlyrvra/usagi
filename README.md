@@ -649,7 +649,7 @@ Key meanings, briefly:
 - `pixel_perfect` — integer-only scaling (`true`) vs fill-with-aspect (`false`).
 - `screen_fit` — how the game fills the window: `letterbox`, `stretch`, `cover`.
 - `screen_orientation` — Android screen orientation (`portrait` / `landscape`).
-- `pause_menu` — the built-in pause overlay; `false` hands Esc/P/Enter/Start
+- `pause_menu` — the built-in pause overlay; `false` hands Esc/BKSPC/Enter/Start
   back to the game.
 - `pause_on_focus_lost` — auto-pause when the window loses focus.
 - `initial_fullscreen` — fullscreen on first launch; the player's saved
