@@ -679,6 +679,9 @@ function gfx.img_sspr_batch_buf(name, buf, count, sx, sy, sw, sh, dw, dh,
 ---@field compute boolean          true when the compute pipeline is usable
 ---@field compute_invocations integer|nil  GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS
 ---@field compute_group integer[]|nil      GL_MAX_COMPUTE_WORK_GROUP_SIZE per axis
+---@field particles boolean                true when the shader particle pool
+---                                        is usable (desktop GL 3.3+; see
+---                                        `gfx.gpu_part_init`)
 ---@return Usagi.GpuCaps
 function gfx.gpu_caps() end
 
@@ -906,3 +909,84 @@ function gfx.image_bind(name, unit, access, format) end
 ---Unbinds an image unit (0..7). Safe to call on an already-unbound unit.
 ---@param unit number  image unit 0..7
 function gfx.image_unbind(unit) end
+
+
+-- ---------------------------------------------------------------------------
+-- GPU particle pool (desktop GL 3.3+; see gfx.gpu_caps().particles)
+-- ---------------------------------------------------------------------------
+
+---A spawn-and-forget particle pool whose simulation runs in the VERTEX
+---SHADER, so every desktop GL 3.3+ context gets GPU particles — including
+---macOS — with no compute requirement and no per-frame CPU or Lua work
+---after spawn. Motion is closed-form kinematics baked at spawn time:
+---position = start + velocity + acceleration integrated analytically with
+---linear drag, and size / rotation / palette-color mix / alpha all lerp on
+---the normalized age. One `gfx.gpu_part_draw` call issues ONE instanced
+---draw for the whole pool; dead particles collapse in the shader.
+---On GL 4.3 builds (gfx.gpu_caps().compute) the compute layer adds up to 8
+---attractor force fields, integrated per frame on the GPU and added to the
+---closed-form base as an additive displacement. On Android/web/gles the
+---whole surface raises catchable errors and `particles` is false — degrade
+---with the CPU fallback (dandelion.lua, gfx.pxs).
+---Example: `examples/dandelion_gpu`.
+---@param cap integer  pool size 1..=100000 (whole number; draw cost scales
+---                    with the cap, not the alive count)
+---@return boolean ok
+function gfx.gpu_part_init(cap) end
+
+---Spawns particles from spec table(s) and returns the count accepted. Pass
+---one spec or an array of specs; a completely empty table errors (the
+---classic "empty particle list" bug). A batch larger than the pool errors
+---instead of overwriting itself; when the pool is FULL the ring overwrites
+---the oldest slot (dandelion "evict_oldest"). Spec fields (all optional,
+---numbers unless noted; color slots follow gfx.px — 0 is COLOR_TRUE_WHITE):
+---  x, y          start position (0, 0)
+---  vx, vy        initial velocity px/s (0)
+---  ax, ay        acceleration px/s^2 (0) — gravity, pull
+---  drag          linear drag 1/s, 0 = none; solved analytically (0)
+---  life          seconds > 0 (1)
+---  size, size_end  px across, lerped over life (3, size)
+---  rot, rot_end  radians, lerped over life (0, rot) — squares show it
+---  color, color_end  palette slots mixed over life (0, color)
+---  alpha, alpha_end  0..1, lerped over life (1, alpha)
+---  shape         "square" | "disc" | "ring" | "spark" ("square")
+---  ring_w        ring stroke px, min 1 (1)
+---  flicker       0..1 alpha sparkle per particle (0)
+---"spark" stretches along the CURRENT velocity (hot core cooling out);
+---motion must be expressible as (vx, vy, ax, ay, drag) — per-frame chunk
+---wiggle stays in CPU systems like dandelion.lua.
+---@param specs table  one spec or an array of specs
+---@return integer count
+function gfx.gpu_part_spawn(specs) end
+
+---Number of particles whose life has not expired. Counts the pool's CPU
+---mirror; call it when you need the number, not every frame.
+---@return integer alive
+function gfx.gpu_part_count() end
+
+---Kills every particle immediately (slots keep their ring cursor) and
+---clears the attractor displacement state. Attractors themselves stay —
+---use `gfx.gpu_part_attractor_clear` for those.
+function gfx.gpu_part_clear() end
+
+---Draws the whole pool as ONE instanced call inside `_draw`, like every
+---other gfx draw. Painter's order is yours: call it where your layering
+---wants the particles. On GL 4.3 builds this also advances the attractor
+---simulation (one dispatch when attractors are active, barriers included).
+function gfx.gpu_part_draw() end
+
+---Adds one attractor force field and returns the active count. Positive
+---`strength` attracts, negative repels; `radius` 0 means infinite range,
+---otherwise the force falls off linearly to zero at the radius edge.
+---Requires the compute layer (gfx.gpu_caps().compute); errors naming the
+---backend without it. At most 8 fields at once.
+---@param x number         field center x (game-space px)
+---@param y number         field center y
+---@param strength number  px/s^2 at the center, signed
+---@param radius number    falloff radius, 0 = infinite
+---@return integer active
+function gfx.gpu_part_attractor(x, y, strength, radius) end
+
+---Removes every attractor field. Particles keep their accumulated
+---displacement; the state decays as the particles expire.
+function gfx.gpu_part_attractor_clear() end

@@ -1,0 +1,34 @@
+[
+  {
+    "name": "hit_impact",
+    "particles": [
+      { "name": "ring_pulse" },
+      { "name": "spark_cone", "count": 16 },
+      { "name": "dust", "count": 6, "delay": 0.03 }
+    ]
+  },
+  {
+    "name": "explosion",
+    "particles": [
+      { "name": "ring_pulse", "overrides": { "scale": 1.6 } },
+      { "name": "spark", "count": 40, "overrides": { "scale": 1.3 } },
+      { "name": "debris", "count": 100 },
+      { "name": "smoke_puff", "count": 14, "delay": 0.08, "over": 0.4 }
+    ]
+  },
+  {
+    "name": "campfire",
+    "particles": [
+      { "name": "ember", "count": 24, "over": 4.0 },
+      { "name": "smoke_puff", "count": 8, "over": 4.0, "delay": 0.2 }
+    ]
+  },
+  {
+    "name": "level_up",
+    "particles": [
+      { "name": "confetti", "count": 40 },
+      { "name": "twinkle", "count": 6, "delay": 0.1 },
+      { "name": "ring_pulse", "overrides": { "scale": 1.2 } }
+    ]
+  }
+]

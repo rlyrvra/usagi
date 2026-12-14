@@ -355,6 +355,34 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
 It prints `PETRI-SMOKE ...` then `PASS` / `FAIL`. Run it after any change
 to the dispatch barrier protocol, image binding, or the named-image upload.
 
+The shader particle pool has its own smoke, exercising BOTH draw-shader
+variants and the attractor compute layer:
+
+```sh
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+  USAGI_GPUPART_SMOKE=1 \
+  ./target/debug/usagi run examples/dandelion_gpu
+# second run: the exact GLSL 330 base draw shader (the macOS GL 3.3 variant);
+# the displacement phases skip because the 430 draw shader is what reads them
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+  USAGI_GPUPART_SMOKE=1 USAGI_GPUPART_150=1 \
+  ./target/debug/usagi run examples/dandelion_gpu
+```
+
+It prints `GPUPART-SMOKE ... spawn= shapes= decay= ring_guard= attractor=`
+then `PASS` / `FAIL`. The phases assert the spawn contract, the raster (a
+`gfx.get_px` scan across all three burn-in shapes), the zero-bookkeeping
+life decay, the over-batch guard, and — on compute builds — that a repeller
+actually displaces a cluster (annulus lit-pixel counts, control vs. field).
+Run both after any change to `particles.rs`. NOTE: use `run`, not `dev` —
+on sandbox/overlay filesystems the notify watcher fires every frame and a
+reload wipes the smoke's Lua state mid-test.
+
+The pool compiles the GL body only on desktop targets; Android (GLES2),
+web, and the `gles` build take the stub path — `cargo check --target
+aarch64-linux-android` is the compile gate for those (with the NDK on
+`PATH`).
+
 ## Testing the Web Build Locally
 
 `usagi export --target web` normally fetches a runtime template from the

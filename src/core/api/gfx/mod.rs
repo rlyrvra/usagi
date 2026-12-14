@@ -28,6 +28,7 @@ use std::rc::Rc;
 mod buffer;
 mod draw;
 mod gpu;
+pub(crate) mod particles;
 mod query;
 mod rlgl;
 mod shape;
@@ -47,6 +48,11 @@ pub(crate) struct GfxCtx<'a> {
     pub thread: &'a RaylibThread,
     pub font: &'static Font,
     pub sprite_size: i32,
+    /// The engine clock (the `usagi.elapsed` source, updated once per frame
+    /// before `_update`). The shader particle pool stamps spawn births and
+    /// drive times from it — one home for the fact, read-only everywhere
+    /// else.
+    pub clock: &'a Rc<Cell<f64>>,
 }
 
 /// Registers the whole `gfx` surface. Each concern owns its own closures.
@@ -62,6 +68,10 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // identical Lua surface on every target, GPU work itself is desktop
     // Windows/Linux only (GL 4.3).
     gpu::register(lua, gfx_tbl, ctx)?;
+    // Shader particle pool (see particles.rs for the platform story):
+    // desktop GL 3.3+ gets the vertex-shader simulation, has_compute adds
+    // the attractor layer, stub targets degrade via catchable errors.
+    particles::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
     Ok(())
 }

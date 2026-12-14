@@ -1,0 +1,161 @@
+{
+  "pools": [
+    { "name": "ground_discs", "render": "discs",   "capacity": 1024 },
+    { "name": "ground_rings", "render": "rings",   "capacity": 4096 },
+    { "name": "sparks",       "render": "streaks", "capacity": 8192 },
+    { "name": "flares",       "render": "circles", "capacity": 8192 },
+    { "name": "debris",       "render": "squares", "capacity": 2048, "shadows": true },
+    { "name": "motes",        "render": "points",  "capacity": 4096, "point_size": 2, "point_mode": 1 }
+  ],
+
+  "effects": [
+
+    { "name": "flame", "group": "flares", "shape": "circle", "radius": 5,
+      "life": [0.5, 0.9], "speed": [0, 6], "vz": [40, 80],
+      "turbulence": 25, "turb_scale": 0.05, "size": [4.5, 0.5], "alpha": [1, 1],
+      "colors": ["YELLOW", "ORANGE", "RED", "DARK_PURPLE"], "rate": 70, "duration": 4 },
+    { "name": "fire_spark", "group": "sparks", "shape": "circle", "radius": 6,
+      "life": [0.6, 1.1], "speed": [5, 25], "vz": [70, 140], "gravity_z": 220, "bounce": 0.3,
+      "streak": 0.05, "alpha": [1, 0], "colors": ["YELLOW", "ORANGE"], "rate": 14, "duration": 4 },
+    { "name": "fire_glow", "group": "ground_discs", "life": 4, "size": [26, 26],
+      "alpha": [0, 0.5], "curve": "pulse", "colors": ["RED"] },
+    { "name": "fire_wall", "composite": [
+      { "effect": "flame", "dx": -36 }, { "effect": "flame", "dx": -24 }, { "effect": "flame", "dx": -12 },
+      { "effect": "flame" }, { "effect": "flame", "dx": 12 }, { "effect": "flame", "dx": 24 },
+      { "effect": "flame", "dx": 36 },
+      { "effect": "fire_spark", "dx": -24 }, { "effect": "fire_spark" }, { "effect": "fire_spark", "dx": 24 },
+      { "effect": "fire_glow", "dx": -30 }, { "effect": "fire_glow" }, { "effect": "fire_glow", "dx": 30 }
+    ] },
+
+    { "name": "meteor_core", "group": "flares", "z": [340, 340], "gravity_z": 540, "life": 1.25,
+      "size": [8, 8], "alpha": [1, 1], "colors": ["WHITE"],
+      "ground": "kill", "child": "shock_ring", "child_count": 1 },
+    { "name": "meteor_fall", "group": "sparks", "z": [340, 340], "gravity_z": 540, "life": 1.25,
+      "streak": 0.1, "alpha": [1, 1], "colors": ["WHITE", "YELLOW", "ORANGE", "RED"],
+      "ground": "kill", "child": "meteor_debris", "child_count": 14 },
+    { "name": "shock_ring", "group": "ground_rings", "life": 0.6, "size": [3, 70],
+      "alpha": [1, 0], "curve": "out", "colors": ["WHITE", "YELLOW", "ORANGE"] },
+    { "name": "meteor_debris", "group": "debris", "life": [1.2, 2.2], "speed": [40, 150],
+      "vz": [80, 220], "gravity_z": 520, "bounce": 0.45, "ground_drag": 3, "shadow": 1.0,
+      "size": [4, 2], "size_var": [0.6, 1.4], "alpha": [1, 0], "curve": "in",
+      "colors": ["ORANGE", "BROWN", "DARK_GRAY"] },
+    { "name": "impact_flash", "group": "ground_discs", "life": 0.3, "size": [8, 50],
+      "alpha": [1, 0], "curve": "out", "colors": ["WHITE", "YELLOW"] },
+    { "name": "impact_smoke", "group": "flares", "shape": "circle", "radius": 14, "count": 10,
+      "life": [0.7, 1.3], "speed": [4, 22], "vz": [20, 50], "size": [6, 14], "alpha": [0.8, 0],
+      "curve": "out", "colors": ["LIGHT_GRAY", "DARK_GRAY"] },
+    { "name": "scorch_mark", "group": "ground_discs", "life": 6, "size": [26, 26],
+      "alpha": [0.55, 0], "curve": "in", "colors": ["BLACK"] },
+    { "name": "meteor", "composite": [
+      { "effect": "meteor_core" }, { "effect": "meteor_fall" },
+      { "effect": "impact_flash", "delay": 1.11 }, { "effect": "impact_smoke", "delay": 1.11 },
+      { "effect": "scorch_mark", "delay": 1.12 }
+    ] },
+    { "name": "meteor_storm", "composite": [
+      { "effect": "meteor" },
+      { "effect": "meteor", "dx": -38, "dy": 22, "delay": 0.18 },
+      { "effect": "meteor", "dx": 41, "dy": -18, "delay": 0.36 },
+      { "effect": "meteor", "dx": -12, "dy": -44, "delay": 0.54 },
+      { "effect": "meteor", "dx": 20, "dy": 40, "delay": 0.72 }
+    ] },
+
+    { "name": "gust_ice", "group": "sparks", "shape": "ring", "radius": 46,
+      "life": [0.9, 1.4], "speed": 0, "swirl": 260, "pull": 380, "drag": 1.4,
+      "z": [0, 40], "vz": [10, 30], "gravity_z": -30, "streak": 0.04, "alpha": [1, 0],
+      "colors": ["WHITE", "BLUE", "INDIGO"], "rate": 70, "duration": 3.2 },
+    { "name": "gust_snow", "group": "motes", "shape": "circle", "radius": 40,
+      "life": [1, 1.6], "z": [60, 120], "vz": [-40, -20], "swirl": 120, "pull": 100,
+      "turbulence": 20, "alpha": [1, 0], "colors": ["WHITE", "BLUE"], "rate": 90, "duration": 3.2 },
+    { "name": "gust_ring", "group": "ground_rings", "life": 0.8, "size": [10, 52],
+      "alpha": [0.9, 0], "colors": ["BLUE", "WHITE"], "rate": 2, "duration": 3.2 },
+    { "name": "gust_disc", "group": "ground_discs", "life": 3, "size": [48, 48],
+      "alpha": [0, 0.35], "curve": "pulse", "colors": ["INDIGO"] },
+    { "name": "storm_gust", "composite": [
+      { "effect": "gust_ice" }, { "effect": "gust_snow" }, { "effect": "gust_ring" }, { "effect": "gust_disc" }
+    ] },
+
+    { "name": "heal_sparkle", "group": "flares", "shape": "circle", "radius": 18,
+      "life": [0.9, 1.4], "vz": [30, 60], "swirl": 40, "pull": 30, "drag": 1,
+      "size": [2.4, 0.5], "alpha": [1, 0], "colors": ["WHITE", "GREEN"], "rate": 48, "duration": 1.4 },
+    { "name": "heal_pillar", "group": "sparks", "shape": "ring", "radius": 20,
+      "life": [0.4, 0.6], "vz": [90, 140], "streak": 0.06, "alpha": [0.8, 0],
+      "colors": ["GREEN", "WHITE"], "rate": 40, "duration": 1.2 },
+    { "name": "heal_ring", "group": "ground_rings", "life": 0.9, "size": [20, 20], "vz": [60, 60],
+      "alpha": [1, 0], "colors": ["GREEN", "WHITE"] },
+    { "name": "heal_glow", "group": "ground_discs", "life": 1.5, "size": [22, 22],
+      "alpha": [0, 0.5], "curve": "pulse", "colors": ["GREEN"] },
+    { "name": "heal", "composite": [
+      { "effect": "heal_sparkle" }, { "effect": "heal_pillar" }, { "effect": "heal_glow" },
+      { "effect": "heal_ring" }, { "effect": "heal_ring", "delay": 0.3 }, { "effect": "heal_ring", "delay": 0.6 }
+    ] },
+
+    { "name": "bolt", "group": "sparks", "shape": "circle", "radius": 3, "z": [300, 300],
+      "vz": [-1400, -1400], "speed": [0, 6], "life": 1, "streak": 0.09,
+      "alpha": [1, 1], "colors": ["WHITE", "YELLOW"],
+      "ground": "kill", "child": "bolt_spark", "child_count": 10 },
+    { "name": "bolt_core", "group": "flares", "z": [300, 300], "vz": [-1400, -1400], "life": 1,
+      "size": [3, 3], "alpha": [1, 1], "colors": ["WHITE"],
+      "ground": "kill", "child": "bolt_strike", "child_count": 1 },
+    { "name": "bolt_strike", "group": "ground_discs", "life": 0.22, "size": [6, 46],
+      "alpha": [1, 0], "curve": "out", "colors": ["WHITE", "YELLOW"] },
+    { "name": "bolt_spark", "group": "sparks", "life": [0.3, 0.6], "speed": [30, 110],
+      "vz": [30, 140], "gravity_z": 480, "bounce": 0.25, "ground_drag": 2, "streak": 0.05,
+      "alpha": [1, 0], "colors": ["WHITE", "YELLOW"] },
+    { "name": "lightning", "composite": [ { "effect": "bolt", "count": 2 }, { "effect": "bolt_core" } ] },
+    { "name": "thunderstorm", "composite": [
+      { "effect": "lightning" },
+      { "effect": "lightning", "dx": -40, "dy": 20, "delay": 0.15 },
+      { "effect": "lightning", "dx": 35, "dy": -25, "delay": 0.30 },
+      { "effect": "lightning", "dx": 10, "dy": 45, "delay": 0.45 },
+      { "effect": "lightning", "dx": -30, "dy": -40, "delay": 0.60 }
+    ] },
+
+    { "name": "lvl_beam", "group": "sparks", "shape": "ring", "radius": 16, "even": true, "count": 28,
+      "life": [0.7, 1.0], "vz": [180, 260], "streak": 0.08, "alpha": [1, 0], "colors": ["WHITE", "YELLOW"] },
+    { "name": "lvl_dust", "group": "flares", "shape": "circle", "radius": 20, "count": 30,
+      "life": [0.8, 1.4], "vz": [40, 120], "swirl": 80, "size": [2.5, 0], "colors": ["YELLOW", "WHITE"] },
+    { "name": "lvl_ring", "group": "ground_rings", "life": 0.9, "size": [30, 30], "vz": [90, 90],
+      "alpha": [1, 0], "colors": ["YELLOW", "WHITE"] },
+    { "name": "lvl_glow", "group": "ground_discs", "life": 1.3, "size": [30, 30],
+      "alpha": [0, 0.6], "curve": "pulse", "colors": ["YELLOW"] },
+    { "name": "level_up", "composite": [
+      { "effect": "lvl_beam" }, { "effect": "lvl_beam", "delay": 0.12 }, { "effect": "lvl_beam", "delay": 0.24 },
+      { "effect": "lvl_dust" }, { "effect": "lvl_glow" },
+      { "effect": "lvl_ring" }, { "effect": "lvl_ring", "delay": 0.25 }, { "effect": "lvl_ring", "delay": 0.5 }
+    ] },
+
+    { "name": "sanctuary_disc", "group": "ground_discs", "life": 8, "size": [60, 60],
+      "alpha": [0, 0.28], "curve": "pulse", "colors": ["YELLOW"] },
+    { "name": "sanctuary_ring", "group": "ground_rings", "life": 8, "size": [60, 60],
+      "alpha": [0, 0.9], "curve": "pulse", "colors": ["WHITE"] },
+    { "name": "sanctuary_mote", "group": "motes", "shape": "circle", "radius": 56,
+      "life": [1.5, 2.5], "vz": [14, 26], "alpha": [0, 1], "curve": "pulse",
+      "colors": ["WHITE", "YELLOW"], "rate": 36, "duration": 8 },
+    { "name": "sanctuary", "composite": [
+      { "effect": "sanctuary_disc" }, { "effect": "sanctuary_ring" }, { "effect": "sanctuary_mote" }
+    ] },
+
+    { "name": "warp_swirl", "group": "flares", "shape": "ring", "radius": 28,
+      "life": [0.9, 1.4], "vz": [40, 75], "swirl": 150, "pull": 200, "drag": 0.8,
+      "size": [2.4, 0.6], "alpha": [1, 0], "colors": ["WHITE", "BLUE", "INDIGO"],
+      "rate": 55, "duration": -1 },
+    { "name": "warp_ring", "group": "ground_rings", "life": 1.4, "size": [28, 28],
+      "alpha": [0, 1], "curve": "pulse", "colors": ["BLUE", "WHITE"], "rate": 0.7, "duration": -1 },
+    { "name": "warp_disc", "group": "ground_discs", "life": 1.8, "size": [28, 28],
+      "alpha": [0, 0.45], "curve": "pulse", "colors": ["INDIGO", "BLUE"], "rate": 0.8, "duration": -1 },
+
+    { "name": "rain", "group": "sparks", "shape": "rect", "width": 420, "height": 420,
+      "z": [230, 280], "vz": [-620, -560], "life": 1, "streak": 0.035, "wind": 1,
+      "alpha": [0.7, 0.7], "colors": ["LIGHT_GRAY"],
+      "ground": "kill", "child": "rain_splash", "child_count": 1, "rate": 600, "duration": -1 },
+    { "name": "rain_splash", "group": "ground_rings", "life": 0.22, "size": [1, 5],
+      "alpha": [0.8, 0], "colors": ["LIGHT_GRAY"] },
+    { "name": "firefly", "group": "motes", "shape": "rect", "width": 400, "height": 400,
+      "z": [4, 36], "speed": [2, 8], "turbulence": 14, "turb_scale": 0.02, "life": [4, 8],
+      "alpha": [0, 1], "curve": "pulse", "colors": ["YELLOW", "GREEN"], "rate": 12, "duration": -1 },
+    { "name": "leaf", "group": "debris", "shape": "rect", "width": 380, "height": 380,
+      "z": [90, 150], "vz": [-26, -14], "speed": [2, 10], "turbulence": 18, "wind": 1.5,
+      "ground_drag": 8, "shadow": 0.8, "size": [3, 3], "size_var": [0.7, 1.2], "alpha": [1, 1],
+      "life": [6, 10], "colors": ["GREEN", "DARK_GREEN"], "rate": 4, "duration": -1 }
+  ]
+}

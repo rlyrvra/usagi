@@ -1,0 +1,15 @@
+[
+  { "name": "explosion", "burst": true,
+    "parts": [
+      { "name": "shockwave" },
+      { "name": "spark" },
+      { "name": "ember", "area": "circle", "radius": 8 },
+      { "name": "smoke" }
+    ] },
+
+  { "name": "campfire", "duration": 10,
+    "parts": [
+      { "name": "ember", "rate": 20, "area": "line", "length": 12, "centered": true },
+      { "name": "smoke", "frequency": 0.25, "count": 2 }
+    ] }
+]

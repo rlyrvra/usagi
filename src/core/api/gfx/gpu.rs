@@ -255,7 +255,7 @@ const STRIDE_SPRS: usize = 2;
 /// `u_mvp` (4 more) also stays under the vertex-stage minimum of 256. A
 /// palette beyond this errors on first draw instead of failing to link.
 #[cfg_attr(not(has_compute), allow(dead_code))]
-const MAX_PALETTE_SLOTS: usize = 224;
+pub(super) const MAX_PALETTE_SLOTS: usize = 224;
 
 #[cfg(has_compute)]
 mod consts {
@@ -297,12 +297,12 @@ use consts::{
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
-struct Caps {
-    backend: &'static str,
+pub(super) struct Caps {
+    pub(super) backend: &'static str,
     /// `(major, minor)` when the context reports one; None where the
     /// compile-time backend makes the query pointless (ES2/web stubs).
-    gl: Option<(i32, i32)>,
-    compute: bool,
+    pub(super) gl: Option<(i32, i32)>,
+    pub(super) compute: bool,
     invocations: i32,
     /// `GL_MAX_COMPUTE_WORK_GROUP_SIZE` per dimension (local workgroup).
     group: [i32; 3],
@@ -354,7 +354,9 @@ thread_local! {
     static CAPS: RefCell<Option<Caps>> = const { RefCell::new(None) };
 }
 
-fn probe() -> Caps {
+/// Shared with the sibling `particles` module (the pool reads the backend
+/// name and compute flag for its own error surfaces and the attractor gate).
+pub(super) fn probe() -> Caps {
     CAPS.with(|c| {
         if let Some(caps) = c.borrow().as_ref() {
             return *caps;
@@ -733,7 +735,7 @@ fn parse_pixel_format(fn_name: &str, format: &str) -> Result<i32, String> {
 /// mirroring palette::lookup's branch order). GL-independent, so the unit
 /// tests run it without a context.
 #[cfg_attr(not(has_compute), allow(dead_code))]
-fn palette_f32() -> Vec<[f32; 4]> {
+pub(super) fn palette_f32() -> Vec<[f32; 4]> {
     let pal = crate::core::palette::active_snapshot();
     let len = pal.len();
     (1..=len as i32)
@@ -1937,6 +1939,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         tbl.raw_set("backend", caps.backend)?;
         tbl.raw_set("gl", caps.gl.map(|(maj, min)| format!("{maj}.{min}")))?;
         tbl.raw_set("compute", caps.compute)?;
+        // The shader particle pool: desktop GL 3.3+ (see particles.rs for the
+        // platform story — every stub target reports false).
+        tbl.raw_set("particles", super::particles::available())?;
         if caps.compute {
             tbl.raw_set("compute_invocations", caps.invocations)?;
             let grp = lua_.create_table()?;

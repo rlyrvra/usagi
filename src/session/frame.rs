@@ -132,7 +132,7 @@ impl Session {
         let fps = self.rl.get_fps();
         // One-shot display/scaling diagnostic, logged once the window size has
         // settled rather than during setup.
-        if !self.display_logged && self.elapsed > 0.05 {
+        if !self.display_logged && self.elapsed.get() > 0.05 {
             self.display_logged = true;
             let res = self.config.resolution;
             let dpi = self.rl.get_window_scale_dpi();
@@ -191,8 +191,8 @@ impl Session {
         }
         // Best-effort mirror: a script that clobbered `usagi` must not tear down
         // the session.
-        self.elapsed += dt as f64;
-        let _ = self.usagi_tbl.set("elapsed", self.elapsed);
+        self.elapsed.set(self.elapsed.get() + dt as f64);
+        let _ = self.usagi_tbl.set("elapsed", self.elapsed.get());
         if self.pause.just_opened() {
             self.music.borrow_mut().pause();
         }

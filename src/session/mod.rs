@@ -149,7 +149,10 @@ struct Session {
     /// Wall-clock seconds since the session started. Mirrored into the
     /// `usagi.elapsed` Lua field at the start of each frame, before
     /// `_update`. f64 to avoid f32 precision drift over hour-long runs.
-    elapsed: f64,
+    /// Behind an `Rc<Cell>` so the gfx registrations (the shader particle
+    /// pool's spawn/draw closures) share the same fact without a second
+    /// clock: the session stays the only writer.
+    elapsed: Rc<std::cell::Cell<f64>>,
 
     /// Engine-level juice state (hitstop, screen shake, flash, slow_mo)
     /// driven by the `effect.*` Lua API. Decayed once per frame in

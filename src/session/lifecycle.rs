@@ -94,6 +94,7 @@ fn install_game_apis(
     screen_pixels: &Rc<std::cell::RefCell<Option<crate::core::pixels::Pixels>>>,
     screen_px_used: &Rc<std::cell::Cell<bool>>,
     last_clear: &Rc<std::cell::Cell<i32>>,
+    clock: &Rc<std::cell::Cell<f64>>,
     thread: &RaylibThread,
 ) -> crate::Result<()> {
     use crate::core::api;
@@ -114,6 +115,7 @@ fn install_game_apis(
         thread,
         font: user_font,
         sprite_size: config.sprite_size,
+        clock,
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
     crate::features::menu_items::register_api(lua, menu_items)?;
@@ -367,6 +369,9 @@ impl Session {
         };
         let fullscreen_state = Rc::new(std::cell::Cell::new(settings.fullscreen));
         let lua_quit_requested = Rc::new(std::cell::Cell::new(false));
+        // The engine clock: created here so the gfx registrations below share
+        // the same Rc the session will own (see GfxCtx::clock).
+        let elapsed = Rc::new(std::cell::Cell::new(0.0_f64));
 
         let usagi_tbl: LuaTable = lua.globals().get("usagi")?;
         let gfx_tbl: LuaTable = lua.globals().get("gfx")?;
@@ -390,6 +395,7 @@ impl Session {
             &screen_pixels,
             &screen_px_used,
             &last_clear_rc,
+            &elapsed,
             &thread,
         )?;
 
@@ -436,7 +442,7 @@ impl Session {
             show_fps: false,
             display_logged: false,
             config,
-            elapsed: 0.0,
+            elapsed,
             effects,
             last_clear: last_clear_rc,
             pause: PauseMenu::new(),
@@ -498,6 +504,7 @@ impl Session {
             &self.screen_pixels,
             &self.screen_px_used,
             &self.last_clear,
+            &self.elapsed,
             &self.thread,
         )
     }

@@ -3,6 +3,69 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.3.1 - December 14, 2026
+
+Fixes:
+
+- gfx.gpu_lines_draw rasterized nothing. The fix draws the Lines family through the glad glDrawArraysInstanced
+export with an explicit GL_LINES mode — same symbol-loading pattern the
+compute probe already uses.
+
+Performance:
+
+- perf: lua55 single-crossing validator for the high-arity - Bindings with 8+ validated args now validate through ONE crossing.
+
+Documentations:
+
+- GPU_IMPROVEMENTS.md: the maximal-compatibility plan.
+- GPU_ADDITIONS.md: the 'what to add to push the GPU' verdicts
+- WGPU_USAGI_ENGINE.md: WebGPU feasibility — verdict plan-only, raygpu and
+wgpu evaluations, the hybrid-vs-port analysis, the phased plan (Phase 0
+GL43 + P1, watch, spike, productize) and the triggers that start Phase 2.
+
+Examples:
+
+- examples/gpu_particles/petri: a Gray-Scott chemistry grid (320x180, 2 f32
+per cell) simulated entirely on the GPU — STEPS reaction dispatches per
+frame ping-pong two SSBOs (a Lua handle swap, never a copy, never a
+readback), then a present dispatch imageStores the colour-mapped state
+straight into the named image sprites/board.png through an image unit, and
+gfx.img draws it.
+
+Features:
+
+Shader particle pool (`gfx.gpu_part_*`)
+
+- A spawn-and-forget particle pool whose simulation runs in the VERTEX SHADER:
+  desktop GL 3.3+ everywhere (Windows, Linux, and macOS — no compute needed),
+  ONE instanced draw call for the whole pool, zero per-frame CPU or Lua work
+  after spawn. Closed-form kinematics (velocity + acceleration + analytically
+  solved linear drag), size / rotation / two-slot palette color mix / alpha
+  lerped over life, four shapes (`square`, `disc`, `ring`, `spark` — the spark
+  stretches along the current velocity). Painter's order is the game's: draw
+  where the layering wants it.
+- The GL 4.3 compute layer adds attractor force fields:
+  `gfx.gpu_part_attractor(x, y, strength, radius)` (signed strength, radius 0
+  = infinite, linear falloff) integrates per frame into a per-particle
+  displacement SSBO the draw's vertex shader adds on top of the closed-form
+  base. Up to 8 fields; the dispatch runs inside `gpu_part_draw` only when
+  fields are active, barriers included.
+- The surface: `gpu_part_init(cap)` (1..=100000; ring overwrite = evict
+  oldest, over-cap batches error), `gpu_part_spawn(specs)` (one spec or an
+  array; one crossing per BATCH), `gpu_part_count()`, `gpu_part_clear()`,
+  `gpu_part_draw()`, `gpu_part_attractor(...)`, `gpu_part_attractor_clear()`,
+  plus `gfx.gpu_caps().particles`. Android / web / `gles` degrade via
+  catchable errors naming the backend — the same contract as the compute
+  surface.
+- The engine clock (`usagi.elapsed`) moved behind a shared `Rc<Cell<f64>>` so
+  the pool stamps births and drive times from the ONE source of truth; no
+  behavior change anywhere else.
+- Example `examples/dandelion_gpu` (declarative defs + emitters over the new
+  API, CPU fallback on stub targets) with a two-run headless smoke
+  (`USAGI_GPUPART_SMOKE=1`, plus `USAGI_GPUPART_150=1` for the base GLSL 330
+  draw shader). 6 parser unit tests. See README "GPU Particles",
+  DEVELOPING.md "Verifying compute headlessly", `meta/gfx.lua`.
+
 ## v2.3.0 - December 10, 2026
 
 Features:

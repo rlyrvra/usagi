@@ -12,6 +12,7 @@
 mod batch;
 mod errors;
 mod guards;
+mod particles;
 mod setup;
 mod smoke;
 mod util;

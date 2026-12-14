@@ -13,7 +13,7 @@ Usagi is free software originally created by [Brett Chalupa](https://brettchalup
 [Discord](https://usagiengine.com/discord) •
 [Quickstart Video](https://www.youtube.com/watch?v=0i1wIm6c6Rw)
 
-Latest release: **v2.3.0**. [View the changelog.](CHANGELOG.md)
+Latest release: **v2.3.1**. [View the changelog.](CHANGELOG.md)
 
 ## Contents
 
@@ -41,6 +41,7 @@ Latest release: **v2.3.0**. [View the changelog.](CHANGELOG.md)
     - [GPU Compute](#gpu-compute)
     - [GPU Batch Draws](#gpu-batch-draws)
     - [GPU Image Binding](#gpu-image-binding)
+    - [GPU Particles](#gpu-particles)
   - [`input`](#input)
     - [Control Glyphs (Source-Aware)](#control-glyphs-source-aware)
     - [Mouse](#mouse)
@@ -1166,6 +1167,73 @@ gfx.image_unbind(0)
   are rejected.
 
 Requires GL 4.3, like every other GPU call.
+
+#### GPU Particles
+
+A spawn-and-forget particle pool whose simulation runs in the vertex shader:
+desktop GL 3.3+ everywhere (Windows, Linux, macOS), ONE instanced draw call
+for the whole pool, and zero per-frame CPU or Lua work after spawn. Motion is
+closed-form kinematics baked at spawn time — velocity, acceleration, and
+analytically-solved linear drag — while size, rotation, a two-slot palette
+color mix, and alpha lerp over the particle's life. On GL 4.3 builds the
+compute layer adds up to 8 attractor force fields (`gpu_part_attractor`),
+integrated on the GPU per frame and layered additively on top of the
+closed-form base.
+
+```lua
+function _init()
+  if gfx.gpu_caps().particles then
+    gfx.gpu_part_init(8192)
+  end
+end
+
+function _update(dt)
+  -- emitters are plain Lua: batch a whole wave into ONE crossing
+  local specs = {}
+  for i = 1, 8 do
+    specs[i] = {
+      x = 160, y = 170,
+      vx = (math.random() - 0.5) * 14, vy = -20 - math.random() * 26,
+      drag = 0.6, life = 1.4 + math.random() * 0.8,
+      size = 4, size_end = 0.5,
+      color = 12, color_end = 4,   -- ORANGE -> BROWN over life
+      alpha = 1, alpha_end = 0,
+      shape = "disc",
+    }
+  end
+  gfx.gpu_part_spawn(specs)
+end
+
+function _draw(dt)
+  gfx.clear(gfx.COLOR_BLACK)
+  gfx.gpu_part_draw()            -- one call, painter's order is yours
+end
+```
+
+- `gfx.gpu_part_init(cap)` — sized pool (1..=100000). Draw cost scales with
+  the cap, not the alive count: dead slots collapse in the shader. Re-init
+  replaces the pool.
+- `gfx.gpu_part_spawn(specs)` — one spec or an array of specs (see the spec
+  field table in `meta/gfx.lua`); returns the count accepted. Full pool =
+  ring overwrites the oldest slot; a batch larger than the cap errors.
+- `gfx.gpu_part_count()` / `gfx.gpu_part_clear()` — alive count / kill all.
+- `gfx.gpu_part_draw()` — the draw (and on GL 4.3 builds the attractor
+  simulation step). Must be inside `_draw`.
+- `gfx.gpu_part_attractor(x, y, strength, radius)` — signed strength
+  (positive attracts, negative repels), radius 0 = infinite, linear falloff.
+  Compute-only (errors name the backend otherwise), at most 8 fields.
+- `gfx.gpu_part_attractor_clear()` — remove all fields.
+- Shapes: `"square"` (rotates), `"disc"`, `"ring"` (`ring_w` px stroke),
+  `"spark"` (stretched along the current velocity). Colors are palette slots
+  resolved through the active palette like every other gfx draw.
+- Motion must be expressible as `(vx, vy, ax, ay, drag)` at spawn time.
+  Per-frame chunk wiggle stays in CPU systems like dandelion.lua — the
+  `examples/dandelion_gpu` example shows the declarative-defs authoring
+  layer over this API.
+
+`gfx.gpu_caps().particles` is the gate: `false` on Android, web, and the
+`gles` build (the calls raise catchable errors naming the backend — degrade
+with dandelion.lua or `gfx.pxs`).
 
 ### `input`
 

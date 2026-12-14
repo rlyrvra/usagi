@@ -1,0 +1,27 @@
+[
+  { "name": "spark", "group": "vfx", "shape": "spark", "count": 24,
+    "speed": [60, 180], "angle": 0, "spread": 3.14159, "drag": 2.5, "ay": 120,
+    "life": [0.25, 0.6], "size": 5, "size_end": 1,
+    "color": "WHITE", "color_end": "ORANGE", "alpha": 1, "alpha_end": 0 },
+
+  { "name": "ember", "extends": "spark", "shape": "disc", "count": 10,
+    "speed": [10, 40], "ay": -30, "size": 3, "color": "YELLOW", "color_end": "RED",
+    "flicker": 0.5, "life": [0.6, 1.4] },
+
+  { "name": "shockwave", "group": "vfx", "shape": "ring", "count": 1,
+    "life": 0.35, "size": 4, "size_end": 70, "ring_w": 2,
+    "color": "WHITE", "color_end": "PEACH", "alpha": 0.9, "alpha_end": 0 },
+
+  { "name": "smoke", "group": "vfx", "shape": "disc", "count": 6, "area": "circle", "radius": 6,
+    "speed": [5, 20], "angle": -1.5708, "spread": 0.6, "drag": 1,
+    "life": [0.8, 1.6], "size": 4, "size_end": 14,
+    "color": "LIGHT_GRAY", "color_end": "DARK_GRAY", "alpha": 0.7, "alpha_end": 0 },
+
+  { "name": "firework", "group": "vfx", "shape": "disc", "count": 1, "speed": 0,
+    "vy": -140, "ay": 80, "life": 0.9, "size": 3, "color": "YELLOW",
+    "on_death": { "name": "burst_big" },
+    "trail": { "name": "spark_trail", "interval": 0.05 } },
+
+  { "name": "spark_trail", "extends": "spark", "count": 2, "size": 2, "life": 0.4 },
+  { "name": "burst_big", "extends": "spark", "count": 60, "color": "$tint" }
+]
