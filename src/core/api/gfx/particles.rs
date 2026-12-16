@@ -1,4 +1,4 @@
-//! core/api/gfx/particles.rs (v1.0)
+//! core/api/gfx/particles.rs (v1.1)
 //!
 //! The shader particle pool: `gfx.gpu_part_init` / `gpu_part_spawn` /
 //! `gpu_part_count` / `gpu_part_clear` / `gpu_part_draw` /
@@ -209,6 +209,9 @@ mod gl {
 mod glconsts {
     pub(super) const RL_FLOAT: i32 = 0x1406;
     pub(super) const RL_UNIFORM_FLOAT: i32 = 0;
+    /// `RL_SHADER_UNIFORM_INT` — only the has_compute attractor-uniform
+    /// setter reads it (the `u_att_n` int uniform).
+    #[cfg(has_compute)]
     pub(super) const RL_UNIFORM_INT: i32 = 4;
     pub(super) const RL_UNIFORM_VEC4: i32 = 3;
     /// `GL_MAJOR_VERSION` / `GL_MINOR_VERSION` (GL 3.0 core) — the desktop
@@ -239,16 +242,14 @@ mod glconsts {
 ))]
 use glconsts::{
     GL_COMPUTE_SHADER, GL_SHADER_IMAGE_ACCESS_BARRIER_BIT, GL_SHADER_STORAGE_BARRIER_BIT,
-    GL_TEXTURE_FETCH_BARRIER_BIT, USAGE_STREAM,
+    GL_TEXTURE_FETCH_BARRIER_BIT, RL_UNIFORM_INT, USAGE_STREAM,
 };
 #[cfg(all(
     not(target_os = "emscripten"),
     not(target_os = "android"),
     not(feature = "gles")
 ))]
-use glconsts::{
-    GL_MAJOR_VERSION, GL_MINOR_VERSION, RL_FLOAT, RL_UNIFORM_FLOAT, RL_UNIFORM_INT, RL_UNIFORM_VEC4,
-};
+use glconsts::{GL_MAJOR_VERSION, GL_MINOR_VERSION, RL_FLOAT, RL_UNIFORM_FLOAT, RL_UNIFORM_VEC4};
 
 /// The desktop predicate as a const bool, so the cfg soup reads once.
 #[cfg(all(
@@ -268,13 +269,16 @@ const MAX_CAP: usize = 100_000;
 const MAX_ATTRACTORS: usize = 8;
 /// Compute workgroup size — must match `layout(local_size_x = ...)` in
 /// PART_COMPUTE.
+#[cfg(has_compute)]
 const WORKGROUP: u32 = 64;
 /// f32s per particle in the kin attribute buffer (and the canonical record).
 const KIN_FLOATS: usize = 20;
 /// f32s per particle in the compute params SSBO.
+#[cfg(has_compute)]
 const PARAMS_FLOATS: usize = 12;
 /// One `u_time` jump larger than this clamps the attractor integration step
 /// (a tab wake or a hitch must not explode the semi-implicit Euler).
+#[cfg(has_compute)]
 const MAX_DT: f32 = 0.1;
 
 /// Smoke hook: build the pool with the GLSL 330 base draw shader (the exact
@@ -593,6 +597,7 @@ struct Pool {
     disp_ssbo: u32,
     attractors: Vec<[f32; 4]>,
     /// Engine-clock stamp of the previous draw; drives the attractor dt.
+    #[cfg(has_compute)]
     last_time: f64,
 }
 
@@ -894,6 +899,7 @@ fn build_pool(cap: usize) -> Result<Pool, String> {
             #[cfg(has_compute)]
             disp_ssbo,
             attractors: Vec::new(),
+            #[cfg(has_compute)]
             last_time: 0.0,
         })
     }
@@ -1187,12 +1193,14 @@ fn pool_draw() -> LuaResult<()> {
         let t32 = time as f32;
         // Attractor integration dt: engine-clock delta between draws,
         // clamped so a tab wake or hitch cannot explode the Euler step.
+        #[cfg(has_compute)]
         let dt = if pool.last_time > 0.0 && time > pool.last_time {
             (time - pool.last_time) as f32
         } else {
             0.0
         }
         .clamp(0.0, MAX_DT);
+        #[cfg(has_compute)]
         pool.last_time = time;
         with_draw(|_| {
             // SAFETY: inside a render pass (with_draw contract); main thread
