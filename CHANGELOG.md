@@ -3,6 +3,23 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.3.2 - December 16, 2026
+
+Performance:
+
+- Garbage-collector pacing tuned per backend in `core/lua/vm.rs`, applied at
+  boot for both flavors: lua55 pause 120 / stepmul 400 (was Lua 5.5's stock
+  250/200), luajit pause 110 / stepmul 500 (was LuaJIT's stock 200/200).
+  The stock pacing let the Lua heap float roughly 2x the live set and drift
+  +10.6 MB over 2400 frames on a promotion-heavy workload (220 particle tables
+  per frame with ~150-frame lifetimes); the tuned values measure flat
+  (drift <= 0.5 MB, sawtooth <= 1.7 MB peak-to-trough) at CPU parity, and sit
+  ahead of LOVE 2D 11.5's stock pacing on the same benchmark (+11.3 MB drift).
+  Games keep full control at runtime: `collectgarbage("param", "pause", n)`
+  and `collectgarbage("param", "stepmul", n)` on Lua 5.5,
+  `collectgarbage("setpause", n)` / `collectgarbage("setstepmul", n)` on
+  LuaJIT. See DEVELOPING.md "Garbage collector pacing".
+
 ## v2.3.1 - December 14, 2026
 
 Fixes:

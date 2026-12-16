@@ -215,6 +215,34 @@ expected:
 just loveify
 ```
 
+### Garbage collector pacing
+
+The engine pins the Lua GC's pacing at boot in `core/lua/vm.rs`: incremental
+mode on both flavors, lua55 pause=120 / stepmul=400, luajit pause=110 /
+stepmul=500 (`GC_PAUSE` / `GC_STEPMUL` there). Lua's stock pacing (pause=250
+on 5.5, pause=200 on LuaJIT) was measured — with a frame-counted benchmark
+that allocates particle tables, HUD strings and rolling buffers, sampling
+`collectgarbage("count")` and RSS every 100 frames — to let the heap float
+roughly 2x the live set and drift +10 MB over 2400 frames on promotion-heavy
+games. The pinned values hold the heap flat at CPU parity, and ahead of
+LOVE 2D 11.5's stock pacing on the same workload.
+
+A game can retune any of it at runtime without touching the engine:
+
+```lua
+-- Lua 5.5 backend: named params, all optional
+collectgarbage("param", "pause", 250)     -- stock 5.5 pacing
+collectgarbage("param", "stepmul", 200)
+-- LuaJIT backend
+collectgarbage("setpause", 200)
+collectgarbage("setstepmul", 200)
+```
+
+Never pass `0`: a zeroed param collapses the heap-growth threshold, the step
+work, or the step size and cripples the collector (the session tests guard
+the engine's own constants against exactly that — see
+`gc_constants_never_encode_to_zero` in `src/session/tests.rs`).
+
 ## Adding Lua API bindings
 
 Every Rust callback exposed to user Lua (anything registered with
