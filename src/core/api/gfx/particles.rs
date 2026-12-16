@@ -1201,7 +1201,9 @@ fn pool_draw() -> LuaResult<()> {
         }
         .clamp(0.0, MAX_DT);
         #[cfg(has_compute)]
-        pool.last_time = time;
+        {
+            pool.last_time = time;
+        }
         with_draw(|_| {
             // SAFETY: inside a render pass (with_draw contract); main thread
             // with a live context. Resting state: default shader rebound, VAO
