@@ -421,6 +421,11 @@ impl Session {
             None
         };
 
+        // Armed with the heap after `_init` ran — the first honest
+        // low-water sample the session has. The frame loop ticks it every
+        // frame from there (session/frame.rs).
+        let gc_guard = crate::core::lua::HeapGuard::new((lua.used_memory() / 1024) as f64);
+
         Ok(Self {
             rt,
             sprites,
@@ -474,6 +479,7 @@ impl Session {
             #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             reload_watcher,
             diag: crate::core::diag::Sampler::new(),
+            gc_guard,
             thread,
             rl,
         })

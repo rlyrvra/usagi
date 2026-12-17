@@ -241,6 +241,11 @@ impl Session {
             *self.screen_pixels.borrow_mut() = None;
         }
         self.blit_and_overlay(screen_w, screen_h);
+        // Heap overshoot guard: one used_memory() read + branch in the
+        // healthy path; force-collects (and logs) only when the heap has
+        // sustained far above its recent low-water mark. Runs after
+        // everything this frame allocated so the reading is end-of-frame.
+        self.gc_guard.tick(&self.lua);
         self.diag.record(dt, &self.lua);
         true
     }

@@ -278,6 +278,12 @@ struct Session {
     /// `USAGI_VERBOSE=1`. Inert otherwise.
     diag: crate::diag::Sampler,
 
+    /// Per-frame heap overshoot guard (see `core::lua::HeapGuard`).
+    /// Force-collects when the Lua heap sustains far above its recent
+    /// low-water mark, whatever the pacing constants or the mode. Silent
+    /// in healthy runs.
+    gc_guard: crate::core::lua::HeapGuard,
+
     // Raylib handle last: drops after every GPU resource above, so
     // `CloseWindow` runs only once textures/render targets are unloaded.
     thread: RaylibThread,

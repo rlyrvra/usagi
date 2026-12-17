@@ -3,6 +3,28 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## Unreleased
+
+Performance:
+
+- Heap overshoot guard in the session frame loop (`core/lua/vm.rs`
+  `HeapGuard`). Every frame the engine now tracks the Lua heap's low-water
+  mark and force-collects — at most once per 30 s at 60 Hz — when the heap
+  sustains 6x above it (8 MB absolute floor; a deliberate
+  `collectgarbage("stop")` opts the game out entirely). This is a safety
+  net on top of pacing: pacing shapes the collector while it runs, but
+  cannot stop the "heap doubled and never came back" shapes (a collector
+  stalled between cycles while a burst allocates far past its threshold,
+  float that climbed with the workload). The guard clamps every such shape
+  within one interval and logs what it saw
+  (`[usagi] gc-guard: lua heap ... forced full collect -> ...`), so the
+  pathological runs report themselves. Measured on be-the-bullet
+  (bullet-hell churn, 3-minute scripted play under both flavors): healthy
+  peak/low-water stayed <= ~2x, so the guard never fires in normal play;
+  the per-frame cost is one `used_memory()` read plus a branch. The
+  decision math is unit-tested in `core::lua::vm::guard_tests`; see
+  DEVELOPING.md "Heap overshoot guard".
+
 ## v2.3.2 - v2.3.4 - December 16, 2026
 
 Performance:

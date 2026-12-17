@@ -243,6 +243,33 @@ work, or the step size and cripples the collector (the session tests guard
 the engine's own constants against exactly that — see
 `gc_constants_never_encode_to_zero` in `src/session/tests.rs`).
 
+### Heap overshoot guard
+
+Pacing cannot stop a heap that sustains itself far above what the game
+needs — a stalled collector, a pathological allocation burst, or float that
+climbed with the workload all look identical from outside. The frame loop
+therefore runs the `HeapGuard` (`core/lua/vm.rs`) as a mode- and
+flavor-agnostic safety net on top of whatever collector is active:
+
+- Every frame it reads `used_memory()` and tracks a low-water mark (proxy
+  for the live set: boot heap at first, then the minimum seen, with a slow
+  upward drift so a legitimately larger live set settles in).
+- If the heap runs 6x above that low-water mark (never below an 8 MB
+  absolute floor) for more than 1800 frames, the guard force-collects —
+  at most once per 30 s at 60 Hz — and logs the before/after heap:
+
+  ```
+  [usagi] gc-guard: lua heap 115000 KB sustained above 8192 KB
+  (low-water 4000 KB); forced full collect -> 7000 KB
+  ```
+
+- A game that calls `collectgarbage("stop")` opts out entirely; the guard
+  skips its tick while the collector is stopped.
+
+Healthy games never see it fire: on be-the-bullet (bullet-hell churn, 3
+minutes of scripted play) the peak/low-water ratio stayed <= ~2x. The guard
+math is unit-tested in `core::lua::vm::guard_tests`.
+
 ## Adding Lua API bindings
 
 Every Rust callback exposed to user Lua (anything registered with
