@@ -13,7 +13,7 @@ Usagi is free software originally created by [Brett Chalupa](https://brettchalup
 [Discord](https://usagiengine.com/discord) •
 [Quickstart Video](https://www.youtube.com/watch?v=0i1wIm6c6Rw)
 
-Latest release: **v2.3.4**. [View the changelog.](CHANGELOG.md)
+Latest release: **v2.3.5**. [View the changelog.](CHANGELOG.md)
 
 ## Contents
 
@@ -116,7 +116,7 @@ This section describes where the fork stands relative to the official engine; it
 - **GPU batch draws on desktop.** The engine-syntax twins of the CPU
   geometric/sprite batches (`gfx.gpu_pxs_draw` & friends, palette slots +
   alpha + rounding synced): a particle system offloads to the GPU by packing
-  its batch entries into an SSBO — one draw call per primitive kind per
+  its batch entries into an SSBO (or `gfx.buffer`) — one draw call per primitive kind per
   frame, with compute-side image binding (`gfx.image_bind`) for GPU-written
   textures — see "GPU Batch Draws" and "GPU Image Binding".
 

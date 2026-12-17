@@ -126,20 +126,35 @@ fn with_positions<R>(
     fn_name: &str,
     f: impl FnOnce(&[f32]) -> LuaResult<R>,
 ) -> LuaResult<R> {
+    with_floats(buf, (count * 2.0) as f64, fn_name, f)
+}
+
+/// Validates a raw float budget against a DrawBuffer and runs `f` with the
+/// exact slice. The v1.3 GPU staging path (`gfx.gpu_pxs_draw(buf, count)` &
+/// friends) fills a buffer with `count * stride` floats — not the 2-float
+/// sprite pairs `with_positions` assumes — so the prim families validate
+/// through this shared entry point. Validation happens before any draw so
+/// bad calls error without touching the render pass.
+pub(super) fn with_floats<R>(
+    buf: &LuaAnyUserData,
+    floats: f64,
+    fn_name: &str,
+    f: impl FnOnce(&[f32]) -> LuaResult<R>,
+) -> LuaResult<R> {
     let db = buf.borrow::<DrawBuffer>()?;
     let data = db.data.borrow();
     // `is_finite` covers NaN (so no negated-comparison subtlety); `< 0` is
     // the negative case.
-    if !count.is_finite() || count < 0.0 {
+    if !floats.is_finite() || floats < 0.0 {
         return Err(mlua::Error::external(format!(
-            "{fn_name}: count must be a finite number >= 0"
+            "{fn_name}: float count must be a finite number >= 0"
         )));
     }
-    let n = (count * 2.0) as usize;
+    let n = floats as usize;
     if n > data.len() {
         return Err(mlua::Error::external(format!(
-            "{fn_name}: {count} sprites exceed the buffer capacity of {} sprites",
-            data.len() / 2,
+            "{fn_name}: {n} floats exceed the buffer capacity of {} floats",
+            data.len(),
         )));
     }
     f(&data[..n])

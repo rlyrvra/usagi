@@ -1,4 +1,4 @@
-//! core/api/gfx/gpu.rs (v2.0)
+//! core/api/gfx/gpu.rs (v2.1)
 //!
 //! The GPU compute surface: `gfx.gpu_caps`, the compute-shader API
 //! (`gfx.compute_load` / `gfx.compute_unload` / `gfx.compute_uniform` /
@@ -24,6 +24,14 @@
 //!   compute shader can read/write texels GPU-side (image load/store) — the
 //!   `rlBindImageTexture` path, with the GPU barrier widened to cover image
 //!   and texture-fetch ordering.
+//! - **Buffer staging overloads** (v2.1): every stock batch draw also accepts
+//!   a `gfx.buffer` userdata in place of the SSBO — `gfx.gpu_pxs_draw(buf,
+//!   count)` — where the game filled the buffer through the `buffer_addr`
+//!   FFI pointer (or `buf:put` / `buf:pack` on Lua 5.5). The engine copies
+//!   the floats into an internally managed staging SSBO and draws from it,
+//!   so the game owns exactly one fill buffer per prim kind for the whole
+//!   session instead of one array + SSBO pair per draw slot. Same row
+//!   layout, same palette-slot contract as the SSBO form.
 //!
 //! Platform story (why the cfg gates look like this):
 //! - rlgl compiles the compute pipeline only under `GRAPHICS_API_OPENGL_43`
@@ -1169,6 +1177,86 @@ fn write_ssbo(_id: u32, _bytes: &[u8], _offset: u32, _len: u32) -> LuaResult<()>
     ))
 }
 
+// ---- engine staging ring (buffer overloads) --------------------------------
+//
+// The DrawBuffer overloads of the stock batch family copy the buffer's
+// floats into an engine-owned SSBO before drawing. Rotation is a latency
+// affordance, not a correctness requirement: the copy rides
+// `rlUpdateShaderBuffer` (glBufferSubData), which GL serializes against
+// pending draws reading the same storage — a hot slot can stall a copy,
+// never corrupt a draw. Eight slots keep even a bullet-hell frame's
+// per-family flush count away from any stall, and the slots grow lazily
+// to the largest draw seen so games with small batches never pay for
+// the full-size storage.
+const STAGING_SLOTS: usize = 8;
+
+#[cfg(has_compute)]
+struct StagingSlot {
+    id: u32,
+    bytes: u32,
+}
+
+#[cfg(has_compute)]
+thread_local! {
+    static STAGING: RefCell<(Vec<StagingSlot>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+}
+
+/// Copies `bytes` into the next staging slot (growing every slot when a
+/// draw exceeds the current size) and returns that slot's SSBO id for
+/// `draw_batch`. Slots are process-lived, like `PINNED_BUFFERS`: an F5 hard
+/// reset drops the VM but keeps the GL ids, which stay valid against the
+/// same context and are simply reused.
+#[cfg(has_compute)]
+fn staging_take(bytes: &[u8]) -> LuaResult<u32> {
+    STAGING.with(|cell| {
+        let (slots, next) = &mut *cell.borrow_mut();
+        if slots.is_empty() {
+            slots.resize_with(STAGING_SLOTS, || StagingSlot { id: 0, bytes: 0 });
+        }
+        let need = bytes.len() as u32;
+        if slots[0].bytes < need {
+            // Grow: rebuild every slot at the new size. The caller's data
+            // seeds the slot handed out below; the rest start zeroed — each
+            // draw overwrites its own slot before issuing the call.
+            let mut out = 0;
+            for slot in slots.iter_mut() {
+                if slot.id != 0 {
+                    unload_ssbo(slot.id);
+                }
+                slot.id = create_ssbo(need, None, USAGE_STREAM).map_err(mlua::Error::external)?;
+                slot.bytes = need;
+                out = slot.id;
+            }
+            *next = 1 % slots.len();
+            return write_ssbo(out, bytes, 0, need).map(|()| out);
+        }
+        let idx = *next % slots.len();
+        let (id, result) = {
+            let slot = &mut slots[idx];
+            let id = slot.id;
+            let result = write_ssbo(id, bytes, 0, need);
+            (id, result)
+        };
+        *next = (idx + 1) % slots.len();
+        result.map(|()| id)
+    })
+}
+
+#[cfg(not(has_compute))]
+fn staging_take(_bytes: &[u8]) -> LuaResult<u32> {
+    Err(mlua::Error::external(
+        "gfx.gpu draw: unreachable on this backend (require_compute gate failed)",
+    ))
+}
+
+/// Byte view of an f32 slice for the staging copy. `f32` has no invalid bit
+/// patterns and the alignment matches, so every byte of the view is valid.
+fn f32_bytes(s: &[f32]) -> &[u8] {
+    // SAFETY: same length in bytes (4 per element), same alignment (4), and
+    // `u8` has no invalid values — the view can never be unsound to read.
+    unsafe { std::slice::from_raw_parts(s.as_ptr().cast(), s.len() * 4) }
+}
+
 #[cfg(has_compute)]
 fn read_ssbo(id: u32, offset: u32, len: u32) -> LuaResult<Vec<u8>> {
     let mut out = vec![0u8; len as usize];
@@ -2284,26 +2372,48 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // One closure shape per topology; the sprite family additionally pulls
     // the sheet texture + batch_uv (the sspr_batch_buf contract, minus
     // rotation — the GPU sprite batch is the homogeneous rotation-0 field).
+    // v2.1: the first argument accepts either the SSBO form (the game fills
+    // GL storage itself) or a `gfx.buffer` userdata (the engine stages the
+    // buffer's floats into its own rotating SSBO) — the latter lets a game
+    // keep exactly one fill buffer per kind for the session.
     macro_rules! batch_draw {
         ($key:literal, $fname:literal, $variant:ident, $ensure:ident, $stride:expr, $verts:expr) => {{
-            let f = lua.create_function(|_, (buf, count): (LuaAnyUserData, f64)| {
+            let f = lua.create_function(|_, (src, count): (LuaAnyUserData, f64)| {
                 require_compute($fname)?;
-                let s = buf.borrow::<Ssbo>()?;
-                let id = s.id();
-                if id == 0 {
-                    return Err(mlua::Error::external(format!(
-                        "{}: the ssbo has been unloaded",
-                        $fname
-                    )));
+                if let Ok(s) = src.borrow::<Ssbo>() {
+                    let id = s.id();
+                    if id == 0 {
+                        return Err(mlua::Error::external(format!(
+                            "{}: the ssbo has been unloaded",
+                            $fname
+                        )));
+                    }
+                    let n = validate_batch_count($fname, count, $stride, $verts, s.size())
+                        .map_err(mlua::Error::external)?;
+                    if n == 0 {
+                        return Ok(()); // nothing to draw; skip the program build too
+                    }
+                    let st = $ensure().map_err(mlua::Error::external)?;
+                    return with_draw(|_| {
+                        draw_batch(&Family::$variant, &st, id, n, SprArgs::default());
+                    });
                 }
-                let n = validate_batch_count($fname, count, $stride, $verts, s.size())
+                // gfx.buffer staging form: copy the buffer's floats into an
+                // engine-owned slot and draw from it — inside the validated
+                // borrow, so no transient copy is needed. Capacity is
+                // validated before any draw so a bad call errors without
+                // touching the render pass.
+                let n = validate_batch_count($fname, count, $stride, $verts, u32::MAX)
                     .map_err(mlua::Error::external)?;
                 if n == 0 {
                     return Ok(()); // nothing to draw; skip the program build too
                 }
-                let st = $ensure().map_err(mlua::Error::external)?;
-                with_draw(|_| {
-                    draw_batch(&Family::$variant, &st, id, n, SprArgs::default());
+                super::buffer::with_floats(&src, (n * $stride) as f64, $fname, |data| {
+                    let id = staging_take(f32_bytes(&data[..n * $stride]))?;
+                    let st = $ensure().map_err(mlua::Error::external)?;
+                    with_draw(|_| {
+                        draw_batch(&Family::$variant, &st, id, n, SprArgs::default());
+                    })
                 })
             })?;
             gfx_tbl.set($key, wrap(lua, f, $fname, &["userdata", "number"])?)?;
@@ -2368,15 +2478,36 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             f32,
         )| {
             require_compute("gfx.gpu_sspr_draw")?;
-            let s = buf.borrow::<Ssbo>()?;
-            let id = s.id();
-            if id == 0 {
-                return Err(mlua::Error::external(
-                    "gfx.gpu_sspr_draw: the ssbo has been unloaded",
-                ));
-            }
-            let n = validate_batch_count("gfx.gpu_sspr_draw", count, STRIDE_SPRS, 6, s.size())
-                .map_err(mlua::Error::external)?;
+            // v2.1: SSBO form (game fills GL storage) or gfx.buffer staging
+            // form (engine copies the buffer's floats into its own slot).
+            let (id, n) = if let Ok(s) = buf.borrow::<Ssbo>() {
+                let id = s.id();
+                if id == 0 {
+                    return Err(mlua::Error::external(
+                        "gfx.gpu_sspr_draw: the ssbo has been unloaded",
+                    ));
+                }
+                let n = validate_batch_count("gfx.gpu_sspr_draw", count, STRIDE_SPRS, 6, s.size())
+                    .map_err(mlua::Error::external)?;
+                (id, n)
+            } else {
+                let n = validate_batch_count("gfx.gpu_sspr_draw", count, STRIDE_SPRS, 6, u32::MAX)
+                    .map_err(mlua::Error::external)?;
+                if n == 0 {
+                    return Ok(());
+                }
+                let mut id = 0;
+                super::buffer::with_floats(
+                    &buf,
+                    (n * STRIDE_SPRS) as f64,
+                    "gfx.gpu_sspr_draw",
+                    |data| {
+                        id = staging_take(f32_bytes(&data[..n * STRIDE_SPRS]))?;
+                        Ok(())
+                    },
+                )?;
+                (id, n)
+            };
             if n == 0 {
                 return Ok(());
             }

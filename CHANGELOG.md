@@ -3,7 +3,7 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## Unreleased
+## v2.3.5 - December 18, 2026
 
 Performance:
 
@@ -24,6 +24,23 @@ Performance:
   the per-frame cost is one `used_memory()` read plus a branch. The
   decision math is unit-tested in `core::lua::vm::guard_tests`; see
   DEVELOPING.md "Heap overshoot guard".
+
+Additions:
+
+- The stock GPU batch draw family (`gfx.gpu_pxs_draw` / `gpu_lines_draw` /
+  `gpu_rects_fill_draw` / `gpu_circs_fill_draw` / `gpu_tris_fill_draw` /
+  `gpu_sspr_draw`) accepts a `gfx.buffer` userdata in place of the SSBO.
+  The engine copies the buffer's floats into an internally managed rotating
+  staging SSBO and draws from it, so a game fills one buffer per prim kind
+  through the existing `buffer_addr` FFI pointer (or `buf:put`/`buf:pack`)
+  and never allocates or retains a per-draw-slot SSBO + float array pair.
+  Same row layout, same palette-slot contract as the SSBO form; the SSBO
+  form is unchanged and remains the right tool when a game manages GL
+  storage itself. This is the engine-side enabler for draw batchers to hold
+  O(kinds) memory instead of O(draw slots) — a batcher keeping one array +
+  SSBO per draw slot retained ~37 MB of session-long LuaJIT heap on a
+  bullet-hell wave-start frame; the staging form holds one fill buffer per
+  kind instead.
 
 ## v2.3.2 - v2.3.4 - December 16, 2026
 

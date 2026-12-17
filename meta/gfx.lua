@@ -801,7 +801,7 @@ function gfx.gpu_points_draw(ssbo, count, size, mode) end
 -- ---------------------------------------------------------------------------
 
 ---The GPU twins of the CPU geometric batches (`gfx.pxs`, `gfx.lines`,
----`gfx.rects_fill`, `gfx.circs_fill`, `gfx.tris_fill`): one SSBO of
+---`gfx.rects_fill`, `gfx.circs_fill`, `gfx.tris_fill`): one data buffer of
 ---flattened batch entries in, ONE draw call out, colors resolved through
 ---the active palette exactly like the CPU path (slot 0 = true white,
 ---out-of-range = magenta, the trailing alpha 0..1 multiplies the slot's
@@ -809,54 +809,70 @@ function gfx.gpu_points_draw(ssbo, count, size, mode) end
 ---winding fix, and draw order is painter's order like every engine draw.
 ---Must be called inside `_draw`; requires GL 4.3 (probe
 ---`gfx.gpu_caps().compute` and keep the CPU batch call as fallback).
----The SSBO row is the Lua batch entry flattened, in field order:
+---The row is the Lua batch entry flattened, in field order:
 ---  gpu_pxs_draw        {x, y, c, a}                     -> 4 floats/entry
 ---  gpu_lines_draw      {x1, y1, x2, y2, c, a}           -> 6 floats/entry
 ---  gpu_rects_fill_draw {x, y, w, h, c, a}               -> 6 floats/entry
 ---  gpu_circs_fill_draw {x, y, r, c, a}                 -> 5 floats/entry
 ---  gpu_tris_fill_draw  {x1, y1, x2, y2, x3, y3, c, a}   -> 8 floats/entry
----Entries past `count` are ignored; `count` 0 skips the draw. Pack the
----rows with `string.pack("<f...", ...)` (lua55, chunked) or the FFI float
----array (LuaJIT), then `gfx.ssbo_write` once per kind per frame.
----@param ssbo userdata  buffer holding the flattened entries (binding 0)
----@param count number   entry count (whole number >= 0)
-function gfx.gpu_pxs_draw(ssbo, count) end
+---Entries past `count` are ignored; `count` 0 skips the draw.
+---
+---Two buffer forms for the first argument:
+---
+---  1. An SSBO (`gfx.ssbo_create` + `gfx.ssbo_write`): the game fills GL
+---     storage itself and owns one SSBO per draw slot. Pack the rows with
+---     `string.pack("<f...", ...)` (lua55, chunked) or the FFI float array
+---     (LuaJIT), then `gfx.ssbo_write` once per kind per frame.
+---  2. A `gfx.buffer` userdata (v2.1 staging form): the engine copies the
+---     buffer's floats into an internally managed staging SSBO and draws
+---     from it. Fill it through `buf:put` / `buf:pack` (lua55) or via
+---     `ffi.cast("float*", gfx.buffer_addr(buf))` (LuaJIT) — then just call
+---     `gfx.gpu_pxs_draw(buf, count)`. One buffer per kind survives the
+---     whole session, so steady state allocates nothing and holds nothing
+---     beyond the fill buffers themselves.
+---
+---@param src userdata  SSBO with the flattened entries, or a `gfx.buffer` to stage
+---@param count number  entry count (whole number >= 0)
+function gfx.gpu_pxs_draw(src, count) end
 
 ---GPU twin of `gfx.lines`: 1px lines with rounded endpoints, GL_LINES —
 ---the same primitives raylib's DrawLine submits. See `gfx.gpu_pxs_draw`
----for the row layout and platform story.
----@param ssbo userdata
+---for the row layout, the SSBO vs `gfx.buffer` forms, and platform story.
+---@param src userdata
 ---@param count number
-function gfx.gpu_lines_draw(ssbo, count) end
+function gfx.gpu_lines_draw(src, count) end
 
 ---GPU twin of `gfx.rects_fill`: filled rects from the rounded top-left
 ---over the rounded (w, h). See `gfx.gpu_pxs_draw`.
----@param ssbo userdata
+---@param src userdata
 ---@param count number
-function gfx.gpu_rects_fill_draw(ssbo, count) end
+function gfx.gpu_rects_fill_draw(src, count) end
 
 ---GPU twin of `gfx.circs_fill`: a true disc of radius `r` centered on the
 ---rounded (x, y) (raylib's CPU circle fans a 36-gon — sub-pixel edge
 ---pixels can differ, coverage intent is identical). See
 ---`gfx.gpu_pxs_draw`.
----@param ssbo userdata
+---@param src userdata
 ---@param count number
-function gfx.gpu_circs_fill_draw(ssbo, count) end
+function gfx.gpu_circs_fill_draw(src, count) end
 
 ---GPU twin of `gfx.tris_fill`: filled triangles, verts rounded, winding
 ---fixed shader-side so callers pass points in any order. See
 ---`gfx.gpu_pxs_draw`.
----@param ssbo userdata
+---@param src userdata
 ---@param count number
-function gfx.gpu_tris_fill_draw(ssbo, count) end
+function gfx.gpu_tris_fill_draw(src, count) end
 
 ---GPU twin of `gfx.sspr_batch_buf` at rotation 0: one source rect, one
----tint, `count` destinations from an SSBO of flat (x, y) pairs — one
----draw call for the whole sprite field. The texture, source-rect UVs
----(negative `sw`/`sh` flip exactly like the CPU path) and tint resolve
----through the same palette lookup as the geometric GPU batches. Rotation
----stays on the CPU path. Requires GL 4.3; see `gfx.gpu_pxs_draw`.
----@param ssbo userdata   buffer of (x, y) pairs — the `gfx.buffer` layout
+---tint, `count` destinations from flat (x, y) pairs — one draw call for
+---the whole sprite field. The texture, source-rect UVs (negative
+---`sw`/`sh` flip exactly like the CPU path) and tint resolve through the
+---same palette lookup as the geometric GPU batches. Rotation stays on the
+---CPU path. Requires GL 4.3; see `gfx.gpu_pxs_draw`. The first argument
+---accepts an SSBO (game fills GL storage) or a `gfx.buffer` (v2.1
+---staging form — the engine stages internally; the buffer layout is the
+---same `(x, y)` pairs `gfx.sspr_batch_buf` reads).
+---@param src userdata    SSBO or `gfx.buffer` of (x, y) pairs
 ---@param count number    sprite count (whole number >= 0)
 ---@param sx number       source rect x
 ---@param sy number       source rect y
