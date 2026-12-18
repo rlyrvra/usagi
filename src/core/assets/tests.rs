@@ -265,3 +265,275 @@ fn music_library_set_volume_clamps_and_stores() {
     lib.set_volume(-1.0);
     assert_eq!(lib.volume, 0.0);
 }
+
+/// Boots a two-file project (main + enemy class module) the way the engine
+/// does (install_require + load_script + _init), so reload tests can apply
+/// an on-disk edit and run the same seam the dev session uses:
+/// `clear_user_modules` + `load_script` (no `_init`).
+///
+/// Uses the engine's own VM factory (`new_lua` = full stdlib incl. `debug`),
+/// matching production: the reload wrapper's merge is defined against
+/// `debug.getmetatable` / `debug.setmetatable`.
+fn boot_two_file_project(root: &std::path::Path, enemy_src: &str) -> (Lua, Rc<dyn VirtualFs>) {
+    let lua = crate::core::lua::new_lua();
+    fs::write(
+        root.join("main.lua"),
+        r#"
+State = State or {}
+-- Global on purpose so the harness can read the module table handle.
+Enemy = require("enemy")
+function _init()
+  State.spawned = State.spawned or {}
+  State.spawned[1] = Enemy.new(7)
+end
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("enemy.lua"), enemy_src).unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_init")
+        .unwrap()
+        .call::<()>(())
+        .unwrap();
+    (lua, vfs)
+}
+
+const ENEMY_V1: &str = r#"
+local Enemy = {}
+Enemy.__index = Enemy
+Enemy.VERSION = "v1"
+Enemy.LEGACY = "old"
+Enemy.TUNING = { speed = 1, legacy = 2 }
+function Enemy.new(x)
+  local e = setmetatable({}, Enemy)
+  e.hp = x
+  return e
+end
+function Enemy:describe()
+  return self.hp .. ":" .. Enemy.VERSION
+end
+return Enemy
+"#;
+
+/// The core live-reload contract: the old module table keeps its identity,
+/// edited fields land on it, fields missing from the new chunk are removed,
+/// nested tables are replaced (not merged), the old table adopts the new
+/// metatable, and an object created before the save calls the edited method.
+#[test]
+fn reload_keeps_module_identity_and_merges_edits() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let (lua, vfs) = boot_two_file_project(root, ENEMY_V1);
+    // Capture the pre-reload module table and prove the object works.
+    let old_enemy: LuaTable = lua.globals().get("Enemy").unwrap();
+    lua.globals().set("_old_enemy", old_enemy).unwrap();
+    let described: String = lua
+        .load("return State.spawned[1]:describe()")
+        .eval()
+        .unwrap();
+    assert_eq!(described, "7:v1");
+
+    // The developer saves an edited enemy.lua: version bumped, LEGACY and
+    // TUNING.legacy removed, TUNING.speed changed, a field added, and the
+    // module gains a metatable.
+    fs::write(
+        root.join("enemy.lua"),
+        r#"
+local Enemy = {}
+Enemy.__index = Enemy
+Enemy.VERSION = "v2"
+Enemy.TUNING = { speed = 9 }
+Enemy.EXTRA = "added"
+function Enemy.new(x)
+  local e = setmetatable({}, Enemy)
+  e.hp = x
+  return e
+end
+function Enemy:describe()
+  return "edited " .. self.hp .. ":" .. Enemy.VERSION
+end
+return setmetatable(Enemy, { __usagi_v2 = true })
+"#,
+    )
+    .unwrap();
+
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+
+    let check = |snippet: &str| -> bool {
+        lua.load(snippet)
+            .eval::<bool>()
+            .unwrap_or_else(|e| panic!("{snippet}: {e}"))
+    };
+    assert!(
+        check("return _old_enemy == Enemy and _old_enemy == package.loaded['enemy']"),
+        "the old module table must keep its identity as require's result"
+    );
+    assert!(
+        check("return Enemy.VERSION == 'v2'"),
+        "edited field applied"
+    );
+    assert!(check("return Enemy.LEGACY == nil"), "removed field is gone");
+    assert!(
+        check("return Enemy.TUNING.speed == 9 and Enemy.TUNING.legacy == nil"),
+        "nested tables are replaced, not merged"
+    );
+    assert!(
+        check("return Enemy.EXTRA == 'added'"),
+        "added field present"
+    );
+    assert!(
+        check("return getmetatable(Enemy) ~= nil and getmetatable(Enemy).__usagi_v2 == true"),
+        "the old table adopted the new metatable"
+    );
+    assert!(
+        check("return State.spawned[1]:describe() == 'edited 7:v2'"),
+        "an object created before the save calls the edited method"
+    );
+    assert!(
+        check("return getmetatable(State.spawned[1]) == Enemy"),
+        "the object's metatable is the merged module table"
+    );
+}
+
+/// A module that stops returning a table is replaced wholesale and the
+/// reload still succeeds (story: refactoring a module's shape doesn't wedge
+/// the reload).
+#[test]
+fn reload_replaces_table_module_that_turned_non_table() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let (lua, vfs) = boot_two_file_project(root, ENEMY_V1);
+    fs::write(
+        root.join("enemy.lua"),
+        "return function(x) return x * 2 end",
+    )
+    .unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    let kind: String = lua.load("return type(Enemy)").eval().unwrap();
+    assert_eq!(kind, "function");
+    let doubled: i32 = lua.load("return Enemy(21)").eval().unwrap();
+    assert_eq!(doubled, 42);
+}
+
+/// Modules that never returned a table keep reloading exactly as they did
+/// before identity keeping existed (story: non-table modules unaffected).
+#[test]
+fn reload_non_table_module_keeps_today_behavior() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.lua"), "slogan = require('slogan')").unwrap();
+    fs::write(root.join("slogan.lua"), "return 'v1'").unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    fs::write(root.join("slogan.lua"), "return 'v2'").unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    let slogan: String = lua.globals().get("slogan").unwrap();
+    assert_eq!(slogan, "v2");
+}
+
+/// A module a reload never re-required keeps its stash entry, so a lazy
+/// `require` at a later point still merges into the old identity instead of
+/// breaking objects that held it.
+#[test]
+fn lazy_require_after_reload_keeps_identity() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.lua"), "").unwrap();
+    fs::write(root.join("lazy.lua"), "return { VERSION = 1 }").unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.load("_old = require('lazy')").exec().unwrap();
+    fs::write(root.join("lazy.lua"), "return { VERSION = 2 }").unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    // The reload's re-run never required `lazy`; require it now.
+    let ok: bool = lua
+        .load("local m = require('lazy'); return m == _old and m.VERSION == 2")
+        .eval()
+        .unwrap();
+    assert!(ok, "lazy require must merge into the old identity");
+}
+
+/// Modules injected through `package.preload` are neither dropped nor
+/// stashed, even when a same-named file exists in the VFS: they are not
+/// file-backed, and dropping them would re-run the preload function on
+/// every save.
+#[test]
+fn clear_user_modules_leaves_preload_backed_modules_alone() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.lua"), "").unwrap();
+    // Both a preload injection and a same-named file on disk.
+    fs::write(root.join("injected.lua"), "return { from = 'file' }").unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    lua.load(
+        r#"
+package.preload["injected"] = function() return { from = "preload" } end
+inj = require("injected")
+"#,
+    )
+    .exec()
+    .unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    let ok: bool = lua
+        .load(
+            r#"local v = package.loaded["injected"]
+               return v ~= nil and v == inj and v.from == "preload""#,
+        )
+        .eval()
+        .unwrap();
+    assert!(ok, "preload-backed module must survive the clear untouched");
+}
+
+/// The merge must bypass metamethods: a module guarded by a read-only
+/// `__newindex` merges without raising, and the guard is replaced by the
+/// new chunk's metatable (or none).
+#[test]
+fn reload_merge_bypasses_metatable_guards() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.lua"), "M = require('guard')").unwrap();
+    fs::write(
+        root.join("guard.lua"),
+        r#"
+local M = {}
+return setmetatable(M, {
+  __newindex = function() error("module is read-only", 0) end,
+  __index = { VERSION = "v1" },
+})
+"#,
+    )
+    .unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    let m: LuaTable = lua.globals().get("M").unwrap();
+    lua.globals().set("_old_m", m).unwrap();
+    fs::write(root.join("guard.lua"), "return { VERSION = 'v2' }").unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    let ok: bool = lua
+        .load(
+            r#"return M == _old_m and M.VERSION == 'v2'
+               and getmetatable(M) == nil"#,
+        )
+        .eval()
+        .unwrap();
+    assert!(
+        ok,
+        "merge must rawset past __newindex and adopt the new (nil) metatable"
+    );
+}

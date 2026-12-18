@@ -1,4 +1,4 @@
-//! core/assets/mod.rs (v3.0)
+//! core/assets/mod.rs (v3.1)
 //!
 //! Asset-loading hub. Every loader reads through `VirtualFs`, so disk projects
 //! and fused bundles are indistinguishable downstream.

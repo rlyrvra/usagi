@@ -1,4 +1,4 @@
-//! core/assets/script.rs (v1.0)
+//! core/assets/script.rs (v2.0)
 //!
 //! Script execution and the `require` contract.
 //!
@@ -9,11 +9,82 @@
 //! - The loader is pre-compiled in the searcher. A compile failure returns a
 //!   Lua thunk that calls `error()`, never a Rust `Err` — the `lua_error`
 //!   longjmp must not cross Rust frames (Windows MSVC aborts).
+//! - Every Rust closure in the searcher returns `Ok`; the only Lua-visible
+//!   errors are raised inside Lua frames (the error thunk, the reload
+//!   wrapper) so the same Windows constraint holds for the reload path.
+//!
+//! Live reload identity (v2.0): a live reload clears `package.loaded` and
+//! re-runs the entry chunk, so every module would come back as a NEW table —
+//! objects created before the save kept pointing at the old one and silently
+//! ignored edited methods. Now `clear_user_modules` stashes each dropped
+//! module's table in a registry table, and the searcher wraps the loader of
+//! any stashed module: when the chunk returns a table again, the new fields
+//! are merged into the OLD table (shallow: nested tables are replaced, not
+//! merged), keys missing from the new table are removed, the old table
+//! adopts the new table's metatable, and require caches the old table. The
+//! re-run graph, the surviving game state, and any objects all share one
+//! module identity per name. Non-table modules (a function or a string
+//! return) and modules that change shape reload exactly as they always did:
+//! the fresh value replaces the old one. Stash entries a reload never
+//! re-required stay put, so a lazy `require` much later still merges into
+//! the old identity instead of breaking objects that held it.
 
 use crate::core::preprocess::preprocess;
 use crate::core::vfs::VirtualFs;
 use mlua::prelude::*;
 use std::rc::Rc;
+
+/// Registry key holding the stash of previous module tables
+/// (`module name -> old table`) that `clear_user_modules` fills and the
+/// searcher consumes. Lives for the VM's lifetime; a reset rebuilds the VM,
+/// so stale entries cannot cross a hard reset.
+const OLD_MODULES_REG: &str = "usagi.old_modules";
+
+/// Registry key holding the Lua reload wrapper builder compiled once by
+/// `install_require`.
+const RELOAD_WRAPPER_REG: &str = "usagi.reload_wrapper";
+
+/// Builder for the per-module reload wrapper: `call(loader, old, stash, name)`
+/// returns a function require can use as the loader. On call it runs the real
+/// loader, drops the stash entry, and — when the module returned a table —
+/// merges the new table into the old one and returns the old identity.
+///
+/// Runs on the engine VM (`new_lua` opens the full stdlib, so `debug` is
+/// available) and raises only inside Lua frames, keeping the searcher's Rust
+/// closures infallible.
+///
+/// The merge must bypass metamethods: module tables can carry `__index`
+/// defaults, `__pairs` shims (5.2+), or read-only `__newindex` guards, and a
+/// plain `old[k] = v` merge would raise, redirect, or iterate phantom fields.
+/// Both metatables are stripped for the merge so `pairs` walks the physical
+/// hash parts, then `old` adopts `new`'s metatable and `new` gets its own
+/// back (the re-run chunk's closures still reference the new table through
+/// their upvalues). Mutating a table you are iterating is only legal for the
+/// current key, and removing is exactly what the second loop does.
+const RELOAD_WRAPPER_LUA: &str = r##"
+return function(loader, old, stash, name)
+  local function merge_module(old_t, new_t)
+    local mt = debug.getmetatable(new_t)
+    debug.setmetatable(old_t, nil)
+    debug.setmetatable(new_t, nil)
+    for k, v in pairs(new_t) do rawset(old_t, k, v) end
+    for k in pairs(old_t) do
+      if rawget(new_t, k) == nil then rawset(old_t, k, nil) end
+    end
+    debug.setmetatable(new_t, mt)
+    debug.setmetatable(old_t, mt)
+  end
+  return function(...)
+    local res = loader(...)
+    stash[name] = nil
+    if type(res) == "table" then
+      merge_module(old, res)
+      return old
+    end
+    return res
+  end
+end
+"##;
 
 pub fn load_script(lua: &Lua, vfs: &dyn VirtualFs) -> LuaResult<()> {
     let bytes = vfs
@@ -60,6 +131,20 @@ pub fn install_require(lua: &Lua, vfs: Rc<dyn VirtualFs>) -> LuaResult<()> {
                                 .call::<LuaFunction>(msg_str)?
                         }
                     };
+                    // Live reload identity: if clear_user_modules stashed a
+                    // previous table for this module, hand require a wrapper
+                    // that merges the fresh chunk into the old table and
+                    // returns the old identity. The stash lives in the
+                    // registry, so built-in libraries (never stashed) and
+                    // package.preload entries (never cleared) cannot reach
+                    // this path. Every failure here degrades to the plain
+                    // loader — the searcher must stay infallible.
+                    if let Some(wrapped) = reload_wrapper(lua, &name, loader.clone()) {
+                        return Ok(LuaMultiValue::from_vec(vec![
+                            LuaValue::Function(wrapped),
+                            LuaValue::String(lua.create_string(&chunk_name)?),
+                        ]));
+                    }
                     Ok(LuaMultiValue::from_vec(vec![
                         LuaValue::Function(loader),
                         LuaValue::String(lua.create_string(&chunk_name)?),
@@ -78,6 +163,11 @@ pub fn install_require(lua: &Lua, vfs: Rc<dyn VirtualFs>) -> LuaResult<()> {
     new_searchers.raw_push(searcher)?;
     package.set("searchers", new_searchers.clone())?;
     package.set("loaders", new_searchers)?;
+    let wrapper: LuaFunction = lua
+        .load(RELOAD_WRAPPER_LUA)
+        .set_name("=usagi/reload_wrapper.lua")
+        .eval()?;
+    lua.set_named_registry_value(RELOAD_WRAPPER_REG, wrapper)?;
     Ok(())
 }
 
@@ -85,18 +175,64 @@ pub fn install_require(lua: &Lua, vfs: Rc<dyn VirtualFs>) -> LuaResult<()> {
 /// built-in libraries alone. Uses `module_mtime` (a stat) rather than
 /// `read_module` (a full read) for the membership test, since this fires on
 /// potentially every saved keystroke.
+///
+/// Tables are stashed in the `OLD_MODULES_REG` registry table first so the
+/// searcher can merge the re-run module into the old identity (see the
+/// module header). Modules injected through `package.preload` are neither
+/// dropped nor stashed: they are not file-backed even when a same-named
+/// file exists in the VFS, and dropping them would re-run the preload
+/// function on every save.
 pub fn clear_user_modules(lua: &Lua, vfs: &dyn VirtualFs) -> LuaResult<()> {
     let package: LuaTable = lua.globals().get("package")?;
     let loaded: LuaTable = package.get("loaded")?;
+    let preload: Option<LuaTable> = package.get("preload").ok();
+    let stash: LuaTable = match lua.named_registry_value::<Option<LuaTable>>(OLD_MODULES_REG)? {
+        Some(t) => t,
+        None => {
+            let t = lua.create_table()?;
+            lua.set_named_registry_value(OLD_MODULES_REG, t.clone())?;
+            t
+        }
+    };
     let mut to_remove: Vec<String> = Vec::new();
     for pair in loaded.pairs::<String, LuaValue>() {
-        let (key, _) = pair?;
-        if vfs.module_mtime(&key).is_some() {
-            to_remove.push(key);
+        let (key, value) = pair?;
+        if vfs.module_mtime(&key).is_none() {
+            continue;
         }
+        if preload
+            .as_ref()
+            .is_some_and(|p| p.contains_key(key.as_str()).unwrap_or(false))
+        {
+            continue;
+        }
+        if let LuaValue::Table(t) = value {
+            stash.raw_set(key.as_str(), t)?;
+        }
+        to_remove.push(key);
     }
     for key in to_remove {
         loaded.set(key, LuaValue::Nil)?;
     }
     Ok(())
+}
+
+/// Builds the reload wrapper for `name` when the stash holds a previous
+/// table for it: `Some(merged_loader)` for require to cache, `None` to keep
+/// the plain loader (no stash entry, or a stash/registry hiccup — both
+/// degrade to today's replace-on-reload behavior rather than an error).
+fn reload_wrapper(lua: &Lua, name: &str, loader: LuaFunction) -> Option<LuaFunction> {
+    let stash = lua
+        .named_registry_value::<Option<LuaTable>>(OLD_MODULES_REG)
+        .ok()
+        .flatten()?;
+    let old = stash.raw_get::<Option<LuaTable>>(name).ok().flatten()?;
+    // The builder chunk never fails at call time (it only closes over its
+    // arguments); a registry miss means install_require never ran on this VM,
+    // which cannot happen for a VM that reached the searcher.
+    let builder = lua
+        .named_registry_value::<Option<LuaFunction>>(RELOAD_WRAPPER_REG)
+        .ok()
+        .flatten()?;
+    builder.call::<LuaFunction>((loader, old, stash, name)).ok()
 }
