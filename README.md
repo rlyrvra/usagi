@@ -327,7 +327,8 @@ usagi.load()
 usagi.read_json(path) -- read data/<path> as a Lua table
 usagi.read_text(path) -- read data/<path> as a string
 usagi.to_json(t) -- serialize a Lua table to a JSON string (same shape rules as usagi.save)
-usagi.menu_item(label, callback) -- up to 3; callback `return true` keeps menu open
+usagi.menu_item(label, callback) -- up to 3; same label replaces in place;
+                                  -- callback `return true` keeps menu open
 usagi.clear_menu_items()
 usagi.toggle_fullscreen() -- flips fullscreen, returns the new state as bool
 usagi.is_fullscreen()
@@ -1515,7 +1516,9 @@ Engine-level info and persistence.
   rendered in the active font. Pure utility (no rendering); callable from any
   callback.
 - `usagi.menu_item(label, callback)` — register a pause-menu item (up to 3).
-  The callback returning `true` keeps the menu open.
+  Registering a label that already exists replaces that entry's callback and
+  keeps its position, so top-level registration is idempotent across live
+  reloads. The callback returning `true` keeps the menu open.
 - `usagi.clear_menu_items()` — remove all registered items.
 - `usagi.toggle_fullscreen()` — flips fullscreen, returns the new state as bool.
 - `usagi.is_fullscreen()` — current fullscreen state.
@@ -1592,11 +1595,11 @@ function _draw(_dt)
 end
 ```
 
-Hot reload: any save to a file under `data/` triggers the same script re-run
+Live reload: any save to a file under `data/` triggers the same script re-run
 that a `.lua` save does. State globals (capitalized vars set in `_init`) are
 preserved across reloads; if you want a true reset, press F5. Bundled builds
-have no mtimes, so hot reload is a dev-only convenience; exported games read
-once from the bundle.
+have no filesystem to watch, so live reload is a dev-only convenience; exported
+games read once from the bundle.
 
 For CSV, use `read_text` + Lua splitting (see `examples/level_from_csv/`).
 
@@ -1780,17 +1783,41 @@ Pico-8 shim covers the familiar drawing/input vocabulary.
 
 ## Writing Reload-Friendly Scripts
 
-All Lua code chunks re-execute on save, so any top-level `local` bindings get
-re-bound on auto reload. A `local State` at module scope would get reset to a
-fresh table on every save and obliterate the running game; it has to be a
-global. The pattern:
+Live reload (the only term used here — you may see older texts say "hot
+reload") re-runs your Lua on every save: user modules are cleared and the
+main script re-executes, while `State` survives and `_init` does not run.
+The engine keeps module tables' identity across reloads, so a class module
+whose objects are already spawned picks up edited methods (see
+[Reset](#reset)). These are the rules that make a script reload cleanly;
+`usagi init` starts you out with them, and
+`examples/live_reload_demo/` demonstrates each one.
 
-- **Mutable game state** → a single capitalized global, conventionally `State`,
-  assigned only inside `_init`. `_init` runs once at startup and on
-  [Reset](#reset), so the table outlives reloads. Saved edits keep your
-  in-progress game intact.
-- **Constants** → file-scope `local`. Re-binding to the same value each reload
-  is harmless.
+- **Mutable state goes in `State`.** One capitalized global, conventionally
+  `State`, holding every counter, cache, flag, and entity list. `State =
+  State or {}` and `State.x = State.x or default` let you add a field
+  mid-session without pressing F5 — the idiom initializes where the field is
+  used, so an old session grows the field on the next reload instead of
+  losing it. Modules hold no mutable state: a module-local counter resets to
+  zero on every save because the module chunk re-runs.
+- **The top level of a file only declares things** — locals, functions,
+  requires, data reads (`usagi.read_json` at the top of a chunk is the
+  pattern). Actions go in `_init` or the callbacks. A `usagi.menu_item` call
+  at the top level is fine: same-label registration replaces the entry
+  instead of appending a duplicate. Starting a sound or spawning entities at
+  the top level would repeat on every save.
+- **Classes live in their own module.** The module table (its methods,
+  constants, and metatable) keeps its identity across reloads, so objects
+  created with `setmetatable(e, Enemy)` before a save call the edited
+  methods after it. Class tables defined in the main script or held in other
+  capitalized globals do NOT get this: their identity is whatever the last
+  re-run created.
+- **Store keys rather than closures in `State`.** A closure captured before
+  a save keeps running the old code. Store the data (a scene name, a
+  behavior key) and let the re-run code resolve it to a fresh function:
+  `State.enemy_behaviour = "chase"` read against the module table each frame
+  reloads cleanly; a stored `function() ... end` goes stale.
+- **Constants** → file-scope `local` or module fields. Re-binding to the
+  same value each reload is harmless.
 - **Required modules** → either file-scope `local Foo = require("foo")`, or a
   capitalized global `Foo = require("foo")` if you want `Foo` reachable from
   every file without re-requiring.
@@ -1805,20 +1832,40 @@ global named `score`, `timer`, etc.
 
 ## Reset
 
-Usagi watches the running script file and re-executes it when you save. The new
-`_update` and `_draw` take effect on the next frame. Your current game state can
-be **preserved** across the reload so you can tweak logic mid-play without
-losing progress.
+**Live reload** re-runs your Lua when you save. On the next frame the new
+`_update` and `_draw` are live, your edits are applied, and the running game
+keeps going:
 
-- `_init()` is **not** called on a save-triggered live reload.
+- `State` and every global survive; `_init()` is **not** called.
+- Module tables keep their identity: if a module returned a table before and
+  returns a table again, the new fields are copied onto the old table, fields
+  the new chunk no longer defines are removed, nested tables are replaced
+  (not merged), and the old table adopts the new metatable. Objects whose
+  metatable is a module — the standard `setmetatable(e, Enemy)` class style —
+  call the edited methods. Modules that return something else (a function, a
+  string) reload as they always did: the fresh value replaces the old one.
+- A save that doesn't compile is skipped entirely: no module is cleared, the
+  previous callbacks keep running, and the overlay shows
+  `reload skipped (compile)` with the error. Fix the file and the next save
+  applies everything saved since the last good reload — including edits to
+  other files saved while it was broken. An untouched broken file nothing
+  requires never blocks a reload.
+- `usagi.menu_item` with a label that already exists replaces that entry's
+  callback and keeps its position, so top-level menu registration is
+  idempotent across saves. A new label still appends.
+- A runtime error during a reload still keeps the previous callbacks running
+  and shows the error, same as before.
 
-Press **F5** (or **Ctrl+R** / **Cmd+R**) for a hard reset. The pause menu's
+Press **F5** (or **Ctrl+R** / **Cmd+R**) for a hard reset — the full rebuild
+when identity-keeping isn't what you want. The pause menu's
 **Reset Game** item does the same thing. Reset re-runs `_init()` so anything you
 build there starts from scratch, while leaving the rest of the session alone.
 
 What a reset clears:
 
 - `State` and any other globals you assign in `_init`, since `_init` re-runs.
+  The module-identity stash is rebuilt with the VM, so a reset is a true
+  from-scratch load.
 - In-flight engine effects: `effect.flash`, `effect.screen_shake`,
   `effect.hitstop`, `effect.slow_mo`.
 - `usagi.menu_item` registrations from Lua. Re-register them inside `_init` if
@@ -2087,8 +2134,8 @@ re-running `loveify`.
   bindings.
 - **Shaders** (`gfx.shader_set` / `gfx.shader_uniform`). No-op stubs. Use Love's
   native shader API directly.
-- **Hot reload (F5).** Dev-loop feature that's Usagi-specific; shipped Love
-  games don't reload.
+- **Live reload / Reset (F5).** Dev-loop features that are Usagi-specific;
+  shipped Love games don't reload.
 - **FPS overlay.** Roll your own with `love.timer.getFPS()` and `gfx.text`.
 - **`usagi tools`, `usagi export`, `usagi font bake`.** Usagi CLI, not runtime
   APIs.

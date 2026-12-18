@@ -46,7 +46,7 @@ so calls don't crash, but nothing renders or fires:
 | Pause menu (`usagi.menu_item` / `clear_menu_items`) | No-op stubs                                                        |
 | Input remapping (keymap / pad-map overrides)        | Not implemented; the shim's default bindings apply unconditionally |
 | Shaders (`gfx.shader_set` / `gfx.shader_uniform`)   | No-op stubs. Use `love.graphics.newShader` directly.               |
-| Hot reload (F5)                                     | Not implemented. Love games ship static; rebuild and relaunch.     |
+| Live reload / Reset (F5)                            | Not implemented. Love games ship static; rebuild and relaunch.     |
 | FPS overlay                                         | Not implemented. Roll your own with `love.timer.getFPS()`.         |
 | `usagi tools` / `export` / `font bake`              | N/A. Those are Usagi CLI subcommands, not runtime APIs.            |
 

@@ -37,7 +37,8 @@ src/
  │   ├── mod.rs                 # Session struct, re-exports, native/android/web entry
  │   ├── lifecycle.rs           # new(), install_apis()
  │   ├── frame.rs               # frame(), run_update(), run_draw(), blit_and_overlay()
- │   ├── reload.rs              # maybe_reload_assets()
+ │   ├── reload.rs              # maybe_reload_assets(): compile gate + asset reload dispatch
+ │   ├── reload_watcher.rs      # notify debouncer, path classification (desktop dev only)
  │   ├── reset.rs               # reset_game(), fire_menu_item()
  │   ├── shortcuts.rs           # handle_global_shortcuts(), toggle_fullscreen()
  │   ├── actions.rs             # apply_pause_action()
@@ -100,6 +101,7 @@ The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell cal
 8. **VFS Boundary**: All asset reads go through `VirtualFs`. Slash-relative paths, no `\`, no `..`.
 9. **Draw-buffer addresses never travel through Lua numbers**: `gfx.buffer_addr` returns a lightuserdata (type `"userdata"`), and `buffer.rs` pins the buffer in the Lua registry for the session so a cached pointer can never dangle. A Lua number is a double; pointer bits above 2^53 silently truncate. See [Draw Buffers](#draw-buffers).
 10. **Decode workers never touch GL or Lua**: `core/assets/threading.rs` runs pure CPU decode only; GPU upload happens on the main thread. Every spawn is gated behind `emscripten_has_threading_support()` on web. See [Web (Emscripten) Constraints](#web-emscripten-constraints).
+11. **Live reload skips, never half-applies, on a compile error**: the reload seam compiles every changed `.lua` (same VFS read, same preprocessor, same chunk names) before clearing `package.loaded`; a failure leaves the running game untouched. The searcher's Rust closures stay infallible (invariant 2) — the reload identity merge runs in Lua land via a registry-stored helper chunk.
 
 ## Subsystem Notes
 
@@ -109,6 +111,45 @@ The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell cal
 ### Audio (SFX & Music)
 - **SFX**: 8-voice pools per sound (round-robin steal). `VoicePool.aliases` must drop before `base` (field order is load-bearing).
 - **Music**: Bytes are intentionally leaked (`Box::leak`) because raylib's decoders hold a raw pointer into the buffer and re-read it on every `update_stream`. `music.update()` must run every frame.
+
+### Live Reload (desktop dev only)
+
+The script part of `maybe_reload_assets` is a three-stage seam, and its
+behavior is observable from Lua (the tests in `core/assets/tests.rs` drive
+exactly these stages headlessly — no window needed):
+
+1. **Accumulate + compile.** The watcher's `.lua` paths (slash-normalized at
+   classify time so Windows events pass `read_file`'s backslash guard) land
+   in `Session::pending_lua`. Before anything is cleared,
+   `assets::compile_scripts` compiles — never runs — every pending path
+   through the same VFS read, preprocessor, and chunk naming a real load
+   uses. Deleted files and `---@meta` stubs are skipped. Any compile failure
+   reports `reload skipped (compile): <file>: <error>` through the usual
+   log + overlay channel and returns early; the pending set survives so the
+   next good save applies the whole backlog.
+2. **Clear with a stash.** `clear_user_modules` drops every VFS-resolvable
+   `package.loaded` entry, but first moves each dropped table into a Lua
+   registry table (`usagi.old_modules`). `package.preload`-backed names are
+   neither dropped nor stashed: they aren't file-backed, and dropping them
+   would re-run the preload function on every save.
+3. **Re-run + merge.** `load_script` re-executes the entry chunk. When
+   `require` hits a stashed module, the searcher hands require a Lua-side
+   wrapper (compiled once into `usagi.reload_wrapper`) that runs the fresh
+   chunk, merges its fields onto the OLD table (rawset/rawget only, both
+   metatables stripped during the merge so `__pairs`/`__newindex` guards
+   can't interfere), removes keys missing from the new chunk, replaces
+   nested tables wholesale, adopts the new metatable, and returns the old
+   table so require caches the old identity. Non-table modules and shape
+   changes replace wholesale, exactly as before. Stash entries a reload
+   never re-required stay put, so a lazy require much later still merges
+   into the old identity. F5 rebuilds the VM, so the stash never crosses a
+   reset.
+
+`usagi.menu_item` replaces by label (`features/menu_items.rs`): same-label
+registration swaps the registry callback in place and keeps the position,
+exempt from the 3-item cap — top-level menu registration re-runs on every
+save and must be idempotent. New labels still append and still respect the
+cap.
 
 ### Recolor Cache
 `*_swapped` draws parse `{[from]=to}` swap tables, resolve source pixels to target palette slots, and upload to GPU textures keyed by `(kind, source id, swaps hash)`. Returns non-owning `WeakTexture2D` views. Must be drawn within the same frame; `tick`/`clear` run at frame start and can evict entries.

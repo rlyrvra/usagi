@@ -3,7 +3,42 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## Unreleased
+## v2.4.0 - December 19, 2026
+
+Features:
+- A live reload clears package.loaded and re-runs the entry chunk, so every
+  module came back as a NEW table: objects created before the save
+  (setmetatable(e, Enemy)) kept pointing at the old table and silently
+  ignored edited methods until F5 threw the session away.
+
+  Now clear_user_modules stashes each dropped module table in a Lua
+  registry table, and the vfs searcher wraps the loader of any stashed
+  module: the fresh chunk runs, its fields merge onto the OLD table
+  (rawset/rawget only, both metatables stripped during the merge so
+  __pairs/__newindex guards cannot interfere), keys missing from the new
+  chunk are removed, nested tables are replaced wholesale, the old table
+  adopts the new metatable, and require caches the old identity. The
+  re-run graph, the surviving game state, and every pre-save object share
+  one module table per name.
+
+  Non-table modules (function/string returns) and table->non-table shape
+  changes replace wholesale exactly as before. Preload-backed names are
+  neither dropped nor stashed. Stash entries a reload never re-required
+  stay put, so a lazy require much later still merges into the old
+  identity. F5 rebuilds the VM, so nothing crosses a hard reset.
+
+- The dev reload re-ran the entry chunk before it knew whether the saved
+  files even parsed, so a half-typed save cleared package.loaded, re-ran
+  half the graph, and left the game on a mix of old and new code until
+  the next good save.
+
+- Top-level usagi.menu_item calls re-run on every live-reload save, so
+  the pause menu grew a duplicate row per save until the 3-item cap
+  turned the reload itself into an error. Registering a label that
+  already exists now replaces that entry's callback in place and keeps
+  its position (the old registry key is dropped); replacement never
+  grows the store, so the cap only gates NEW labels. New labels still
+  append and still respect the cap.
 
 Fixes:
 
