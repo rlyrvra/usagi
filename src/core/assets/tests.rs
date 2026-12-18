@@ -566,3 +566,206 @@ fn compile_scripts_passes_clean_and_flags_broken_paths() {
     assert!(err.contains("broken.lua"), "got: {err}");
 }
 
+/// Copies the checked-in `examples/live_reload_demo` Lua files into a temp
+/// project (the in-repo originals must stay pristine), so the reload-cycle
+/// tests below exercise the exact demo the manual points at. Requires
+/// `cargo test` from the repo root, same as `every_example_script_parses`.
+fn copy_live_reload_demo(root: &std::path::Path) {
+    let demo = std::path::Path::new("examples/live_reload_demo");
+    assert!(
+        demo.is_dir(),
+        "examples/live_reload_demo missing; test must run from repo root"
+    );
+    for name in ["main.lua", "enemy.lua", "slogan.lua"] {
+        fs::copy(demo.join(name), root.join(name)).unwrap_or_else(|e| panic!("copy {name}: {e}"));
+    }
+}
+
+/// Boots the copied demo project with a stub `usagi` table (the real engine
+/// registers the API surface around `require`; the demo's top-level
+/// `usagi.menu_item` call only needs to exist) and runs `_init`.
+fn boot_live_reload_demo(root: &std::path::Path) -> (Lua, Rc<dyn VirtualFs>) {
+    let lua = crate::core::lua::new_lua();
+    lua.load("usagi = { menu_item = function() end }")
+        .exec()
+        .unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_init")
+        .unwrap()
+        .call::<()>(())
+        .unwrap();
+    (lua, vfs)
+}
+
+/// The demo end to end: boot, "save" edits to enemy.lua and slogan.lua, run
+/// the reload seam, and check the full mechanic matrix from the demo's
+/// README — identity kept, edits merged, removals removed, `State` and
+/// `_init` untouched, non-table module replaced.
+#[test]
+fn live_reload_demo_applies_edits_to_running_state() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    copy_live_reload_demo(root);
+    let (lua, vfs) = boot_live_reload_demo(root);
+    // The demo's main.lua keeps its module handles as file-scope locals (the
+    // manual's rule); the harness reads the cached module table instead.
+    let old_enemy: LuaTable = lua.load("return package.loaded['enemy']").eval().unwrap();
+    lua.globals().set("_old_enemy", old_enemy).unwrap();
+
+    // The developer edits both files and saves.
+    let enemy = fs::read_to_string(root.join("enemy.lua")).unwrap();
+    let edited = enemy
+        .replace("Enemy.VERSION = \"v1\"", "Enemy.VERSION = \"v2\"")
+        .replace("Enemy.LEGACY = \"delete me and save\"\n", "")
+        .replace(
+            "Enemy.TUNING = { speed = 14, legacy = 7 }",
+            "Enemy.TUNING = { speed = 40 }",
+        )
+        .replace(
+            "Enemy.TUNING = {",
+            "Enemy.EXTRA = \"just added\"\nEnemy.TUNING = {",
+        );
+    assert_ne!(
+        enemy, edited,
+        "the demo file must contain the edited literals"
+    );
+    fs::write(root.join("enemy.lua"), edited).unwrap();
+    fs::write(root.join("slogan.lua"), "return \"fresh slogan\"").unwrap();
+
+    // The dev session's script-reload seam: compile gate, clear, re-run.
+    compile_scripts(
+        &lua,
+        vfs.as_ref(),
+        &["enemy.lua".into(), "slogan.lua".into()],
+    )
+    .unwrap_or_else(|e| panic!("edited demo must compile: {e}"));
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+
+    let check = |snippet: &str| -> bool {
+        lua.load(snippet)
+            .eval::<bool>()
+            .unwrap_or_else(|e| panic!("{snippet}: {e}"))
+    };
+    assert!(
+        check("return State.reloads == 2"),
+        "top level re-ran exactly once more"
+    );
+    assert!(
+        check("return State.spawned_at == 0"),
+        "_init did not run again"
+    );
+    assert!(
+        check("return _old_enemy == require('enemy')"),
+        "the class module keeps its identity across the reload"
+    );
+    assert!(
+        check("return require('enemy').VERSION == 'v2'"),
+        "edited constant applied"
+    );
+    assert!(
+        check("return require('enemy').LEGACY == nil"),
+        "removed constant is really gone"
+    );
+    assert!(
+        check(
+            "return require('enemy').TUNING.speed == 40 and require('enemy').TUNING.legacy == nil"
+        ),
+        "nested table replaced, not merged"
+    );
+    assert!(
+        check("return require('enemy').EXTRA == 'just added'"),
+        "added field present"
+    );
+    assert!(
+        check("return State.enemies[1]:describe() == 'hp=3 @v2'"),
+        "a pre-save enemy calls the edited method"
+    );
+    // The demo keeps `slogan` as a file-scope local; read it via require.
+    let slogan: String = lua.load("return require('slogan')").eval().unwrap();
+    assert_eq!(slogan, "fresh slogan", "non-table module replaced");
+}
+
+/// The demo's compile-skip story: a half-typed save is skipped by the gate —
+/// nothing is cleared, the previous code keeps running — and after the fix,
+/// everything saved since (including other files edited while it was broken)
+/// applies together.
+#[test]
+fn live_reload_demo_skips_broken_save_then_applies_the_backlog() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    copy_live_reload_demo(root);
+    let (lua, vfs) = boot_live_reload_demo(root);
+    let old_enemy: LuaTable = lua.load("return package.loaded['enemy']").eval().unwrap();
+    lua.globals().set("_old_enemy", old_enemy).unwrap();
+    let old_slogan: String = lua.load("return require('slogan')").eval().unwrap();
+
+    // Save 1: a syntax error in enemy.lua (the "half-typed save").
+    fs::write(root.join("enemy.lua"), "local Enemy = }").unwrap();
+    let gate = compile_scripts(&lua, vfs.as_ref(), &["enemy.lua".into()]);
+    assert!(gate.is_err(), "the broken save must fail the compile gate");
+
+    // The seam does nothing on a gate failure: cached modules and globals
+    // are untouched, main did not re-run.
+    assert!(
+        lua.load("return _old_enemy == require('enemy')")
+            .eval::<bool>()
+            .unwrap(),
+        "the old module table must still be the live one"
+    );
+    let state: LuaTable = lua.globals().get("State").unwrap();
+    let reloads: i32 = state.get("reloads").unwrap();
+    assert_eq!(reloads, 1, "main must not re-run on a skipped reload");
+
+    // Save 2 (while the game still runs the old code): fix enemy.lua AND
+    // edit slogan.lua.
+    fs::copy(
+        std::path::Path::new("examples/live_reload_demo/enemy.lua"),
+        root.join("enemy.lua"),
+    )
+    .unwrap();
+    let enemy = fs::read_to_string(root.join("enemy.lua")).unwrap();
+    fs::write(
+        root.join("enemy.lua"),
+        enemy.replace("Enemy.VERSION = \"v1\"", "Enemy.VERSION = \"v2-fixed\""),
+    )
+    .unwrap();
+    fs::write(root.join("slogan.lua"), "return \"backlogged\"").unwrap();
+
+    // The next good save applies the backlog in one reload.
+    compile_scripts(
+        &lua,
+        vfs.as_ref(),
+        &["enemy.lua".into(), "slogan.lua".into()],
+    )
+    .unwrap_or_else(|e| panic!("fixed files must compile: {e}"));
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+
+    let check = |snippet: &str| -> bool {
+        lua.load(snippet)
+            .eval::<bool>()
+            .unwrap_or_else(|e| panic!("{snippet}: {e}"))
+    };
+    assert!(
+        check("return State.reloads == 2"),
+        "exactly one reload applied the backlog"
+    );
+    assert!(
+        check("return require('enemy').VERSION == 'v2-fixed'"),
+        "the fix applied"
+    );
+    assert!(
+        check("return _old_enemy == require('enemy')"),
+        "identity is kept even after the skip + fix cycle"
+    );
+    let slogan: String = lua.load("return require('slogan')").eval().unwrap();
+    assert_ne!(
+        slogan, old_slogan,
+        "the file edited while broken applied too"
+    );
+    assert_eq!(slogan, "backlogged");
+}
