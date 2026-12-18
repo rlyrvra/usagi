@@ -272,6 +272,14 @@ struct Session {
     /// non-dev, or when watcher init failed at boot (logs a warning there).
     #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     reload_watcher: Option<reload_watcher::ReloadWatcher>,
+    /// `.lua` paths (slash-relative to the project root) that changed since
+    /// the last successful reload. The compile gate checks every one of them
+    /// before applying a reload; entries are dropped when a reload succeeds
+    /// (or fails at runtime — the files ran either way) and kept when a
+    /// syntax error skips it, so edits saved while the project was broken
+    /// all apply on the next good save.
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+    pending_lua: std::collections::BTreeSet<String>,
 
     /// Verbose-mode per-frame sampler. Pushes one entry per `frame()`
     /// call and flushes a summary line once a second when

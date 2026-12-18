@@ -1,4 +1,4 @@
-//! core/vfs/mod.rs (v3.1)
+//! core/vfs/mod.rs (v3.2)
 //!
 //! Asset boundary: every read goes through `VirtualFs`, so disk projects and
 //! fused bundles are indistinguishable downstream. Paths are slash-relative;
@@ -48,6 +48,13 @@ pub trait VirtualFs {
     /// Dotted module name → `(bytes, chunk_name)`; tries `name.lua` then
     /// `name/init.lua`. None for invalid names, meta stubs, or misses.
     fn read_module(&self, mod_name: &str) -> Option<(Vec<u8>, String)>;
+    /// Chunk name a compile check must use for a slash-relative path so its
+    /// error points at the same file and line a require-time error would.
+    /// Default: the relative path itself (bundle backends never compile-
+    /// check, so only disk builds override this).
+    fn chunk_name_for(&self, rel: &str) -> String {
+        rel.to_string()
+    }
     /// Mtime of the file `read_module` would read; None on bundle backends.
     fn module_mtime(&self, _mod_name: &str) -> Option<SystemTime> {
         None

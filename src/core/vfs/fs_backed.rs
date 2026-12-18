@@ -252,6 +252,12 @@ impl VirtualFs for FsBacked {
         None
     }
 
+    /// Mirrors `read_module`'s chunk naming (`root.join(rel)`) so the
+    /// compile gate's errors are byte-identical to a require-time error.
+    fn chunk_name_for(&self, rel: &str) -> String {
+        self.root.join(rel).to_string_lossy().into_owned()
+    }
+
     fn module_mtime(&self, mod_name: &str) -> Option<SystemTime> {
         let candidates = module_candidates(mod_name)?;
         for rel in candidates {

@@ -1,9 +1,9 @@
-//! session/tests.rs (v1.6)
+//! session/tests.rs (v1.7)
 //!
 //! Headless only: initial window scale, the GC-constant guards, `_config()`
 //! resolution including the frontmatter dimension seed, and the reload
-//! watcher's path classifier. 22 tests (21 under luajit); the quit-flag test
-//! lives in `core/api/usagi/tests.rs`.
+//! watcher's path classifier (flags + the compile gate's `lua_paths`).
+//! The quit-flag test lives in `core/api/usagi/tests.rs`.
 use super::helpers::{initial_window_scale, seed_dimensions};
 use super::*;
 use crate::config::Resolution;
@@ -325,5 +325,41 @@ mod reload_classifier {
         classify(Path::new("data/x.json"), &mut f);
         classify(Path::new("sfx/jump.wav"), &mut f);
         assert!(f.lua && f.data && f.sfx);
+    }
+
+    /// The compile gate's input: every `.lua` event must land its
+    /// slash-relative path in `lua_paths`, normalized for
+    /// `VirtualFs::read_file` (which rejects backslashes, so Windows watcher
+    /// paths are converted at the watcher).
+    #[test]
+    fn classify_collects_lua_paths_forward_slashed() {
+        let mut f = ReloadFlags::default();
+        classify(Path::new("main.lua"), &mut f);
+        classify(Path::new("sub/dir/enemy.lua"), &mut f);
+        classify(Path::new("data/levels.json"), &mut f);
+        assert_eq!(
+            f.lua_paths,
+            vec![
+                Path::new("main.lua").to_path_buf(),
+                Path::new("sub/dir/enemy.lua").to_path_buf()
+            ]
+        );
+        // Non-lua events never contribute paths.
+        let mut f = ReloadFlags::default();
+        classify(Path::new("sprites/hero.png"), &mut f);
+        assert!(f.lua_paths.is_empty());
+    }
+
+    /// A Windows-shaped watcher path (backslash separators) still yields a
+    /// forward-slash relative path the VFS accepts.
+    #[test]
+    fn classify_normalizes_windows_separators() {
+        let mut f = ReloadFlags::default();
+        classify(Path::new("sub\\dir\\enemy.lua"), &mut f);
+        assert_eq!(
+            f.lua_paths,
+            vec![Path::new("sub/dir/enemy.lua").to_path_buf()]
+        );
+        assert!(f.lua);
     }
 }

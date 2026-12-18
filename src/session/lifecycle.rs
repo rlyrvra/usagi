@@ -478,6 +478,8 @@ impl Session {
             reload,
             #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             reload_watcher,
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+            pending_lua: std::collections::BTreeSet::new(),
             diag: crate::core::diag::Sampler::new(),
             gc_guard,
             thread,

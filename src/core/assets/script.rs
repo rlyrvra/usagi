@@ -236,3 +236,34 @@ fn reload_wrapper(lua: &Lua, name: &str, loader: LuaFunction) -> Option<LuaFunct
         .flatten()?;
     builder.call::<LuaFunction>((loader, old, stash, name)).ok()
 }
+
+/// Compiles, but does not run, every changed `.lua` path. Used by the dev
+/// reload seam before it clears `package.loaded`: if any changed file has a
+/// syntax error, the reload is skipped entirely and the running game keeps
+/// its previous callbacks, globals, and cached modules. Reads go through the
+/// same VFS and the same preprocessor as a real load, and chunks are named
+/// the way `read_module` names them, so a compile error points at the same
+/// file and line a require-time error would.
+pub fn compile_scripts(lua: &Lua, vfs: &dyn VirtualFs, paths: &[String]) -> Result<(), String> {
+    for rel in paths {
+        // Deleted files can't be compiled; if the re-run still requires them,
+        // the runtime error surfaces there exactly as it does today.
+        let Some(bytes) = vfs.read_file(rel) else {
+            continue;
+        };
+        // Meta stubs never execute (see `is_meta_chunk`); they must not block.
+        if crate::core::vfs::is_meta_chunk(&bytes) {
+            continue;
+        }
+        let prepared = preprocess(&bytes);
+        let chunk_name = vfs.chunk_name_for(rel);
+        if let Err(e) = lua
+            .load(prepared.as_slice())
+            .set_name(chunk_name.as_str())
+            .into_function()
+        {
+            return Err(format!("{rel}: {e}"));
+        }
+    }
+    Ok(())
+}

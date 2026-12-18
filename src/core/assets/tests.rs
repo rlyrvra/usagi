@@ -537,3 +537,32 @@ return setmetatable(M, {
         "merge must rawset past __newindex and adopt the new (nil) metatable"
     );
 }
+
+/// The compile gate: every listed path must compile, deleted files and meta
+/// stubs are skipped, and the first failure reports the file.
+#[test]
+fn compile_scripts_passes_clean_and_flags_broken_paths() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.lua"), "").unwrap();
+    fs::write(root.join("good.lua"), "return 1").unwrap();
+    fs::write(root.join("broken.lua"), "local x = }").unwrap();
+    // ---@meta stubs never execute; they must never block a reload.
+    fs::write(root.join("stubs.lua"), "---@meta\nreturn 1").unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+
+    // Clean set: OK. Deleted file: skipped (cannot compile what is gone).
+    assert!(compile_scripts(&lua, vfs.as_ref(), &["good.lua".into(), "gone.lua".into()]).is_ok());
+    assert!(compile_scripts(&lua, vfs.as_ref(), &["stubs.lua".into()]).is_ok());
+
+    // Broken file: Err naming the file and the compile failure.
+    let err = compile_scripts(
+        &lua,
+        vfs.as_ref(),
+        &["good.lua".into(), "broken.lua".into()],
+    )
+    .expect_err("a syntax error must fail the compile gate");
+    assert!(err.contains("broken.lua"), "got: {err}");
+}
+

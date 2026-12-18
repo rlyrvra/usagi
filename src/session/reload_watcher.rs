@@ -26,7 +26,10 @@ const DEBOUNCE_WINDOW: Duration = Duration::from_millis(100);
 
 /// Which reload paths the drained event batch triggers. A single drain can set
 /// multiple flags (e.g. moving a file touches both `sprites/` and `data/`).
-#[derive(Default, Clone, Copy, Debug)]
+/// `lua_paths` carries every `.lua` path seen (slash-relative, deduplicated
+/// by the session's pending set) so the reload seam can compile-check exactly
+/// the changed files before applying anything.
+#[derive(Default, Clone, Debug)]
 pub(super) struct ReloadFlags {
     pub lua: bool,
     pub data: bool,
@@ -36,6 +39,7 @@ pub(super) struct ReloadFlags {
     pub sfx: bool,
     pub music: bool,
     pub shaders: bool,
+    pub lua_paths: Vec<PathBuf>,
 }
 
 impl ReloadFlags {
@@ -136,6 +140,11 @@ pub(super) fn classify(rel: &Path, flags: &mut ReloadFlags) {
     }
     if rel.extension().and_then(|e| e.to_str()) == Some("lua") {
         flags.lua = true;
+        // Normalized to forward slashes so `VirtualFs::read_file` (which
+        // rejects backslashes) accepts Windows watcher paths unchanged.
+        if let Some(s) = rel.to_str() {
+            flags.lua_paths.push(PathBuf::from(s.replace('\\', "/")));
+        }
     }
     match first {
         Some("data") => flags.data = true,

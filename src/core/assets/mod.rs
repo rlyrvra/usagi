@@ -16,7 +16,7 @@ mod sprite;
 mod threading;
 
 pub use audio::VoicePool;
-pub use script::{clear_user_modules, install_require, load_script};
+pub use script::{clear_user_modules, compile_scripts, install_require, load_script};
 pub use sprite::{SpriteAsset, SpriteLibrary, SpriteSheet};
 
 use sola_raylib::prelude::Music;
