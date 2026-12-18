@@ -60,12 +60,25 @@ use mlua::prelude::*;
 use sola_raylib::prelude::*;
 use std::rc::Rc;
 
-/// APIs that must exist before `load_script`: base tables, `require`, and the
-/// data readers. Shared by boot and the hard-reset VM rebuild.
-fn install_core_apis(lua: &Lua, dev: bool, vfs: &Rc<dyn VirtualFs>) -> crate::Result<()> {
+/// APIs that must exist before `load_script`: base tables, `require`, the
+/// data readers, and `usagi.menu_item`. Shared by boot and the hard-reset VM
+/// rebuild.
+fn install_core_apis(
+    lua: &Lua,
+    dev: bool,
+    vfs: &Rc<dyn VirtualFs>,
+    menu_items: &crate::features::menu_items::MenuItemStore,
+) -> crate::Result<()> {
     setup_api(lua, dev)?;
     install_require(lua, vfs.clone())?;
     register_data_api(lua, vfs.clone())?;
+    // Menu items register with the core APIs, not the game APIs, so a
+    // top-level `usagi.menu_item` call in the entry chunk (or in a module it
+    // requires) works on the first boot. That placement is what makes
+    // replace-by-label meaningful: the registration re-runs on every save.
+    // F5 re-runs this installer against the fresh VM, so the bindings
+    // survive the reset exactly like the game-API ones.
+    crate::features::menu_items::register_api(lua, menu_items)?;
     Ok(())
 }
 
@@ -83,7 +96,6 @@ fn install_game_apis(
     music: &Rc<std::cell::RefCell<MusicLibrary<'static>>>,
     shader: &Rc<std::cell::RefCell<ShaderManager>>,
     effects: &Rc<std::cell::RefCell<Effects>>,
-    menu_items: &crate::features::menu_items::MenuItemStore,
     fullscreen_state: &Rc<std::cell::Cell<bool>>,
     lua_quit_requested: &Rc<std::cell::Cell<bool>>,
     config: &Config,
@@ -118,7 +130,6 @@ fn install_game_apis(
         clock,
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
-    crate::features::menu_items::register_api(lua, menu_items)?;
     api::usagi::register_fullscreen_api(lua, fullscreen_state)?;
     api::usagi::register_quit_api(lua, lua_quit_requested)?;
     helpers::seed_dimensions(lua, config)?;
@@ -136,7 +147,10 @@ impl Session {
         crate::msg::info!("usagi v{}", crate::core::version::DISPLAY);
         let reload = dev && vfs.supports_reload();
         let lua = new_lua();
-        install_core_apis(&lua, dev, &vfs)?;
+        // Created before the core APIs so `usagi.menu_item` exists before the
+        // entry chunk runs (top-level registration re-runs on every save).
+        let menu_items = crate::features::menu_items::new_store();
+        install_core_apis(&lua, dev, &vfs, &menu_items)?;
 
         // Read the text sources once; they feed both the pre-script seed and
         // the authoritative resolve below.
@@ -330,7 +344,6 @@ impl Session {
 
         let shader = Rc::new(std::cell::RefCell::new(ShaderManager::new()));
         let effects = Rc::new(std::cell::RefCell::new(Effects::new()));
-        let menu_items = crate::features::menu_items::new_store();
         // v4.4: the overlay exists on this device when the policy lists its
         // platform OR asks for touch detection. Detect-only starts dormant:
         // hidden at boot, shown permanently on the first real touch (see
@@ -384,7 +397,6 @@ impl Session {
             &music,
             &shader,
             &effects,
-            &menu_items,
             &fullscreen_state,
             &lua_quit_requested,
             &config,
@@ -490,7 +502,7 @@ impl Session {
     /// Installs every persistent API on `lua` via the same shared helpers as
     /// `Session::new`, so boot and the hard-reset rebuild can't drift.
     pub(super) fn install_apis(&self, lua: &Lua) -> crate::Result<()> {
-        install_core_apis(lua, self.dev, &self.vfs)?;
+        install_core_apis(lua, self.dev, &self.vfs, &self.menu_items)?;
         let gfx_tbl: LuaTable = lua.globals().get("gfx")?;
         install_game_apis(
             lua,
@@ -501,7 +513,6 @@ impl Session {
             &self.music,
             &self.shader,
             &self.effects,
-            &self.menu_items,
             &self.fullscreen_state,
             &self.lua_quit_requested,
             &self.config,
