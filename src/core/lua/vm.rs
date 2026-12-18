@@ -1,4 +1,4 @@
-//! core/lua/vm.rs (v1.3)
+//! core/lua/vm.rs (v1.4)
 //!
 //! Lua VM factory shared by boot and the F5 hard reset, so both start from an
 //! identically configured VM.
@@ -175,6 +175,18 @@ impl HeapGuard {
     pub(crate) fn observe(&mut self, heap_kb: f64) {
         self.floor_kb = heap_kb;
         self.frames_since_fire = 0;
+    }
+
+    /// Clears VM-bound cached state after an F5 hard reset rebuilt the VM.
+    ///
+    /// `is_running` is compiled against whichever VM the first tick ran on,
+    /// and mlua function values hold weak references to their VM: calling
+    /// the stale probe after `reset_game` dropped the old state panics
+    /// with "Lua instance is destroyed". The floor needs no reset — the
+    /// fresh VM's heap sits far below it and snaps it down on the next
+    /// tick (see the `floor_tracks_heap_drops` test).
+    pub(crate) fn on_vm_reset(&mut self) {
+        self.is_running = None;
     }
 
     /// Floor, for guard-test assertions. Not read by production code: the
@@ -357,5 +369,38 @@ mod guard_tests {
             "floor {} must snap down with the heap",
             g.floor_kb()
         );
+    }
+
+    /// F5 rebuilds the VM. mlua function values hold weak references to
+    /// their VM, so the guard's cached `is_running` probe panics on its
+    /// next call once `reset_game` dropped the boot VM ("Lua instance is
+    /// destroyed"). `on_vm_reset` must clear the cache so the next tick
+    /// recompiles the probe against the new VM and keeps guarding.
+    #[test]
+    fn vm_reset_recompiles_the_probe_on_the_new_vm() {
+        let old = Lua::new();
+        let mut g = HeapGuard::new(100.0);
+        g.tick(&old); // compiles + caches the probe on the boot VM
+        let new = Lua::new();
+        drop(old); // F5: the boot VM is gone
+        g.on_vm_reset();
+        g.tick(&new); // must recompile against `new`, not panic
+    }
+
+    /// Documents the hazard `on_vm_reset` exists for: a probe left over
+    /// from a dropped VM panics on its next call (mlua holds weak refs
+    /// from function values to the VM, so the drop destroys the state
+    /// under them). If a future mlua keeps the state alive behind
+    /// function values, this stops panicking — delete it and rely on the
+    /// recompile test above, which covers the safe path either way.
+    #[test]
+    #[should_panic(expected = "Lua instance is destroyed")]
+    fn stale_probe_from_a_dropped_vm_panics() {
+        let old = Lua::new();
+        let mut g = HeapGuard::new(100.0);
+        g.tick(&old);
+        let probe = g.is_running.clone().expect("probe cached on first tick");
+        drop(old);
+        let _ = probe.call::<bool>(());
     }
 }

@@ -1,4 +1,4 @@
-//! session/reset.rs (v1.0)
+//! session/reset.rs (v1.1)
 //!
 //! Hard reset (F5 / Ctrl+R / Cmd+R, pause-menu Reset Game) and Lua-registered
 //! menu-item callbacks.
@@ -7,7 +7,12 @@
 //! `package.loaded` alike, including mutated require tables that a bare
 //! `_init` re-run would leave behind. Effects clear *before* `_init` so fresh
 //! init-time effect calls stick and a long prior hitstop can't freeze the new
-//! run. Menu-item callbacks drain against the old VM before it drops.
+//! run. Menu-item callbacks drain against the old VM before it drops, and
+//! session-side caches bound to the old VM are refreshed at the swap:
+//! `_update` / `_draw` / the `usagi` table are re-read, and the heap guard's
+//! compiled `collectgarbage('isrunning')` probe is cleared
+//! (`HeapGuard::on_vm_reset`) — a stale probe would panic on its next call,
+//! since mlua function values hold weak references to their VM.
 //!
 //! `fire_menu_item` releases the store borrow before calling into Lua: the
 //! callback may itself register or clear items.
@@ -33,6 +38,11 @@ impl Session {
         let loaded = load_script(&lua, self.vfs.as_ref());
         record_err(&mut self.last_error, "reset load", loaded);
         self.lua = lua;
+        // The heap guard cached its `is_running` probe against the VM we
+        // just dropped; a stale call would panic ("Lua instance is
+        // destroyed"). Clear it so the next tick recompiles against the
+        // new VM.
+        self.gc_guard.on_vm_reset();
         match self.lua.globals().get::<LuaTable>("usagi") {
             Ok(t) => self.usagi_tbl = t,
             Err(e) => {

@@ -3,6 +3,23 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## Unreleased
+
+Fixes:
+
+- F5 hard reset no longer crashes the run. `reset_game` drops the old Lua
+  VM and builds a new one, but the heap overshoot guard kept its compiled
+  `collectgarbage('isrunning')` probe bound to the dropped VM; mlua
+  function values hold weak references to their VM, so the next frame's
+  guard tick panicked with `Lua instance is destroyed` (mlua
+  `function.rs:119`) on every example, under both `usagi run` and
+  `usagi dev`, on both flavors. `reset_game` now clears the probe via
+  `HeapGuard::on_vm_reset` right after the VM swap; the next tick
+  recompiles it against the new VM. The floor logic is untouched — the
+  fresh VM's heap snaps it down on the first tick, as before. Regression
+  from the v2.3.5 heap overshoot guard; covered by new tests in
+  `core::lua::vm::guard_tests`.
+
 ## v2.3.5 - December 18, 2026
 
 Performance:

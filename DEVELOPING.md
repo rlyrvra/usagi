@@ -265,6 +265,14 @@ flavor-agnostic safety net on top of whatever collector is active:
 
 - A game that calls `collectgarbage("stop")` opts out entirely; the guard
   skips its tick while the collector is stopped.
+- The stop-check probe is compiled against the VM it first ticked on and
+  cached. mlua function values hold weak references to their VM, so a
+  probe left over from a dropped VM would panic on its next call — F5
+  rebuilds the VM every time it fires. `reset_game` therefore clears the
+  cache via `HeapGuard::on_vm_reset` right after the VM swap, and the
+  next tick recompiles the probe against the new VM. Any future
+  session-side cache that stores a `LuaFunction` must be refreshed at
+  the swap the same way (see `session/reset.rs`).
 
 Healthy games never see it fire: on be-the-bullet (bullet-hell churn, 3
 minutes of scripted play) the peak/low-water ratio stayed <= ~2x. The guard
