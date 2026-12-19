@@ -1,4 +1,4 @@
-//! core/persistence/save.rs (v4.0)
+//! core/persistence/save.rs (v4.1)
 //!
 //! Persistent save data: one Lua table round-tripped through JSON.
 //! `usagi.save(t)` / `usagi.load()` (nil on first run). JSON keeps saves
@@ -11,6 +11,13 @@
 //! `usagi.save.<game_id>` through the shared JS shim. `game_id` is
 //! validated at the first save/load call, not at startup, so games that
 //! never persist don't need one.
+//!
+//! Slots (v4.1): every function takes an optional slot. Slotless calls keep
+//! today's byte-identical paths/keys (`save.json`,
+//! `usagi.save.<game_id>`); a slot writes `save-<slot>.json` /
+//! `usagi.save.<game_id>.<slot>`. Slot names validate against
+//! `[a-z0-9_-]{1,32}` (a bad slot is a catchable error naming the rule) so
+//! one filesystem scanner can list them; `list_slots` sorts names.
 //!
 //! Invariants:
 //! - The shape validator rejects sparse integer keys and mixed string/int
@@ -26,13 +33,6 @@ use crate::game_id::GameId;
 use mlua::{Lua, LuaSerdeExt, Value};
 #[cfg(not(target_os = "emscripten"))]
 use std::path::PathBuf;
-
-/// Native save paths. Web persists through the localStorage JS library
-/// (`web/usagi_save.js`), so these constants are dead there.
-#[cfg(not(target_os = "emscripten"))]
-const SAVE_FILE: &str = "save.json";
-#[cfg(not(target_os = "emscripten"))]
-const SAVE_FILE_TMP: &str = "save.json.tmp";
 
 /// Pretty-prints a Lua value as JSON. Tables are shape-validated up front so
 /// the dev gets a clear "JSON can't hold this" message instead of silent data
@@ -129,6 +129,44 @@ pub fn validate_game_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Slot names validate against `[a-z0-9_-]{1,32}`: one rule the filesystem
+/// scan (`save-<slot>.json`), the localStorage keys
+/// (`usagi.save.<game_id>.<slot>`), and the SaveInspector picker can all
+/// rely on. Empty is legal (callers treat `None`/empty as the slotless
+/// base save).
+pub fn validate_slot(slot: &str) -> Result<(), String> {
+    if slot.is_empty() {
+        return Ok(());
+    }
+    let ok_len = slot.len() <= 32;
+    let ok_chars = slot
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if ok_len && ok_chars {
+        return Ok(());
+    }
+    Err(format!(
+        "slot '{slot}' must match [a-z0-9_-]{{1,32}} (lowercase letters, digits, '_', '-')"
+    ))
+}
+
+/// Slot suffix for file names and web keys: empty = the slotless base save.
+fn slot_suffix(slot: Option<&str>) -> String {
+    match slot {
+        None | Some("") => String::new(),
+        Some(s) => format!("-{s}"),
+    }
+}
+
+/// Web key suffix: `.<slot>` (dots, not dashes, under the `usagi.save.` ns).
+#[cfg(target_os = "emscripten")]
+fn slot_key_suffix(slot: Option<&str>) -> String {
+    match slot {
+        None | Some("") => String::new(),
+        Some(s) => format!(".{s}"),
+    }
+}
+
 #[cfg(not(target_os = "emscripten"))]
 pub fn save_dir(game_id: &GameId) -> std::io::Result<PathBuf> {
     // Android: `directories` has no Android backend, and app processes have
@@ -164,17 +202,18 @@ pub fn save_dir(game_id: &GameId) -> std::io::Result<PathBuf> {
 }
 
 /// Returns the path even when the file doesn't exist yet, so callers can
-/// display "would be saved at: ..." messaging.
+/// display "would be saved at: ..." messaging. `slot` = `None`/empty keeps
+/// the historical `save.json`; a slot writes `save-<slot>.json` next to it.
 #[cfg(not(target_os = "emscripten"))]
-pub fn save_path(game_id: &GameId) -> std::io::Result<PathBuf> {
-    Ok(save_dir(game_id)?.join(SAVE_FILE))
+pub fn save_path(game_id: &GameId, slot: Option<&str>) -> std::io::Result<PathBuf> {
+    Ok(save_dir(game_id)?.join(format!("save{}.json", slot_suffix(slot))))
 }
 
 /// No-op when the file is missing. The parent dir stays; it's reused on the
 /// next write.
 #[cfg(not(target_os = "emscripten"))]
-pub fn clear_save(game_id: &GameId) -> std::io::Result<()> {
-    let path = save_path(game_id)?;
+pub fn clear_save(game_id: &GameId, slot: Option<&str>) -> std::io::Result<()> {
+    let path = save_path(game_id, slot)?;
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -183,24 +222,56 @@ pub fn clear_save(game_id: &GameId) -> std::io::Result<()> {
 }
 
 #[cfg(not(target_os = "emscripten"))]
-pub fn write_save(game_id: &GameId, contents: &str) -> std::io::Result<()> {
+pub fn write_save(game_id: &GameId, slot: Option<&str>, contents: &str) -> std::io::Result<()> {
     let dir = save_dir(game_id)?;
     std::fs::create_dir_all(&dir)?;
-    let final_path = dir.join(SAVE_FILE);
-    let tmp_path = dir.join(SAVE_FILE_TMP);
+    let final_path = dir.join(format!("save{}.json", slot_suffix(slot)));
+    let tmp_path = dir.join(format!("save{}.json.tmp", slot_suffix(slot)));
     std::fs::write(&tmp_path, contents)?;
     std::fs::rename(&tmp_path, &final_path)?;
     Ok(())
 }
 
 #[cfg(not(target_os = "emscripten"))]
-pub fn read_save(game_id: &GameId) -> std::io::Result<Option<String>> {
-    let path = save_dir(game_id)?.join(SAVE_FILE);
+pub fn read_save(game_id: &GameId, slot: Option<&str>) -> std::io::Result<Option<String>> {
+    let path = save_path(game_id, slot)?;
     match std::fs::read_to_string(&path) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// Sorted slot names from the save dir: every `save-<slot>.json` (never the
+/// slotless `save.json`, never `.tmp` files). Desktop-only scan; the web
+/// backend enumerates its localStorage prefix instead.
+#[cfg(not(target_os = "emscripten"))]
+pub fn list_slots(game_id: &GameId) -> std::io::Result<Vec<String>> {
+    let dir = save_dir(game_id)?;
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(slot) = name
+            .strip_prefix("save-")
+            .and_then(|s| s.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        // validate_slot guarantees the charset, so the scanner can't pick up
+        // a file a bad caller planted with traversal characters.
+        if validate_slot(slot).is_ok() {
+            out.push(slot.to_string());
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 #[cfg(target_os = "emscripten")]
@@ -250,20 +321,64 @@ mod web {
         }
         Ok(())
     }
-    pub fn write_save(game_id: &super::GameId, contents: &str) -> std::io::Result<()> {
-        kv_write(&format!("usagi.save.{}", game_id.as_str()), contents)
+    /// Enumerates localStorage keys under `prefix` via the JS shim: returns
+    /// a malloc'd JSON array of suffixes the caller frees with
+    /// `usagi_save_free`.
+    unsafe extern "C" {
+        fn usagi_save_list(prefix: *const c_char) -> *mut c_char;
     }
-    pub fn read_save(game_id: &super::GameId) -> std::io::Result<Option<String>> {
-        kv_read(&format!("usagi.save.{}", game_id.as_str()))
+    pub(crate) fn kv_list(prefix: &str) -> std::io::Result<Vec<String>> {
+        let prefix =
+            CString::new(prefix).map_err(|_| std::io::Error::other("key contained NUL byte"))?;
+        let p = unsafe { usagi_save_list(prefix.as_ptr()) };
+        if p.is_null() {
+            return Ok(Vec::new());
+        }
+        let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+        unsafe { usagi_save_free(p) };
+        serde_json::from_str(&s)
+            .map_err(|e| std::io::Error::other(format!("save list decode: {e}")))
+    }
+    pub fn write_save(
+        game_id: &super::GameId,
+        slot: Option<&str>,
+        contents: &str,
+    ) -> std::io::Result<()> {
+        kv_write(
+            &format!("usagi.save.{}{}", game_id.as_str(), slot_key_suffix(slot)),
+            contents,
+        )
+    }
+    pub fn read_save(
+        game_id: &super::GameId,
+        slot: Option<&str>,
+    ) -> std::io::Result<Option<String>> {
+        kv_read(&format!(
+            "usagi.save.{}{}",
+            game_id.as_str(),
+            slot_key_suffix(slot)
+        ))
     }
     /// `removeItem` on a missing key is silent, mirroring native
     /// `clear_save`'s "clearing an empty save isn't an error".
-    pub fn clear_save(game_id: &super::GameId) -> std::io::Result<()> {
-        kv_remove(&format!("usagi.save.{}", game_id.as_str()))
+    pub fn clear_save(game_id: &super::GameId, slot: Option<&str>) -> std::io::Result<()> {
+        kv_remove(&format!(
+            "usagi.save.{}{}",
+            game_id.as_str(),
+            slot_key_suffix(slot)
+        ))
+    }
+    /// Web scan: every localStorage key under `usagi.save.<game_id>.` (the
+    /// dot keeps the slotless base key out of the list).
+    pub fn list_slots(game_id: &super::GameId) -> std::io::Result<Vec<String>> {
+        let mut out = kv_list(&format!("usagi.save.{}.", game_id.as_str()))?;
+        out.retain(|s| validate_slot(s).is_ok());
+        out.sort();
+        Ok(out)
     }
 }
 #[cfg(target_os = "emscripten")]
-pub use web::{clear_save, read_save, write_save};
+pub use web::{clear_save, list_slots, read_save, write_save};
 // Shared kv primitives: settings/keymap/pad_map land on web localStorage
 // with the same semantics as save data.
 #[cfg(target_os = "emscripten")]

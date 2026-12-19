@@ -1,8 +1,11 @@
-//! core/persistence/save/tests.rs (v2.0)
+//! core/persistence/save/tests.rs (v2.1)
 //!
 //! JSON round-trips (nested, arrays), the shape-validator rejection paths,
-//! parse-error surfacing, and game_id validation. 10 tests, moved verbatim
-//! from the inline module.
+//! parse-error surfacing, game_id validation, and the slot contract
+//! (charset rule + file/key derivation). The disk functions stay
+//! IO-free in tests: `save_dir` resolves the developer's real data dir,
+//! so round-trips run through the example + android probe instead of
+//! writing there.
 use super::*;
 use mlua::Lua;
 
@@ -133,6 +136,52 @@ fn parse_error_surfaces_as_lua_error() {
     let lua = Lua::new();
     let err = json_to_lua(&lua, "{not valid json").unwrap_err();
     assert!(err.to_string().to_lowercase().contains("load"));
+}
+
+#[test]
+fn validate_slot_accepts_the_documented_charset() {
+    assert!(validate_slot("").is_ok(), "empty = the slotless base save");
+    assert!(validate_slot("autosave").is_ok());
+    assert!(validate_slot("slot-1").is_ok());
+    assert!(validate_slot("slot_1").is_ok());
+    assert!(validate_slot("a").is_ok());
+    assert!(
+        validate_slot(&"a".repeat(32)).is_ok(),
+        "32 chars is the cap"
+    );
+}
+
+#[test]
+fn validate_slot_rejects_bad_inputs() {
+    // Uppercase: keeps `save-<slot>.json` unambiguous against the base
+    // `save.json` on case-insensitive filesystems.
+    assert!(validate_slot("Autosave").is_err());
+    assert!(validate_slot("slot 1").is_err(), "no spaces");
+    assert!(validate_slot("../escape").is_err(), "no traversal");
+    assert!(validate_slot("slot.json").is_err(), "no dots");
+    assert!(validate_slot(&"a".repeat(33)).is_err(), "over the cap");
+    assert!(validate_slot("").is_ok(), "empty stays legal (base save)");
+}
+
+#[test]
+fn slot_files_derive_from_the_suffix() {
+    // Path derivation, no IO: save_path only joins names under the
+    // resolved dir.
+    let game_id =
+        crate::core::persistence::game_id::GameId::try_from_explicit("com.usagiengine.slottest")
+            .expect("test game_id");
+    let base = save_path(&game_id, None).unwrap();
+    assert_eq!(base.file_name().unwrap().to_string_lossy(), "save.json");
+    let slot = save_path(&game_id, Some("autosave")).unwrap();
+    assert_eq!(
+        slot.file_name().unwrap().to_string_lossy(),
+        "save-autosave.json"
+    );
+    // Same dir for base and slots, so one scan lists them all.
+    assert_eq!(base.parent(), slot.parent());
+    // Empty string behaves like None (the API surface normalizes it).
+    let empty = save_path(&game_id, Some("")).unwrap();
+    assert_eq!(empty.file_name().unwrap().to_string_lossy(), "save.json");
 }
 
 #[test]

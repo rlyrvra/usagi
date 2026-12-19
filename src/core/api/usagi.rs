@@ -1,8 +1,9 @@
-//! core/api/usagi.rs (v1.1)
+//! core/api/usagi.rs (v1.2)
 //!
-//! Persistent registrations on the `usagi` table: `measure_text`, `save`/`load`,
-//! `toggle_fullscreen`/`is_fullscreen`, and `quit`. Each shares its state with
-//! the session through a `&'static Font`, a resolved `GameId`, or an `Rc<Cell>`.
+//! Persistent registrations on the `usagi` table: `measure_text`,
+//! `save`/`load`/`save_slots`/`save_delete`, `toggle_fullscreen`/
+//! `is_fullscreen`, and `quit`. Each shares its state with the session
+//! through a `&'static Font`, a resolved `GameId`, or an `Rc<Cell>`.
 
 use crate::core::lua::wrap;
 use crate::core::persistence::game_id::GameId;
@@ -30,28 +31,76 @@ pub fn register_usagi_measure_text(lua: &Lua, font: &'static Font) -> LuaResult<
     Ok(())
 }
 
-/// `usagi.save(t)` / `usagi.load()`. `game_id` is resolved once at session
-/// creation; each closure takes its own clone because mlua requires `'static`
-/// captures.
+/// Validates an optional slot argument against the shared charset rule, so
+/// the error text is identical on `save` / `load` / `save_delete`. `None`
+/// (and an empty string) mean the slotless base save.
+fn checked_slot(name: &str, slot: Option<&str>) -> LuaResult<Option<String>> {
+    let Some(slot) = slot else {
+        return Ok(None);
+    };
+    if slot.is_empty() {
+        return Ok(None);
+    }
+    save::validate_slot(slot)
+        .map(|()| Some(slot.to_string()))
+        .map_err(|e| LuaError::external(format!("usagi.{name}: {e}")))
+}
+
+/// `usagi.save(t, slot?)` / `usagi.load(slot?)` / `usagi.save_slots()` /
+/// `usagi.save_delete(slot?)`. `game_id` is resolved once at session
+/// creation; each closure takes its own clone because mlua requires
+/// `'static` captures. The slot argument is optional and rides the wrap
+/// helper's trailing `...` (same shape as the shape-family's optional
+/// alpha): slotless calls keep today's behavior bit-for-bit.
 pub fn register_save_api(lua: &Lua, game_id: GameId) -> LuaResult<()> {
     let usagi: LuaTable = lua.globals().get("usagi")?;
 
     let id_for_save = game_id.clone();
-    let save_fn = lua.create_function(move |lua, value: Value| {
+    let save_fn = lua.create_function(move |lua, (value, slot): (Value, Option<LuaString>)| {
+        let slot_arg: Option<String> = slot.as_ref().map(|s| s.to_string_lossy());
+        let slot = checked_slot("save", slot_arg.as_deref())?;
         let json = save::lua_to_json(lua, value)?;
-        save::write_save(&id_for_save, &json)
+        save::write_save(&id_for_save, slot.as_deref(), &json)
             .map_err(|e| LuaError::external(format!("usagi.save: write: {e}")))?;
         Ok(())
     })?;
     usagi.set("save", wrap(lua, save_fn, "usagi.save", &["table"])?)?;
 
-    let id_for_load = game_id;
-    let load = lua.create_function(move |lua, ()| match save::read_save(&id_for_load) {
-        Ok(None) => Ok(Value::Nil),
-        Ok(Some(s)) => save::json_to_lua(lua, &s),
-        Err(e) => Err(LuaError::external(format!("usagi.load: read: {e}"))),
+    let id_for_load = game_id.clone();
+    let load = lua.create_function(move |lua, slot: Option<LuaString>| {
+        let slot_arg: Option<String> = slot.as_ref().map(|s| s.to_string_lossy());
+        let slot = checked_slot("load", slot_arg.as_deref())?;
+        match save::read_save(&id_for_load, slot.as_deref()) {
+            Ok(None) => Ok(Value::Nil),
+            Ok(Some(s)) => save::json_to_lua(lua, &s),
+            Err(e) => Err(LuaError::external(format!("usagi.load: read: {e}"))),
+        }
     })?;
     usagi.set("load", wrap(lua, load, "usagi.load", &[])?)?;
+
+    let id_for_slots = game_id.clone();
+    let save_slots = lua.create_function(move |_, ()| {
+        let slots = save::list_slots(&id_for_slots)
+            .map_err(|e| LuaError::external(format!("usagi.save_slots: {e}")))?;
+        Ok(slots)
+    })?;
+    usagi.set(
+        "save_slots",
+        wrap(lua, save_slots, "usagi.save_slots", &[])?,
+    )?;
+
+    let id_for_delete = game_id;
+    let save_delete = lua.create_function(move |_, slot: Option<LuaString>| {
+        let slot_arg: Option<String> = slot.as_ref().map(|s| s.to_string_lossy());
+        let slot = checked_slot("save_delete", slot_arg.as_deref())?;
+        save::clear_save(&id_for_delete, slot.as_deref())
+            .map_err(|e| LuaError::external(format!("usagi.save_delete: {e}")))?;
+        Ok(())
+    })?;
+    usagi.set(
+        "save_delete",
+        wrap(lua, save_delete, "usagi.save_delete", &[])?,
+    )?;
     Ok(())
 }
 

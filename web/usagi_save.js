@@ -54,6 +54,27 @@ mergeInto(LibraryManager.library, {
     }
   },
 
+  usagi_save_list: function (prefixPtr) {
+    var prefix = UTF8ToString(prefixPtr);
+    var out = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k !== null && k.slice(0, prefix.length) === prefix) {
+          out.push(k.slice(prefix.length));
+        }
+      }
+    } catch (e) {
+      console.error("[usagi] save list failed for prefix '" + prefix + "':", e);
+    }
+    // Marshal as a JSON array; the Rust side frees this via usagi_save_free.
+    var json = JSON.stringify(out);
+    var len = lengthBytesUTF8(json) + 1;
+    var ptr = _malloc(len);
+    stringToUTF8(json, ptr, len);
+    return ptr;
+  },
+
   usagi_save_free: function (ptr) {
     _free(ptr);
   },

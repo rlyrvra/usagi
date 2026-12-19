@@ -62,14 +62,14 @@ impl State {
         let Some(game_id) = GameId::try_from_explicit(id) else {
             return;
         };
-        match crate::save::save_path(&game_id) {
+        match crate::save::save_path(&game_id, None) {
             Ok(p) => self.path = Some(p),
             Err(e) => {
                 self.error = Some(format!("save_path: {e}"));
                 return;
             }
         }
-        match crate::save::read_save(&game_id) {
+        match crate::save::read_save(&game_id, None) {
             Ok(s) => {
                 self.content = s;
                 self.error = None;
@@ -85,7 +85,7 @@ impl State {
         let Some(game_id) = GameId::try_from_explicit(id) else {
             return Err("game_id invalid format".into());
         };
-        crate::save::clear_save(&game_id).map_err(|e| format!("clear: {e}"))?;
+        crate::save::clear_save(&game_id, None).map_err(|e| format!("clear: {e}"))?;
         self.content = None;
         self.error = None;
         Ok(())

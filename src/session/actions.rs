@@ -49,7 +49,7 @@ impl Session {
                 self.reset_game();
             }
             PauseAction::ClearSave => {
-                match crate::core::persistence::save::clear_save(&self.game_id) {
+                match crate::core::persistence::save::clear_save(&self.game_id, None) {
                     Ok(()) => crate::msg::info!("save data cleared"),
                     Err(e) => crate::msg::err!("save clear failed: {e}"),
                 }
