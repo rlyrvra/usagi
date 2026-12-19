@@ -238,6 +238,7 @@ examples:
     just example systems/to_json
     just example systems/timer
     just example systems/tween
+    just example systems/spatial
     just example perf/bunnymark
     just example basics/pixel_perfect
     just example sprites/multiple_sprites

@@ -567,6 +567,19 @@ local function run_update_probes()
     return true
   end)
 
+  -- spatial subsystem (broad phase bookkeeping)
+  probe("upd", "spatial.insert/move/query", function()
+    local g = spatial.new(16, 16)
+    spatial.insert(g, "a", 8, 8, 8, 8)
+    spatial.insert_circle(g, "b", 40, 40, 4)
+    spatial.move(g, "a", 20, 20)
+    local ids = spatial.query_rect(g, { x = 0, y = 0, w = 64, h = 64 })
+    if #ids < 2 then return false, "query returned " .. #ids end
+    spatial.remove(g, "a")
+    if spatial.count(g) ~= 1 then return false, "remove left ghosts" end
+    return true
+  end)
+
   -- anim subsystem (machine build + manual advance)
   probe("upd", "anim.new_machine/play/update", function()
     local m = anim.new_machine({

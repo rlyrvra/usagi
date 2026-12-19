@@ -16,6 +16,7 @@ mod guards;
 mod particles;
 mod setup;
 mod smoke;
+mod spatial;
 mod timer;
 mod tween;
 mod util;
