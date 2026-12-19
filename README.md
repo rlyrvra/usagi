@@ -523,6 +523,9 @@ effect.screen_shake(time, intensity)
 effect.flash(time, color)
 effect.slow_mo(time, scale)
 effect.stop() -- stop all running effects
+effect.transition(seconds, kind, color?, opts?) -- scene switch cover
+effect.transition_covered() -- true during the hold window (swap scenes here)
+effect.transition_cancel()
 
 -- Timer -- callbacks on the engine's frame loop (game time)
 
@@ -1754,6 +1757,38 @@ parameter, the latest call wins. Spam-calling is safe.
 **Pause.** When the engine pause overlay is open, effect timers don't tick and
 shake is suppressed under the "PAUSED" view, so nothing decays or rattles while
 the game is held.
+
+**Scene transitions.** `effect.transition(seconds, kind, color?, opts?)` covers
+the screen (in-phase), holds it covered, then reveals it (out-phase) — the
+classic scene switch without a pop. `seconds` is the per-phase duration (total
+= `seconds * 2 + hold`); the transition plays at real time, so slow-mo never
+stretches a switch. Kinds: `"fade"`, `"wipe_left"` (the cover enters from the
+right edge moving left), `"wipe_right"`, `"wipe_up"` (enters from the bottom),
+`"wipe_down"`, and `"iris"` (the screen closes to a circle). `opts` = `{ hold =
+seconds (default 0), iris = { x, y } (default screen center) }`.
+
+```lua
+function _update(dt)
+  if want_next_scene then
+    want_next_scene = false
+    effect.transition(0.5, "fade", gfx.COLOR_BLACK, { hold = 0.4 })
+  end
+  if effect.transition_covered() and not State.swapped then
+    State.swapped = true
+    switch_scene()               -- swap UNDER the covered window
+  end
+end
+```
+
+The overlay draws on the game RT in game pixels (captures and the post shader
+see it; shake does not move it). A new call replaces the one in flight;
+`effect.transition_cancel()` (mid-cover uncovers instantly), `effect.stop()`,
+and F5 all clear it. Poll `effect.transition_covered()` — it is true only
+during the hold window, exact to the frame.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `effect.transition*` | yes | yes | yes | yes | yes (shim renders every kind as a fade) |
 
 ### Timer: Callbacks on the Engine's Frame Loop
 

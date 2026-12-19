@@ -57,6 +57,22 @@ Features:
   (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
   coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
   test, reload survival).
+- `effect.transition(seconds, kind, color?, opts?)` — scene-transition
+  cover drawn on the game RT after `_draw` (captures and the post shader see
+  it; shake does not move it). Kinds: fade, wipe_left/right/up/down (cover
+  enters from the named edge, out-phase continues the same motion), iris
+  (closes to a circle at opts.iris, default screen center, drawn as a ring
+  so no shader dependency). Timing: seconds is the per-phase duration, opts
+  = { hold, iris }; the transition decays with REAL dt so slow-mo never
+  stretches a switch. Poll `effect.transition_covered()` for the exact hold
+  window and swap scenes underneath; `effect.transition_cancel()` /
+  `effect.stop()` / F5 clear it; a new call replaces the in-flight one.
+  Ships with meta/effect.lua v1.1, a shim implementation (full timing
+  contract, every kind renders as a fade there - documented), the
+  examples/games/transition/ teach example, an android probe row, and unit
+  coverage (core/effect/tests.rs: phase math, exact covered window, wipe
+  geometry, iris geometry + default center, replace/cancel/reset,
+  real-time decay under slow-mo).
 - Save slots — `usagi.save(t, slot?)` / `usagi.load(slot?)` write and read
   named slots beside the base save (`save-<slot>.json` on desktop,
   `usagi.save.<game_id>.<slot>` under localStorage on web); slot names

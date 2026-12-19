@@ -138,6 +138,7 @@ First hour: read top to bottom.
 | `snake/` | Classic grid game on the stock loop | `input.*`, `gfx.spr` | easy |
 | `notetris/` | Tetris-alike: 7-bag randomizer, ghost piece, DAS/ARR autorepeat, multi-file layout | structure, `input.*` | medium |
 | `waypoint/` | Click to drop waypoints, walk them in order | `input.mouse_*`, state | easy |
+| `transition/` | Scene switches under `effect.transition`'s covered window: fade, wipes, iris, slow-mo coupling | `effect.transition`, `effect.transition_covered` | easy |
 
 ## shims
 
