@@ -1,0 +1,15 @@
+{
+  "menu": {
+    "start": "Jugar",
+    "options": "Opciones",
+    "quit": "Salir"
+  },
+  "hud": {
+    "score": "Puntos: {{points}}",
+    "lives": "Vidas: {{lives}}",
+    "combo": "Combo x{{n}}!"
+  },
+  "scene": {
+    "title": "Skyvault"
+  }
+}
