@@ -105,6 +105,7 @@ First hour: read top to bottom.
 | `scene_switching/` | Scene tables with `init`/`update`/`draw`/`close` | `require`, structure | easy |
 | `live_reload_demo/` | The reload seam end to end: module identity, rewired closures, what survives a save | `require`, reload rules | medium |
 | `timer/` | The timer subsystem: one-shots, frame counters, count-limited repeats, pause gating, slow-mo coupling | `timer.after`, `timer.every` | easy |
+| `fixed_step/` | The `fixed_update` config: opt-in fixed timestep — step clock vs wall clock, steps/second, the `_draw(dt, alpha)` interpolation, the 5-step cap | `fixed_update`, `timer.after`, `effect.slow_mo` | easy |
 | `tween/` | The tween subsystem: single/multi-field tweens, ease-name gallery, last-wins takeover, on_done | `tween.to`, `tween.stop_all` | easy |
 | `spatial/` | The spatial subsystem: uniform-grid broad phase, movers vs a cursor query, candidates vs refined overlap | `spatial.new`, `spatial.query_rect` | medium |
 | `clip/` | The clip subsystem: scissor panels (minimap, ticker), the nesting error, a pixel-probe smoke | `gfx.clip_begin`, `gfx.clip_end` | easy |

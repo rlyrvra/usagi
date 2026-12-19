@@ -1,4 +1,4 @@
-//! core/config/mod.rs (v4.4)
+//! core/config/mod.rs (v4.5)
 //!
 //! Project config: frontmatter > usagi.conf > deprecated `_config()`, merged
 //! per-field. Text sources parse once and feed both the pre-script dimension
@@ -258,6 +258,13 @@ pub struct Config {
     /// Frame-rate cap override (v4.3). `None` = the engine default 60; the
     /// loop is always vsynced, so this only lowers the pacing above that.
     pub max_fps: Option<u32>,
+    /// Fixed timestep (v4.5): seconds per `_update` step. `None` (default) =
+    /// today's variable-dt loop, bit-for-bit. When set, `_update` runs N
+    /// times per rendered frame with a constant dt (MAX_STEPS cap against
+    /// the spiral of death), the subsystem tick seam steps with it, and
+    /// `_draw` receives the leftover-accumulator fraction as a second arg
+    /// for interpolation. Loop-contract knob, not a subsystem gate.
+    pub fixed_update: Option<f32>,
     /// Android manifest `versionCode` (export-time only, v4.3).
     pub android_version_code: Option<u32>,
     /// Android manifest `versionName` (export-time only, v4.3).
@@ -284,6 +291,7 @@ impl Default for Config {
             touch_scale: 1.0,
             touch_opacity: 1.0,
             max_fps: None,
+            fixed_update: None,
             android_version_code: None,
             android_version_name: None,
         }
@@ -312,6 +320,7 @@ struct Partial {
     touch_scale: Option<f32>,
     touch_opacity: Option<f32>,
     max_fps: Option<u32>,
+    fixed_update: Option<f32>,
     android_version_code: Option<u32>,
     android_version_name: Option<String>,
 }

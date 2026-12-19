@@ -26,6 +26,9 @@ impl Session {
     pub(super) fn reset_game(&mut self) {
         self.pause.close();
         self.effects.borrow_mut().reset();
+        // Fresh run: the fixed-step accumulator never crosses a reset.
+        self.stepper.reset();
+        self.draw_alpha = None;
         crate::features::menu_items::drain_into_lua(&self.menu_items, &self.lua);
         let lua = new_lua();
         if let Err(e) = self.install_apis(&lua) {

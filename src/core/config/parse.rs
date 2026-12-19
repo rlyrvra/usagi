@@ -1,4 +1,4 @@
-//! core/config/parse.rs (v1.4)
+//! core/config/parse.rs (v1.5)
 //!
 //! Per-source parsing into `Partial`. Invalid values drop to `None`; only
 //! `usagi.conf` warns, because frontmatter shares the file with prose comments
@@ -36,6 +36,31 @@ macro_rules! num_parser {
 }
 
 num_parser!(parse_non_infinite_float, f32, n => n.is_finite(), "a non-infinite number");
+
+/// `fixed_update` accepts a decimal seconds value or a `num/den` fraction
+/// (`fixed_update = 1/60` — the exact form the fixed-step docs use). Both
+/// must be finite and > 0.
+fn parse_step_seconds(value: &str, key: &str, warn: bool) -> Option<f32> {
+    let parsed = if let Some((num, den)) = value.split_once('/') {
+        match (num.trim().parse::<f32>(), den.trim().parse::<f32>()) {
+            (Ok(n), Ok(d)) if d != 0.0 => Some(n / d),
+            _ => None,
+        }
+    } else {
+        value.parse::<f32>().ok()
+    };
+    match parsed {
+        Some(n) if n.is_finite() && n > 0.0 => Some(n),
+        _ => {
+            if warn {
+                crate::msg::warn!(
+                    "usagi.conf: '{key}' expects seconds > 0 (decimal or num/den like 1/60), got '{value}'"
+                );
+            }
+            None
+        }
+    }
+}
 num_parser!(parse_positive_float, f32, n => n.is_finite() && n >= 1., "a positive, non-infinite number");
 num_parser!(parse_positive_int, i32, n => n >= 1, "an integer >= 1");
 
@@ -177,6 +202,8 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
             };
         }
         "max_fps" => p.max_fps = parse_positive_int(value, key, warn).map(|v| v as u32),
+        // v4.5: decimal seconds or a num/den fraction ("1/60").
+        "fixed_update" => p.fixed_update = parse_step_seconds(value, key, warn),
         "android_version_code" => {
             p.android_version_code = parse_positive_int(value, key, warn).map(|v| v as u32)
         }
@@ -331,6 +358,13 @@ impl Partial {
             && v >= 1
         {
             p.max_fps = Some(v);
+        }
+        // `_config` values are Lua numbers (no fraction syntax there).
+        if let Ok(Some(v)) = tbl.get::<Option<f32>>("fixed_update")
+            && v.is_finite()
+            && v > 0.0
+        {
+            p.fixed_update = Some(v);
         }
         if let Ok(Some(v)) = tbl.get::<Option<u32>>("android_version_code")
             && v >= 1

@@ -411,3 +411,57 @@ fn show_touch_controls_frontmatter_and_conf_precedence() {
     // frontmatter > conf, same as every other key.
     assert_eq!(c.show_touch_controls.platforms, TouchPlatforms::ANDROID);
 }
+
+// ==================== fixed_update (v4.5) ====================
+
+#[test]
+fn fixed_update_accepts_fraction_syntax() {
+    let p = conf_partial("fixed_update = 1/60\n", true);
+    let v = p.fixed_update.unwrap();
+    assert!((v - 1.0 / 60.0).abs() < 1e-6, "1/60 = {v}");
+    let p = conf_partial("fixed_update = 1/30\n", true);
+    assert!((p.fixed_update.unwrap() - 1.0 / 30.0).abs() < 1e-6);
+}
+
+#[test]
+fn fixed_update_accepts_decimal_seconds() {
+    let p = conf_partial("fixed_update = 0.016666\n", true);
+    assert!((p.fixed_update.unwrap() - 0.016666).abs() < 1e-9);
+}
+
+#[test]
+fn fixed_update_tolerates_spaces_around_the_fraction() {
+    let p = conf_partial("fixed_update = 1 / 60\n", true);
+    assert!((p.fixed_update.unwrap() - 1.0 / 60.0).abs() < 1e-6);
+}
+
+#[test]
+fn fixed_update_rejects_bad_values() {
+    // Zero, negative, non-numeric, and zero denominators all drop to None
+    // (conf warns; frontmatter stays quiet).
+    for bad in ["0", "-1/60", "abc", "1/0", "1/", "0.5/0.25x"] {
+        let p = conf_partial(&format!("fixed_update = {bad}\n"), true);
+        assert_eq!(p.fixed_update, None, "case '{bad}'");
+    }
+}
+
+#[test]
+fn fixed_update_parses_from_frontmatter_too() {
+    let p = frontmatter_partial("-- fixed_update = 1/60\n\nfunction _init() end\n", false);
+    assert!((p.fixed_update.unwrap() - 1.0 / 60.0).abs() < 1e-6);
+    // Unset stays None: the default-None regression gate.
+    let p = frontmatter_partial("-- name = demo\n", false);
+    assert_eq!(p.fixed_update, None);
+}
+
+#[test]
+fn fixed_update_merge_respects_precedence() {
+    // frontmatter > conf.
+    let fm = frontmatter_partial("-- fixed_update = 1/120\n", false);
+    let conf = conf_partial("fixed_update = 1/60\n", false);
+    let c = combine(None, conf, fm, false);
+    assert!((c.fixed_update.unwrap() - 1.0 / 120.0).abs() < 1e-6);
+    // Unset everywhere = None (the variable-dt default).
+    let c = combine(None, Partial::default(), Partial::default(), false);
+    assert_eq!(c.fixed_update, None);
+}

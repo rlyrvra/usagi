@@ -463,6 +463,8 @@ impl Session {
             update,
             draw,
             tick_run,
+            stepper: super::FixedStepper::new(),
+            draw_alpha: None,
             screen_pixels,
             screen_px_used,
             screen_px_ttl: 0,

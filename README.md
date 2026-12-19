@@ -679,6 +679,7 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # icon = <int>                    // 1-based sprites.png tile for window/launcher icon (>= 1)
 # gif_length = <number>           // 5.0; rolling GIF buffer seconds (finite)
 # max_fps = <int>                 // 60; native frame cap (>= 1; web keeps browser pacing)
+# fixed_update = <seconds>        // unset; seconds per _update step ("1/60" or 0.0166) - opt-in fixed timestep
 # show_touch_controls = <string>  // selection (see Touch); legacy true/false still parse
 # touch_buttons = <string>        // ""; comma-separated ACTION_NAMES for the overlay (e.g. "LEFT, BTN1, START")
 # touch_scale = <number>          // 1.0; overlay button scale multiplier
@@ -741,6 +742,8 @@ Key meanings, briefly:
 - `icon` — 1-based `sprites.png` tile used as the window/launcher icon.
 - `gif_length` — rolling GIF buffer seconds; `0` disables recording.
 - `max_fps` — native frame cap; web keeps browser pacing.
+- `fixed_update` — opt-in fixed timestep; unset keeps today's variable-dt
+  loop. See [Fixed timestep](#fixed-timestep-opt-in).
 - Touch overlay keys — see [Touch](#touch) and [ANDROID.md](ANDROID.md).
 - `android_version_code` / `android_version_name` — APK identity; see
   [ANDROID.md](ANDROID.md).
@@ -752,6 +755,28 @@ field; restart the session to pick up changes.
 The full per-key behavior reference (export naming, macOS bundle details,
 resolution scaling caveats, the deprecated `_config()` hook) lives in
 [README_DEV.md](README_DEV.md#configuration-reference).
+
+#### Fixed timestep (opt-in)
+
+`fixed_update = 1/60` in `usagi.conf` or frontmatter switches `_update` to a
+fixed timestep: it then runs N times per rendered frame with dt **exactly**
+equal to the step, and the engine-shipped subsystems (timer, tween, ...) step
+with it — `timer.after(2)` fires after 120 steps no matter what the frame rate
+does. The value accepts decimal seconds or a fraction (`1/60`, `1/30`); it must
+be > 0.
+
+`_draw` then receives a second argument, `alpha` — the leftover-accumulator
+fraction (0..1) — for `prev + (curr - prev) * alpha` interpolation. Games that
+declare `function _draw()` keep working; games that leave the key unset keep
+today's one-argument call bit for bit, so a game with its own hand-rolled fixed
+timestep is unaffected. A pathological frame runs at most 5 steps (the cap) and
+drops the remainder with a one-time warning. Slow-mo scales the accumulator,
+hitstop and the pause menu skip it, `usagi.elapsed` stays wall-clock, and
+real-time effects (`effect.transition`, `input.rumble`) keep counting real
+seconds — stepped delays belong to `timer`. See `examples/systems/fixed_step/`
+for a runnable demo of both clocks and the interpolation, and
+[README_DEV.md](README_DEV.md#configuration-reference) for the full loop
+contract.
 
 #### Window Sizing and Scaling
 

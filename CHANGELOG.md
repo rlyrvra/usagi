@@ -137,6 +137,35 @@ Features:
   android probe row (against a shipped strings file), and headless
   coverage (`core/api/tests/i18n.rs`: fallback chain, interpolation,
   missing-key rendering, locale validation, reload refresh, load errors).
+- `config.fixed_update` — opt-in fixed timestep (docs/0003 P2.11). Unset
+  (default) the frame loop is today's variable-dt path bit for bit — games
+  that already hand-roll their own fixed timestep inside `_update` are
+  unaffected. Set to seconds per step (decimal or a `num/den` fraction,
+  `fixed_update = 1/60`) in `usagi.conf` / frontmatter: `_update` runs N
+  times per rendered frame with dt exactly the step, the engine subsystem
+  seam (`__usagi_tick`) steps once per step instead of per frame (a 2 s
+  `timer.after` is 120 steps at 1/60 regardless of frame rate), and `_draw`
+  receives `(dt, alpha)` with alpha = the leftover-accumulator fraction
+  (0..1) for `prev + (curr - prev) * alpha` interpolation — the one-arg
+  call stays for games that opt out, and `function _draw()` keeps working
+  either way. `MAX_STEPS = 5` caps the spiral of death: overrun drops the
+  remainder and warns once per episode, naming the real frame dt. Slow-mo
+  scales the accumulator input; hitstop and the pause/focus gates skip
+  accumulation where they already skip `_update`; F5 resets the accumulator
+  with the fresh run; `usagi.elapsed`, `effect.transition`, `input.rumble`,
+  and audio stay wall-clock. Pure loop logic: no platform gates (all
+  platforms yes). Config read once at startup, like every key. Ships with
+  the `Usagi.Config` stub field + `_draw` alpha doc in `meta/usagi.lua`, a
+  README fixed-timestep section, the deep loop contract in README_DEV's
+  Configuration Reference, a fraction-aware coercion note in the loveify
+  shim (the shim cannot honor it — Love owns the loop), an android probe
+  row asserting the default one-arg `_draw` contract, the
+  `examples/systems/fixed_step/` teach demo (step clock vs wall clock,
+  steps/second, alpha-interpolated vs raw-position balls), and headless
+  coverage (`session/tests.rs` FixedStepper: deterministic dt sequences,
+  cross-frame accumulation, the MAX_STEPS cap + overrun latch, alpha
+  fraction, reset; `core/config/tests.rs`: fraction/decimal parsing,
+  invalid values, frontmatter, merge precedence).
 
 ## v2.4.1 - December 19, 2026
 

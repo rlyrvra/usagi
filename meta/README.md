@@ -11,7 +11,7 @@ The API is split one file per domain:
 
 | File          | Version | Declares                                             |
 | ------------- | ------- | ---------------------------------------------------- |
-| `usagi.lua`   | v1.5    | `usagi` info table, save/load, JSON, menu, fullscreen, and the `_config` / `_init` / `_update` / `_draw` callbacks |
+| `usagi.lua`   | v1.7    | `usagi` info table, save/load, JSON, menu, fullscreen, the `Usagi.Config` fields, and the `_config` / `_init` / `_update` / `_draw` callbacks |
 | `gfx.lua`     | v1.0    | `gfx` drawing (shapes, text, sprites, images, pixels) |
 | `input.lua`   | v1.0    | `input` actions, keyboard, mouse, gamepad source      |
 | `sfx.lua`     | v1.0    | `sfx` sound-effect playback                           |

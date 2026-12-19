@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.17)
+-- usagi_shim.lua (v2.18)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -3827,6 +3827,20 @@ local function coerce_config(cfg, k, v)
   if v == "" then return end
   if k == "game_width" or k == "game_height" or k == "sprite_size" or k == "icon" then
     cfg[k] = tonumber(v)
+  elseif k == "fixed_update" then
+    -- v2.18: the engine accepts decimal seconds or a num/den fraction
+    -- ("1/60") with the same validation (finite, > 0). Coerced so the
+    -- shim's config table mirrors the engine's, but the shim cannot
+    -- HONOR it: Love owns the loop and has no per-step contract, so
+    -- under Love this key stays a documented no-op (P2.11 policy).
+    local n, d = v:match("^(.-)%s*/%s*(.+)$")
+    if n then
+      local nn, dd = tonumber(n), tonumber(d)
+      if nn and dd and dd ~= 0 and nn / dd > 0 then cfg[k] = nn / dd end
+    else
+      local nn = tonumber(v)
+      if nn and nn > 0 then cfg[k] = nn end
+    end
   elseif k == "pixel_perfect" or k == "pause_menu" or k == "initial_fullscreen" then
     cfg[k] = v == "true"
   else

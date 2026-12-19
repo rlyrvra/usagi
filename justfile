@@ -269,6 +269,7 @@ examples:
     just example ui/i18n
     just example systems/to_json
     just example systems/timer
+    just example systems/fixed_step
     just example systems/tween
     just example systems/spatial
     just example systems/clip

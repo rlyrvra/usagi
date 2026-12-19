@@ -1,4 +1,4 @@
-//! session/frame.rs (v1.6)
+//! session/frame.rs (v1.7)
 //!
 //! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
 //! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
@@ -39,6 +39,12 @@ use sola_raylib::prelude::*;
 /// Cap per-frame dt so a stalled loop (backgrounded tab, laptop sleep, debugger
 /// pause) resumes with one normal step instead of a huge jump.
 const MAX_FRAME_DT: f32 = 0.1;
+
+/// Fixed-timestep cap (P2.11): max `_update` steps per rendered frame when
+/// `config.fixed_update` is set. Bounds the spiral of death: a pathological
+/// frame drops the remainder (logged once per overrun episode) instead of
+/// stalling the loop.
+pub(super) const MAX_STEPS: u32 = 5;
 
 /// Frames of GPU→CPU readback to keep running after the last `gfx.get_px` call.
 /// 600 frames is 10s at 60Hz — long enough that menus, scene transitions, and
@@ -218,11 +224,36 @@ impl Session {
             let frozen = self.effects.borrow().frozen();
             let scaled_dt = dt * self.effects.borrow().time_scale();
             if !frozen {
-                // Engine-shipped Lua subsystems tick with the same scaled dt
-                // `_update` receives, immediately before it, and skip under
-                // hitstop together with it (session/mod.rs `tick_run`).
-                self.run_subsystem_ticks(scaled_dt);
-                self.run_update(scaled_dt);
+                match self.config.fixed_update {
+                    // Fixed timestep (P2.11, opt-in): `_update` runs N times
+                    // per rendered frame with the constant step dt; the
+                    // subsystem seam steps with it (timer.after(2) is 120
+                    // steps at 1/60 regardless of frame rate). _draw gets
+                    // the leftover fraction for interpolation. Unset = the
+                    // historical variable-dt path, bit-for-bit.
+                    Some(step) => {
+                        let (steps, alpha, overran) = self.stepper.advance(scaled_dt, step);
+                        for _ in 0..steps {
+                            self.run_subsystem_ticks(step);
+                            self.run_update(step);
+                        }
+                        if self.stepper.overrun_log_due(overran) {
+                            crate::msg::warn!(
+                                "fixed_update: dropped the frame remainder (ran {steps} x {step:.4}s after a {dt:.4}s frame; MAX_STEPS = {MAX_STEPS})"
+                            );
+                        }
+                        self.draw_alpha = Some(alpha);
+                    }
+                    None => {
+                        // Engine-shipped Lua subsystems tick with the same
+                        // scaled dt `_update` receives, immediately before
+                        // it, and skip under hitstop together with it
+                        // (session/mod.rs `tick_run`).
+                        self.run_subsystem_ticks(scaled_dt);
+                        self.run_update(scaled_dt);
+                        self.draw_alpha = None;
+                    }
+                }
             }
             self.run_draw(dt, fps);
         }
@@ -318,6 +349,13 @@ impl Session {
     }
 
     fn run_draw(&mut self, dt: f32, fps: u32) {
+        self.run_draw_alpha(dt, fps, self.draw_alpha);
+    }
+
+    /// `run_draw` with the interpolation alpha. The variable-dt path keeps
+    /// today's ONE-arg `_draw(dt)` call bit-for-bit (no trailing nil); the
+    /// fixed path passes `(dt, alpha)` as two args.
+    fn run_draw_alpha(&mut self, dt: f32, fps: u32, alpha: Option<f32>) {
         let flash_overlay = self.effects.borrow().flash_overlay();
         let res = self.config.resolution;
         // The transition overlay is pre-computed under the same borrow as
@@ -341,7 +379,17 @@ impl Session {
         {
             let _guard = crate::core::draw_context::DrawScope::set(draw_ptr);
             if let Some(draw_fn) = draw.as_ref() {
-                record_err(last_error, "_draw", draw_fn.call::<()>(dt));
+                match alpha {
+                    // Fixed timestep: alpha = leftover/step for
+                    // prev + (curr - prev) * alpha interpolation.
+                    Some(a) => {
+                        record_err(last_error, "_draw", draw_fn.call::<()>((dt, a)));
+                    }
+                    // Variable dt: today's one-arg call, unchanged.
+                    None => {
+                        record_err(last_error, "_draw", draw_fn.call::<()>(dt));
+                    }
+                }
             }
         }
         // Overlay draws bypass the guard: no Lua closure can run here.

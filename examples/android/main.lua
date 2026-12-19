@@ -1,4 +1,4 @@
--- main.lua (v1.4) — usagi Android API probe
+-- main.lua (v1.5) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -19,6 +19,11 @@
 -- flavors now — lua55 fills via buf:put / buf:pack, luajit keeps the
 -- FFI stores — so the buffer rows run on every device and a
 -- buf:put/buf:pack row joins them.
+--
+-- v1.5 adds the config.fixed_update default-contract row (P2.11): this
+-- project does not set the key, so _draw must receive exactly one
+-- argument (the fixed path adds the interpolation alpha as a second arg).
+-- _draw now captures its own arity at entry for that row.
 --
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
@@ -704,6 +709,21 @@ end
 -- Runs once on the first _draw; the HUD draws every frame after.
 -- ---------------------------------------------------------------------------
 local function run_draw_probes()
+  -- config.fixed_update (P2.11) default contract: this project sets no
+  -- fixed_update, so the loop is the variable-dt path — _draw gets exactly
+  -- ONE argument. (With `fixed_update = 1/60` in conf, _draw gains the
+  -- interpolation alpha as a second arg and _update's dt becomes exactly
+  -- the step; the engine-side stepper keeps its own headless coverage.)
+  probe("draw", "config.fixed_update default loop", function()
+    if State.draw_arity ~= 1 then
+      return false, "_draw arity " .. tostring(State.draw_arity) .. " (expected 1)"
+    end
+    local d = State.last_dt
+    if type(d) ~= "number" or not (d > 0 and d < math.huge) then
+      return false, "update dt " .. tostring(d)
+    end
+    return true
+  end)
   probe("draw", "gfx.clear", function()
     gfx.clear(gfx.COLOR_DARK_BLUE)
     return true
@@ -1041,7 +1061,13 @@ function _update(dt)
   end
 end
 
-function _draw(dt)
+function _draw(...)
+  -- fixed_update contract capture: total argument count as the engine
+  -- called us. One arg = the variable-dt default; two = a fixed_update
+  -- game (dt, alpha). This project sets no fixed_update, so the arity
+  -- row below asserts the one-arg default.
+  State.draw_arity = select("#", ...)
+  local dt = ...
   if not State.drawn then
     State.drawn = true
     local ok, err = pcall(run_draw_probes)

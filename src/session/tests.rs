@@ -363,3 +363,93 @@ mod reload_classifier {
         assert!(f.lua);
     }
 }
+
+// ==================== FixedStepper (v1.7, P2.11) ====================
+
+use super::FixedStepper;
+use super::frame::MAX_STEPS;
+
+/// The plan's deterministic dt sequence (docs/0003 P2.11): feed 1/30, 1/144,
+/// 1/20 through the stepper and assert exact step counts and alpha values.
+/// These are the measurement that proves frame-rate independence without a
+/// window: the frame loop runs `steps` copies of (seam, _update) per frame.
+#[test]
+fn stepper_deterministic_dt_sequence() {
+    let step = 1.0_f32 / 60.0;
+    let mut s = FixedStepper::new();
+    // 1/30 s frame: exactly 2 steps, no leftover.
+    let (steps, alpha, overran) = s.advance(1.0 / 30.0, step);
+    assert_eq!(steps, 2, "a 1/30 frame is exactly two 1/60 steps");
+    assert!((alpha - 0.0).abs() < 1e-6, "no leftover, alpha = {alpha}");
+    assert!(!overran);
+    // 1/144 s frame: 0 steps, alpha = (1/144) / (1/60) = 60/144 = 0.416666.
+    let (steps, alpha, overran) = s.advance(1.0 / 144.0, step);
+    assert_eq!(steps, 0, "a 1/144 frame cannot complete a 1/60 step");
+    assert!((alpha - 60.0 / 144.0).abs() < 1e-4, "alpha = {alpha}");
+    assert!(!overran);
+    // 1/20 s frame: 3 steps (0.05 = 3 x 0.01666 + 0.00002 leftover).
+    let (steps, _alpha, overran) = s.advance(1.0 / 20.0, step);
+    assert_eq!(steps, 3, "a 1/20 frame is three 1/60 steps");
+    assert!(!overran);
+}
+
+#[test]
+fn stepper_accumulates_across_short_frames() {
+    // 1/144 frames: two owe nothing (2/144 < 1/60), the third crosses
+    // (3/144 > 1/60) and keeps the leftover under the step, the fourth
+    // adds to that leftover without crossing again.
+    let step = 1.0_f32 / 60.0;
+    let mut s = FixedStepper::new();
+    let (steps, _, _) = s.advance(1.0 / 144.0, step);
+    assert_eq!(steps, 0, "1/144 alone cannot complete a 1/60 step");
+    let (steps, _, _) = s.advance(1.0 / 144.0, step);
+    assert_eq!(steps, 0, "2/144 < 1/60");
+    let (steps, alpha, _) = s.advance(1.0 / 144.0, step);
+    assert_eq!(steps, 1, "3 x 1/144 > 1/60");
+    assert!(
+        (alpha - (3.0 / 144.0 - 1.0 / 60.0) / (1.0 / 60.0)).abs() < 1e-4,
+        "leftover fraction after the crossed step"
+    );
+    let (steps, _, _) = s.advance(1.0 / 144.0, step);
+    assert_eq!(steps, 0, "the leftover plus 1/144 is still under a step");
+}
+
+#[test]
+fn stepper_caps_at_max_steps_and_drops_remainder() {
+    let step = 1.0_f32 / 60.0;
+    let mut s = FixedStepper::new();
+    // A pathological 1-second frame: MAX_STEPS (5) and the remainder drops.
+    let (steps, alpha, overran) = s.advance(1.0, step);
+    assert_eq!(steps, MAX_STEPS);
+    assert_eq!(alpha, 0.0, "the dropped remainder reads as alpha 0");
+    assert!(overran, "the cap tripped");
+    // The log fires once per episode: true on entry, false while it
+    // persists, false again after a clean frame.
+    assert!(s.overrun_log_due(true));
+    assert!(!s.overrun_log_due(true));
+    assert!(!s.overrun_log_due(false));
+    assert!(s.overrun_log_due(true), "a new episode logs again");
+}
+
+#[test]
+fn stepper_alpha_matches_leftover_fraction() {
+    let step = 1.0_f32 / 60.0;
+    let mut s = FixedStepper::new();
+    // Two steps (2/60) then a 1/120 frame: leftover = 1/120 - ... walk it:
+    // 1/120 accumulates under the step; alpha = (1/120) / (1/60) = 0.5.
+    s.advance(2.0 / 60.0, step);
+    let (steps, alpha, _) = s.advance(1.0 / 120.0, step);
+    assert_eq!(steps, 0);
+    assert!((alpha - 0.5).abs() < 1e-4, "alpha = {alpha}");
+}
+
+#[test]
+fn stepper_reset_clears_the_accumulator() {
+    let step = 1.0_f32 / 60.0;
+    let mut s = FixedStepper::new();
+    s.advance(1.0 / 120.0, step);
+    s.reset();
+    let (steps, alpha, _) = s.advance(0.0, step);
+    assert_eq!(steps, 0, "nothing accumulated across the reset");
+    assert_eq!(alpha, 0.0);
+}

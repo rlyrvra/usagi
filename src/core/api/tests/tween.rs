@@ -41,23 +41,25 @@ fn seam_order_timer_then_tween() {
         .unwrap()
         .get("order")
         .unwrap();
-    assert_eq!(order.raw_len(), 2, "timer + tween registered");
-    assert_eq!(
-        order
-            .get::<LuaTable>(1)
-            .unwrap()
-            .get::<String>("name")
-            .unwrap(),
-        "timer"
+    let mut names = Vec::new();
+    for i in 1..=order.raw_len() {
+        names.push(
+            order
+                .get::<LuaTable>(i)
+                .unwrap()
+                .get::<String>("name")
+                .unwrap(),
+        );
+    }
+    // The seam grows as subsystems land (anim follows); the locked rule is
+    // that tween sits after timer and before anything else that arrives.
+    let timer_pos = names.iter().position(|n| n == "timer").unwrap();
+    let tween_pos = names.iter().position(|n| n == "tween").unwrap();
+    assert!(
+        timer_pos < tween_pos,
+        "tween ticks after timer, got {names:?}"
     );
-    assert_eq!(
-        order
-            .get::<LuaTable>(2)
-            .unwrap()
-            .get::<String>("name")
-            .unwrap(),
-        "tween"
-    );
+    assert_eq!(tween_pos, timer_pos + 1, "tween is second, got {names:?}");
 }
 
 #[test]
@@ -129,10 +131,7 @@ fn multi_field_one_call() {
     let alpha: f64 = p.get("alpha").unwrap();
     assert!((y - 40.0).abs() < 1e-9, "y = {y}");
     assert!((alpha - 1.0).abs() < 1e-9, "alpha = {alpha}");
-    assert!(
-        state.get::<bool>("done").unwrap(),
-        "on_done fired once"
-    );
+    assert!(state.get::<bool>("done").unwrap(), "on_done fired once");
 }
 
 #[test]

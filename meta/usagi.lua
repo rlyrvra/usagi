@@ -1,5 +1,5 @@
 ---@meta
--- meta/usagi.lua (v1.6)
+-- meta/usagi.lua (v1.7)
 -- usagi (info) API stubs for lua-language-server.
 -- Declarations only; this file is never executed by the runtime.
 
@@ -145,6 +145,7 @@ function usagi.quit() end
 ---@field pause_on_focus_lost? boolean  true (default) = auto-pause update and music while the window/tab is unfocused; auto-resume on focus regain unless the pause menu is open
 ---@field initial_fullscreen? boolean  false (default) = launch windowed. First-run default only; a returning player's saved setting wins, and CLI `--fullscreen` overrides both
 ---@field gif_length? number  seconds of gameplay held in the dev-mode rolling GIF buffer (default 5). `0` disables recording. Native + dev only; recording also self-disables above 1280x720
+---@field fixed_update? number  seconds per `_update` step (v4.5). `nil` (default) = the variable-dt loop, unchanged. Decimal seconds (`0.0166`) or a fraction (`1/60`); must be > 0. When set, `_update` runs N times per rendered frame with this exact dt, the engine subsystems step with it, and `_draw` receives `(dt, alpha)` with alpha = the leftover-accumulator fraction (0..1) for interpolation. Opt-in quality-of-life knob: games with their own fixed timestep keep it by leaving this unset
 
 ---Optional. Returns engine config read once before the window opens.
 ---Omit if the defaults are fine.
@@ -155,10 +156,13 @@ function _config() end
 ---Called once when the game starts. Use for loading assets and initializing state.
 function _init() end
 
----Called every frame to update game state. Runs before _draw.
+---Called every frame to update game state. Runs before _draw. With
+---`fixed_update` set in config, called N times per rendered frame and dt
+---is exactly the configured step.
 ---@param dt number  delta-time: seconds since last frame
 function _update(dt) end
 
 ---Called every frame to render. Runs after _update.
 ---@param dt number  delta-time: seconds since last frame
-function _draw(dt) end
+---@param alpha? number  only when `fixed_update` is set: the leftover-accumulator fraction (0..1) for `prev + (curr - prev) * alpha` interpolation. Unset = today's one-argument call
+function _draw(dt, alpha) end

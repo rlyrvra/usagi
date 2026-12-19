@@ -54,6 +54,65 @@ mod shortcuts;
 
 use crate::config::Config;
 
+/// The `config.fixed_update` accumulator. Pure logic, unit-tested in
+/// `session/tests.rs`: deterministic dt sequences in, exact step counts and
+/// the leftover-accumulator fraction out. Hitstop and pause skip accumulation
+/// entirely (the frame loop gates before calling advance).
+pub(crate) struct FixedStepper {
+    acc: f32,
+    /// True while an overrun episode is live: the log fires once per
+    /// episode, not per frame.
+    overrun_latched: bool,
+}
+
+impl FixedStepper {
+    pub(crate) fn new() -> Self {
+        Self {
+            acc: 0.0,
+            overrun_latched: false,
+        }
+    }
+
+    /// Fresh run (F5): the accumulator never crosses a reset.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Feeds one rendered frame's scaled dt. Returns
+    /// (steps to run, alpha for `_draw`, overran this frame). `alpha` =
+    /// leftover/step (0..1) for interpolation; the remainder drops when the
+    /// MAX_STEPS cap trips.
+    pub(crate) fn advance(&mut self, scaled_dt: f32, step: f32) -> (u32, f32, bool) {
+        self.acc += scaled_dt;
+        let mut steps = 0;
+        while self.acc >= step && steps < frame::MAX_STEPS {
+            self.acc -= step;
+            steps += 1;
+        }
+        let overran = self.acc >= step;
+        if overran {
+            self.acc = 0.0;
+        }
+        (steps, self.acc / step, overran)
+    }
+
+    /// True exactly when an overrun episode STARTS (the one-log-per-spiral
+    /// latch): clears on the first clean frame.
+    pub(crate) fn overrun_log_due(&mut self, overran: bool) -> bool {
+        if overran {
+            if self.overrun_latched {
+                false
+            } else {
+                self.overrun_latched = true;
+                true
+            }
+        } else {
+            self.overrun_latched = false;
+            false
+        }
+    }
+}
+
 /// Reads project config from the live session Lua VM plus text sources
 /// (frontmatter + `usagi.conf`) on `vfs`. Errors flow into `last_error`
 /// for the on-screen overlay; missing fields fall back to defaults. The
@@ -109,6 +168,12 @@ struct Session {
     /// per VM like `_update` / `_draw`. Re-fetched on the F5 VM swap; live
     /// reload never touches it (runtime files do not re-run).
     tick_run: Option<LuaFunction>,
+    /// `config.fixed_update` accumulator (session-lifetime, not VM state:
+    /// F5 resets it with the fresh run). Inert unless `fixed_update` is set.
+    stepper: FixedStepper,
+    /// The leftover-accumulator fraction passed to `_draw` as a second
+    /// argument when `fixed_update` is set; `None` = today's one-arg call.
+    draw_alpha: Option<f32>,
 
     /// CPU snapshot of the most recently rendered frame, refreshed at
     /// the end of every `frame()` and read by `gfx.get_px(x, y)` in the
