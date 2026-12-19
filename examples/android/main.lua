@@ -548,6 +548,24 @@ local function run_update_probes()
     effect.stop()
     return true
   end)
+
+  -- timer subsystem (registration + seam-driven firing)
+  probe("upd", "timer.after/every/cancel", function()
+    local id = timer.after(0.05, function() end)
+    local rid = timer.every(0.05, function() end)
+    timer.cancel(rid)
+    if type(id) ~= "number" then return false, "after() returned " .. type(id) end
+    return true
+  end)
+  probe("upd", "timer.after_frames/pause/count", function()
+    local id = timer.after_frames(2, function() end)
+    timer.pause_all()
+    local paused_count = timer.count()
+    timer.resume_all()
+    timer.cancel(id)
+    if paused_count < 1 then return false, "count() < 1 while paused" end
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------

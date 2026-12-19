@@ -1,6 +1,6 @@
-//! core/api/tests/mod.rs (v1.1)
+//! core/api/tests/mod.rs (v1.2)
 //!
-//! 26 tests grouped by the concern each one locks: the FFI-boundary
+//! Tests grouped by the concern each one locks: the FFI-boundary
 //! guards, error recording, static setup (globals / constants /
 //! platform), the full-API smoke script, the six batch-draw smoke
 //! tests, and the pure-Lua `util` / `usagi.dump` surfaces.
@@ -15,4 +15,5 @@ mod guards;
 mod particles;
 mod setup;
 mod smoke;
+mod timer;
 mod util;
