@@ -530,6 +530,14 @@ timer.clear() -- drop every pending timer
 timer.pause_all() / timer.resume_all() -- game-level gating
 timer.count() -- pending count (debug)
 
+-- Tween -- value animation on the engine's frame loop (game time)
+
+tween.to(target, field, opts) -- opts = { to = number, time = seconds,
+                               --   ease = "util.ease name" (default sine_out),
+                               --   on_done = fn }
+tween.to(target, { "y", "alpha" }, { to = { 40, 1 }, time = 0.3 })
+tween.stop(id) / tween.stop_all(target) / tween.count(target)
+
 -- Util -- math
 
 util.clamp(v, lo, hi)
@@ -1710,6 +1718,43 @@ everything.
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `timer.*` | yes | yes | yes | yes | yes |
+
+### Tween: Value Animation on the Frame Loop
+
+`tween.*` animates numeric fields of any table in *game time* — the engine
+ticks it right after `timer` and before `_update` with the same scaled `dt`,
+so tweens slow under `effect.slow_mo` and freeze under hitstop and the pause
+menu. Eases are `util.ease` function names (sine/circ/expo in, out, in_out) —
+zero new easing math, and editing an ease in `util.lua` applies to in-flight
+tweens on the next save because eases resolve by name every tick.
+
+```lua
+tween.to(player, "x", { to = 320, time = 0.8, ease = "sine_in_out" })
+tween.to(panel, { "y", "alpha" }, { to = { 40, 1 }, time = 0.3 })
+local id = tween.to(sfx_vol, { to = 0, time = 1.0, on_done = stop_music })
+tween.stop(id)             -- nil-safe, idempotent; on_done does not fire
+tween.stop_all(panel)      -- stop every tween on one target
+tween.count(panel)         -- live count for a target (debug)
+```
+
+- **`tween.to(target, fields, opts)`** animates one field (`fields` is a
+  string, `opts.to` a number) or several (an array of names, `opts.to` an
+  array of numbers in the same order). `opts.time` (game seconds) is
+  required; `opts.ease` defaults to `"sine_out"` and is validated once at
+  call time — an unknown name errors there, never per frame. Returns the
+  tween id.
+- **Last-wins.** A later `tween.to` on the same field takes it over from the
+  earlier tween — which keeps driving its other fields. A tween whose every
+  field is taken over removes itself.
+- **`on_done`** fires once after the values land on normal completion (not
+  after `stop`, a full takeover, or F5). Same stale-callback caveat as
+  `timer` across live reload; re-arm per-session tweens in `_init`.
+- The start values are captured at call time. State survives live reload;
+  F5 resets everything.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `tween.*` | yes | yes | yes | yes | yes |
 
 ### Shaders (Advanced)
 

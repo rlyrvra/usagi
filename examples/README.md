@@ -100,6 +100,7 @@ First hour: read top to bottom.
 | `scene_switching/` | Scene tables with `init`/`update`/`draw`/`close` | `require`, structure | easy |
 | `live_reload_demo/` | The reload seam end to end: module identity, rewired closures, what survives a save | `require`, reload rules | medium |
 | `timer/` | The timer subsystem: one-shots, frame counters, count-limited repeats, pause gating, slow-mo coupling | `timer.after`, `timer.every` | easy |
+| `tween/` | The tween subsystem: single/multi-field tweens, ease-name gallery, last-wins takeover, on_done | `tween.to`, `tween.stop_all` | easy |
 
 ## gpu
 

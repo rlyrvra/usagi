@@ -22,6 +22,16 @@ Features:
   (`core/api/tests/timer.rs`: fire frames, count-limited repeats, cancel/clear
   from callbacks, pause gating, chained zero-second deferral, reload
   survival, seam single-registration).
+- `tween.*` — value animation on the same seam (ticks after timer, before
+  _update). `tween.to(target, field, opts)` animates one or several numeric
+  fields with `{ to, time, ease, on_done }`; eases are `util.ease` names
+  resolved every tick (reload-safe, unknown names error once at call time);
+  last-wins on overlapping fields (fully-stolen tweens remove themselves);
+  `tween.stop(id)` / `tween.stop_all(target)` / `tween.count(target)`.
+  Ships with `meta/tween.lua`, a loveify shim stub, `examples/systems/tween/`,
+  an android probe row, and headless coverage (`core/api/tests/tween.rs`:
+  landing exactness, mid-flight ease values, last-wins field takeover,
+  on_done ordering, call-time ease validation, reload survival).
 
 ## v2.4.1 - December 19, 2026
 
