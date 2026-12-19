@@ -1,4 +1,4 @@
-//! core/assets/script.rs (v2.0)
+//! core/assets/script.rs (v2.1)
 //!
 //! Script execution and the `require` contract.
 //!
@@ -13,7 +13,7 @@
 //!   errors are raised inside Lua frames (the error thunk, the reload
 //!   wrapper) so the same Windows constraint holds for the reload path.
 //!
-//! Live reload identity (v2.0): a live reload clears `package.loaded` and
+//! Live reload identity (v2.1): a live reload clears `package.loaded` and
 //! re-runs the entry chunk, so every module would come back as a NEW table —
 //! objects created before the save kept pointing at the old one and silently
 //! ignored edited methods. Now `clear_user_modules` stashes each dropped
@@ -28,6 +28,23 @@
 //! the fresh value replaces the old one. Stash entries a reload never
 //! re-required stay put, so a lazy `require` much later still merges into
 //! the old identity instead of breaking objects that held it.
+//!
+//! Rewiring (v2.1): merging alone splits a module in two. The re-run chunk
+//! built a fresh table and its closures (the edited methods, plus every
+//! chunk-local helper) still close over that orphan — `M.refresh()`-style
+//! code wrote runtime fields to a table nobody reads while pre-reload
+//! references kept reading the old identity, so fields populated after boot
+//! came back nil forever (seen live as `[resolve] ... nil` spam in a
+//! reload-heavy ECS game). Before the merge, the wrapper rewires every
+//! closure reachable from the fresh return value — directly, through its
+//! metatable, or through the upvalue graph, which is where chunk-local
+//! helpers hide — that closes over the fresh table itself, so the whole
+//! re-run generation writes the one merged identity the old references
+//! already hold. Shared upvalue boxes make the first rebind stick for every
+//! closure sharing the box. This needs the `debug` library, which the
+//! engine VM opens; a failure here must not break require, so the walk is
+//! plain reads/writes over `debug.getupvalue`/`setupvalue` and the merge
+//! keeps its previous bypass-metamethod shape.
 
 use crate::core::preprocess::preprocess;
 use crate::core::vfs::VirtualFs;
@@ -46,8 +63,10 @@ const RELOAD_WRAPPER_REG: &str = "usagi.reload_wrapper";
 
 /// Builder for the per-module reload wrapper: `call(loader, old, stash, name)`
 /// returns a function require can use as the loader. On call it runs the real
-/// loader, drops the stash entry, and — when the module returned a table —
-/// merges the new table into the old one and returns the old identity.
+/// loader, drops the stash entry, rewires the fresh chunk's module-table
+/// closures onto the old identity (see the module header), and — when the
+/// module returned a table — merges the new table into the old one and
+/// returns the old identity.
 ///
 /// Runs on the engine VM (`new_lua` opens the full stdlib, so `debug` is
 /// available) and raises only inside Lua frames, keeping the searcher's Rust
@@ -58,11 +77,50 @@ const RELOAD_WRAPPER_REG: &str = "usagi.reload_wrapper";
 /// plain `old[k] = v` merge would raise, redirect, or iterate phantom fields.
 /// Both metatables are stripped for the merge so `pairs` walks the physical
 /// hash parts, then `old` adopts `new`'s metatable and `new` gets its own
-/// back (the re-run chunk's closures still reference the new table through
-/// their upvalues). Mutating a table you are iterating is only legal for the
+/// back. Module-table upvalues were rewired to `old` before the merge, so
+/// nothing in the re-run generation still references `new` afterwards.
+/// Mutating a table you are iterating is only legal for the
 /// current key, and removing is exactly what the second loop does.
 const RELOAD_WRAPPER_LUA: &str = r##"
 return function(loader, old, stash, name)
+  local function rewire_identity(res, old)
+    local seen_t = { [res] = true }
+    local seen_f = {}
+    local function rewire_fn(f)
+      if seen_f[f] then return end
+      seen_f[f] = true
+      local i = 1
+      while true do
+        local n, v = debug.getupvalue(f, i)
+        if not n then break end
+        if v == res then
+          debug.setupvalue(f, i, old)
+        elseif type(v) == "function" then
+          rewire_fn(v)
+        end
+        i = i + 1
+      end
+    end
+    local function walk_table(t)
+      local k, v = nil, nil
+      while true do
+        k, v = next(t, k)
+        if not k then break end
+        if type(v) == "function" then
+          rewire_fn(v)
+        elseif type(v) == "table" and not seen_t[v] then
+          seen_t[v] = true
+          walk_table(v)
+        end
+      end
+    end
+    walk_table(res)
+    local mt = debug.getmetatable(res)
+    if type(mt) == "table" and not seen_t[mt] then
+      seen_t[mt] = true
+      walk_table(mt)
+    end
+  end
   local function merge_module(old_t, new_t)
     local mt = debug.getmetatable(new_t)
     debug.setmetatable(old_t, nil)
@@ -78,6 +136,7 @@ return function(loader, old, stash, name)
     local res = loader(...)
     stash[name] = nil
     if type(res) == "table" then
+      rewire_identity(res, old)
       merge_module(old, res)
       return old
     end
