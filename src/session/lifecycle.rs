@@ -128,6 +128,7 @@ fn install_game_apis(
         font: user_font,
         sprite_size: config.sprite_size,
         clock,
+        res: (config.resolution.w, config.resolution.h),
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
     api::usagi::register_fullscreen_api(lua, fullscreen_state)?;

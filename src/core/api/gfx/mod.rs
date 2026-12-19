@@ -17,6 +17,7 @@
 //!   through descendant-module privacy, so no visibility widening is needed.
 
 use crate::core::assets::{SpriteLibrary, SpriteSheet};
+use crate::core::lua::wrap;
 use crate::core::palette::color;
 use crate::core::pixels::Pixels;
 use crate::core::recolor::{RecolorCache, SwapMap};
@@ -53,6 +54,9 @@ pub(crate) struct GfxCtx<'a> {
     /// drive times from it — one home for the fact, read-only everywhere
     /// else.
     pub clock: &'a Rc<Cell<f64>>,
+    /// The game RT bounds, in game pixels. Boot-fixed per session (the
+    /// resolution cannot change mid-run), used by `gfx.clip_begin`'s clamp.
+    pub res: (f32, f32),
 }
 
 /// Registers the whole `gfx` surface. Each concern owns its own closures.
@@ -73,6 +77,30 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // the attractor layer, stub targets degrade via catchable errors.
     particles::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
+    register_clip(lua, gfx_tbl, ctx.res)?;
+    Ok(())
+}
+
+/// Registers `gfx.clip_begin` / `gfx.clip_end` (v1: stack depth 1, main RT
+/// only). State lives in draw_context so the frame-end auto-close rides the
+/// DrawScope drop. Split from `register` so headless tests can bind the
+/// closures without a GfxCtx (no font, no sprite library).
+pub(crate) fn register_clip(lua: &Lua, gfx_tbl: &LuaTable, res: (f32, f32)) -> LuaResult<()> {
+    crate::core::draw_context::clip_set_bounds(res.0, res.1);
+    let clip_begin = lua.create_function(move |_, (x, y, w, h): (f32, f32, f32, f32)| {
+        crate::core::draw_context::clip_begin(x, y, w, h)
+    })?;
+    gfx_tbl.set(
+        "clip_begin",
+        wrap(
+            lua,
+            clip_begin,
+            "gfx.clip_begin",
+            &["number", "number", "number", "number"],
+        )?,
+    )?;
+    let clip_end = lua.create_function(move |_, ()| crate::core::draw_context::clip_end())?;
+    gfx_tbl.set("clip_end", wrap(lua, clip_end, "gfx.clip_end", &[])?)?;
     Ok(())
 }
 

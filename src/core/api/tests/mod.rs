@@ -11,6 +11,7 @@
 
 mod anim;
 mod batch;
+mod clip;
 mod draw;
 mod errors;
 mod guards;

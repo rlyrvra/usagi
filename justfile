@@ -243,6 +243,7 @@ examples:
     just example systems/timer
     just example systems/tween
     just example systems/spatial
+    just example systems/clip
     just example systems/draw_sort
     just example systems/preload
     just example perf/bunnymark

@@ -1,5 +1,5 @@
 ---@meta
--- meta/gfx.lua (v1.0)
+-- meta/gfx.lua (v1.1)
 -- usagi.gfx API stubs for lua-language-server.
 -- Declarations only; never executed.
 
@@ -1006,3 +1006,16 @@ function gfx.gpu_part_attractor(x, y, strength, radius) end
 ---Removes every attractor field. Particles keep their accumulated
 ---displacement; the state decays as the particles expire.
 function gfx.gpu_part_attractor_clear() end
+
+---Begins a scissor clip inside the current render target, in game pixels.
+---Stack depth 1: a second begin before clip_end is a catchable error. The
+---rect clamps to the RT bounds. Auto-closes at frame end; a clip begun in
+---_draw must still be ended by the game or the frame-end guard clears it.
+---@param x number  top-left x (game pixels)
+---@param y number  top-left y
+---@param w number  width (> 0)
+---@param h number  height (> 0)
+function gfx.clip_begin(x, y, w, h) end
+
+---Ends the active clip. No-op when nothing is active.
+function gfx.clip_end() end

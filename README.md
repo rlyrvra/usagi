@@ -366,6 +366,8 @@ gfx.line_ex(x1, y1, x2, y2, thickness, color, alpha?)
 gfx.tri(x1, y1, x2, y2, x3, y3, color, alpha?)
 gfx.tri_fill(x1, y1, x2, y2, x3, y3, color, alpha?)
 gfx.px(x, y, color, alpha?)
+gfx.clip_begin(x, y, w, h) -- scissor in the game RT (game pixels), stack depth 1
+gfx.clip_end() -- no-op without an active clip; frame end auto-closes
 gfx.get_px(x, y) -- read screen pixel: r, g, b, palette_index; expensive on web
 gfx.spr(index, x, y, alpha?)
 gfx.spr_ex(index, x, y, flip_x, flip_y, rotation, tint, alpha)
@@ -1312,6 +1314,20 @@ end
 `gfx.gpu_caps().particles` is the gate: `false` on Android, web, and the
 `gles` build (the calls raise catchable errors naming the backend — degrade
 with dandelion.lua or `gfx.pxs`).
+
+#### Clip (Scissor)
+
+`gfx.clip_begin(x, y, w, h)` / `gfx.clip_end()` confine drawing to a rect
+inside the game RT, in game pixels — the cheapest unblock for minimap panels,
+dialog portraits, and scrolling boxes. Stack depth 1 (a second `begin` is a
+catchable error naming the rule); the rect clamps to the RT bounds; an
+unclosed clip closes automatically at frame end, so it can never leak into
+the blit. The `systems/clip` example self-runs a pixel probe under
+`USAGI_CLIP_SMOKE=1` (clipped half vs untouched half via `gfx.get_px`).
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `gfx.clip_begin` / `gfx.clip_end` | yes | yes | yes | yes | yes (GLES2/WebGL2 scissor) |
 
 ### `input`
 

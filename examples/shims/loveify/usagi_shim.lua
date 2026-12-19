@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.16)
+-- usagi_shim.lua (v2.17)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -3749,6 +3749,32 @@ function i18n.locales()
 end
 
 _G.i18n = i18n
+end
+
+-- === gfx clip ===
+
+-- gfx.clip_begin / gfx.clip_end: scissor inside the current target, game
+-- pixels, stack depth 1. love.graphics.setScissor maps directly, so this
+-- is a real port (the engine's frame-end auto-close has no Love
+-- equivalent: an unclosed clip persists until the game ends it -- call
+-- clip_end in the same _draw you began it in).
+
+function gfx.clip_begin(x, y, w, h)
+  if gfx._clip_active then
+    error("gfx.clip_begin: a clip is already active (stack depth is 1) -- call gfx.clip_end first", 2)
+  end
+  if w <= 0 or h <= 0 then
+    error("gfx.clip_begin: width and height must be > 0", 2)
+  end
+  love.graphics.setScissor(math.max(0, math.floor(x)), math.max(0, math.floor(y)),
+    math.floor(w), math.floor(h))
+  gfx._clip_active = true
+end
+
+function gfx.clip_end()
+  if not gfx._clip_active then return end
+  love.graphics.setScissor()
+  gfx._clip_active = false
 end
 
 -- === globals ===

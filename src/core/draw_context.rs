@@ -1,4 +1,4 @@
-//! core/draw_context.rs (v2.0)
+//! core/draw_context.rs (v2.1)
 //!
 //! Per-frame draw-handle handoff between `run_draw` and the persistent `gfx.*`
 //! Lua closures. The closures register once at session init and cannot capture
@@ -19,6 +19,11 @@ use std::ffi::c_void;
 
 thread_local! {
     static FRAME_DRAW: Cell<Option<*mut c_void>> = const { Cell::new(None) };
+    /// `gfx.clip_begin` state: stack depth 1, cleared by `gfx.clip_end`,
+    /// the frame-end auto-close in `run_draw`, and the DrawScope drop.
+    static CLIP_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// The main RT bounds for the clamp, seeded at API registration.
+    static CLIP_BOUNDS: Cell<(f32, f32)> = const { Cell::new((320.0, 180.0)) };
 }
 
 /// RAII guard: keeps `FRAME_DRAW` set for the duration of the draw. Created in
@@ -48,6 +53,87 @@ impl Drop for DrawScope {
             debug_assert_eq!(c.get(), Some(self.ptr), "DrawScope cleared out of order");
             c.set(None);
         });
+        // Frame-end auto-close: an unclosed clip must never leak past the
+        // texture mode (the blit draws in the default framebuffer, where a
+        // leaked scissor would clip the whole game view).
+        clip_force_end();
+    }
+}
+
+/// Seeds the RT bounds the clamp uses. Called at API registration (the
+/// resolution is boot-fixed per session).
+pub fn clip_set_bounds(w: f32, h: f32) {
+    CLIP_BOUNDS.with(|c| c.set((w, h)));
+}
+
+/// True when `gfx.clip_begin` is active this frame (debug/testing aid).
+pub fn clip_is_active() -> bool {
+    CLIP_ACTIVE.with(|c| c.get())
+}
+
+/// The entry-side of `gfx.clip_begin`: state checked BEFORE any GL call, so
+/// a nesting attempt never touches raylib. The rect clamps to the current
+/// render target's bounds. Errors are Lua-catchable.
+pub fn clip_begin(x: f32, y: f32, w: f32, h: f32) -> Result<(), mlua::Error> {
+    if CLIP_ACTIVE.with(|c| c.get()) {
+        return Err(mlua::Error::external(
+            "gfx.clip_begin: a clip is already active (stack depth is 1) — call gfx.clip_end first",
+        ));
+    }
+    if w <= 0.0 || h <= 0.0 {
+        return Err(mlua::Error::external(format!(
+            "gfx.clip_begin: width and height must be > 0, got {w}x{h}"
+        )));
+    }
+    with_draw(|_d| {
+        // Clamp to the RT bounds (the main game RT; ctx.res captured at
+        // registration — the resolution cannot change mid-run): a rect past
+        // the edge clips to the edge instead of mis-scissoring the pass.
+        let (bounds_w, bounds_h) = CLIP_BOUNDS.with(|c| c.get());
+        let x0 = x.max(0.0).floor();
+        let y0 = y.max(0.0).floor();
+        let x1 = (x + w).min(bounds_w).floor();
+        let y1 = (y + h).min(bounds_h).floor();
+        let cw = x1 - x0;
+        let ch = y1 - y0;
+        if cw <= 0.0 || ch <= 0.0 {
+            // Entirely outside the RT: an empty scissor draws nothing, which
+            // is the honest result.
+            unsafe {
+                sola_raylib::ffi::BeginScissorMode(bounds_w as i32, bounds_h as i32, 0, 0);
+            }
+        } else {
+            unsafe {
+                sola_raylib::ffi::BeginScissorMode(x0 as i32, y0 as i32, cw as i32, ch as i32);
+            }
+        }
+    })?;
+    CLIP_ACTIVE.with(|c| c.set(true));
+    Ok(())
+}
+
+/// The entry-side of `gfx.clip_end`: no-op when nothing is active (nil-safe
+/// cleanup semantics), ends the scissor otherwise.
+pub fn clip_end() -> Result<(), mlua::Error> {
+    if !CLIP_ACTIVE.with(|c| c.get()) {
+        return Ok(());
+    }
+    with_draw(|_d| unsafe {
+        sola_raylib::ffi::EndScissorMode();
+    })?;
+    CLIP_ACTIVE.with(|c| c.set(false));
+    Ok(())
+}
+
+/// Frame-end auto-close: ends the scissor without a draw handle (the GL
+/// state is global; raylib is single-threaded). Called from the DrawScope
+/// drop, inside texture mode.
+pub fn clip_force_end() {
+    if CLIP_ACTIVE.with(|c| c.get()) {
+        unsafe {
+            sola_raylib::ffi::EndScissorMode();
+        }
+        CLIP_ACTIVE.with(|c| c.set(false));
     }
 }
 

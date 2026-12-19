@@ -599,6 +599,16 @@ local function run_update_probes()
     return true
   end)
 
+  -- gfx clip (state contract; the scissor itself draws in _draw)
+  probe("upd", "gfx.clip_begin/clip_end", function()
+    gfx.clip_begin(0, 0, 8, 8)
+    local ok, err = pcall(function() gfx.clip_begin(4, 4, 4, 4) end)
+    if ok then return false, "nesting was allowed" end
+    gfx.clip_end()
+    gfx.clip_end() -- no-op without an active clip
+    return true
+  end)
+
   -- save slots (round-trip through a slot; base save untouched)
   probe("upd", "usagi.save(t, slot)/load(slot)", function()
     local marker = { probe_slot_ok = true, n = 42 }

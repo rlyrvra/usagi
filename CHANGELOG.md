@@ -57,6 +57,16 @@ Features:
   (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
   coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
   test, reload survival).
+- `gfx.clip_begin(x, y, w, h)` / `gfx.clip_end()` — scissor inside the game
+  RT in game pixels; stack depth 1 (a nested begin is a catchable error
+  naming the rule), rect clamped to the RT bounds, frame-end auto-close
+  rides the DrawScope drop so a leaked scissor can never clip the blit.
+  Pure GL state (BeginScissorMode) - works on every platform including
+  GLES2/WebGL2, no caps interaction. Ships with meta/gfx.lua v1.1, a
+  loveify shim port (love.graphics.setScissor), the systems/clip example
+  (minimap panel, scrolling ticker, nesting-error demo, and a
+  USAGI_CLIP_SMOKE pixel probe), an android probe row, and headless
+  state tests.
 - `input.rumble(strength, duration)` / `input.rumble_stop()` — gamepad
   vibration through the fork's SetGamepadVibration, deferred to the frame
   boundary like set_mouse_visible (the Lua closure has no &mut
