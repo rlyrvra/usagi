@@ -18,6 +18,7 @@
 
 local Enemy = require("enemy")
 local slogan = require("slogan")
+local Live = require("live")
 
 -- The reload counter. Top-level code re-runs on every save, so this counts
 -- how many times your edits were applied this session. State survives.
@@ -47,6 +48,12 @@ function _update(dt)
   for _, e in ipairs(State.enemies or {}) do
     e:step(dt)
   end
+  -- The runtime-field module re-derives its snapshot every frame; after a
+  -- save the wrapper rewired its functions onto the live module table, so
+  -- this write is visible to every pre-save reference (the `live:` line).
+  Live.refresh()
+  State.live_damage = Live.damage
+  State.live_ticks = Live.ticks
 end
 
 function _draw(dt)
@@ -67,5 +74,7 @@ function _draw(dt)
   for i, e in ipairs(State.enemies or {}) do
     line(i .. ": " .. e:describe())
   end
+  line("live: damage=" .. tostring(State.live_damage)
+    .. "  ticks=" .. tostring(State.live_ticks))
   line("pokes=" .. tostring(State.pokes or 0))
 end

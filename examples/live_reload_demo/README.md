@@ -16,6 +16,7 @@ What each line on screen proves:
 | `TUNING.legacy` / `Enemy.LEGACY` | fields removed from the file are really gone |
 | `Enemy.EXTRA` | fields added mid-session appear |
 | `1: hp=3 @v1` | enemies spawned before the save call the edited method |
+| `live: damage=5 ticks=N` | runtime module fields (`live.lua`'s `refresh`) re-derive through the rewired identity instead of sticking nil |
 | `pokes=N` | the same-label `usagi.menu_item` replaced, not appended |
 
 Edits that do not compile (a half-typed save) are skipped: the overlay says

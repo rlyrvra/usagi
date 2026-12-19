@@ -538,6 +538,166 @@ return setmetatable(M, {
     );
 }
 
+/// The regression behind "fields populated after boot came back nil forever":
+/// a module whose own functions write runtime fields (`M.refresh()`-style)
+/// used to close over the orphaned fresh table, so the merge left the old
+/// identity without the fields and the re-run code wrote a table nobody
+/// read. The wrapper must rewire those closures onto the old identity, so a
+/// consumer that receives the module table as a parameter (the way a system
+/// prologue passes its state snapshot to handlers) sees refreshed values.
+#[test]
+fn reload_rewires_runtime_module_fields_to_the_old_identity() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.lua"),
+        r#"
+local S = require("state")
+State = State or {}
+State.source = S
+State.handler = function(s) State.observed = s.shot_damage end
+function _update(dt)
+  S.refresh()
+  State.handler(S)
+end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("state.lua"),
+        r#"
+local M = {}
+
+function M.refresh()
+  M.shot_damage = 5
+end
+
+return M
+"#,
+    )
+    .unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_update")
+        .unwrap()
+        .call::<()>(0.016)
+        .unwrap();
+    let observed: i64 = lua
+        .globals()
+        .get::<LuaTable>("State")
+        .unwrap()
+        .get("observed")
+        .unwrap();
+    assert_eq!(observed, 5, "boot must populate the snapshot normally");
+
+    // A save of ANY file reloads the graph; the snapshot fields were never
+    // top-level declarations, so only the rewiring keeps them reachable
+    // through the old identity the handler is still passed.
+    fs::write(root.join("extra.lua"), "-- touched\n").unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_update")
+        .unwrap()
+        .call::<()>(0.016)
+        .unwrap();
+
+    let ok: bool = lua
+        .load(
+            r#"return State.observed == 5
+               and State.source == require('state')
+               and require('state').shot_damage == 5"#,
+        )
+        .eval()
+        .unwrap();
+    assert!(
+        ok,
+        "refresh must write the merged identity, not the orphaned fresh table"
+    );
+}
+
+/// Chunk-local helpers (functions not exposed on the module table) write
+/// module fields too — `build_groups()` assigning `World.TICK` is the
+/// canonical case. They are reachable only through the upvalue graph of the
+/// exposed functions, and the rewire must find them there.
+#[test]
+fn reload_rewires_chunk_local_helpers_through_upvalues() {
+    let lua = crate::core::lua::new_lua();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.lua"),
+        r#"
+local World = require("world")
+State = State or {}
+State.world = World
+World.build()
+function _update(dt)
+  State.tick = World.TICK
+end
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("world.lua"),
+        r#"
+local World = {}
+
+local function build_groups()
+  World.TICK = 41
+end
+
+function World.build()
+  State.world_built = true
+  build_groups()
+end
+
+return World
+"#,
+    )
+    .unwrap();
+    let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
+    install_require(&lua, vfs.clone()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_update")
+        .unwrap()
+        .call::<()>(0.016)
+        .unwrap();
+    let tick: i64 = lua
+        .globals()
+        .get::<LuaTable>("State")
+        .unwrap()
+        .get("tick")
+        .unwrap();
+    assert_eq!(tick, 41, "boot must assign the group id normally");
+
+    fs::write(root.join("extra.lua"), "-- touched\n").unwrap();
+    clear_user_modules(&lua, vfs.as_ref()).unwrap();
+    load_script(&lua, vfs.as_ref()).unwrap();
+    lua.globals()
+        .get::<LuaFunction>("_update")
+        .unwrap()
+        .call::<()>(0.016)
+        .unwrap();
+
+    let ok: bool = lua
+        .load(
+            r#"return State.tick == 41
+               and State.world == require('world')
+               and require('world').TICK == 41"#,
+        )
+        .eval()
+        .unwrap();
+    assert!(
+        ok,
+        "the chunk-local helper's write must land on the old identity"
+    );
+}
+
 /// The compile gate: every listed path must compile, deleted files and meta
 /// stubs are skipped, and the first failure reports the file.
 #[test]
@@ -576,7 +736,7 @@ fn copy_live_reload_demo(root: &std::path::Path) {
         demo.is_dir(),
         "examples/live_reload_demo missing; test must run from repo root"
     );
-    for name in ["main.lua", "enemy.lua", "slogan.lua"] {
+    for name in ["main.lua", "enemy.lua", "slogan.lua", "live.lua"] {
         fs::copy(demo.join(name), root.join(name)).unwrap_or_else(|e| panic!("copy {name}: {e}"));
     }
 }
@@ -586,7 +746,7 @@ fn copy_live_reload_demo(root: &std::path::Path) {
 /// `usagi.menu_item` call only needs to exist) and runs `_init`.
 fn boot_live_reload_demo(root: &std::path::Path) -> (Lua, Rc<dyn VirtualFs>) {
     let lua = crate::core::lua::new_lua();
-    lua.load("usagi = { menu_item = function() end }")
+    lua.load("usagi = { menu_item = function() end, GAME_W = 480, GAME_H = 270 }")
         .exec()
         .unwrap();
     let vfs: Rc<dyn VirtualFs> = Rc::new(FsBacked::from_script_path(&root.join("main.lua")));
@@ -614,6 +774,14 @@ fn live_reload_demo_applies_edits_to_running_state() {
     // manual's rule); the harness reads the cached module table instead.
     let old_enemy: LuaTable = lua.load("return package.loaded['enemy']").eval().unwrap();
     lua.globals().set("_old_enemy", old_enemy).unwrap();
+    // A few live frames so live.lua's runtime counter is populated pre-reload.
+    for _ in 0..3 {
+        lua.globals()
+            .get::<LuaFunction>("_update")
+            .unwrap()
+            .call::<()>(0.016)
+            .unwrap();
+    }
 
     // The developer edits both files and saves.
     let enemy = fs::read_to_string(root.join("enemy.lua")).unwrap();
@@ -634,12 +802,20 @@ fn live_reload_demo_applies_edits_to_running_state() {
     );
     fs::write(root.join("enemy.lua"), edited).unwrap();
     fs::write(root.join("slogan.lua"), "return \"fresh slogan\"").unwrap();
+    // live.lua: bump the declared constant the runtime snapshot re-derives
+    // from. After the reload this must show up through the old identity.
+    let live = fs::read_to_string(root.join("live.lua")).unwrap();
+    fs::write(
+        root.join("live.lua"),
+        live.replace("M.DAMAGE = 5", "M.DAMAGE = 9"),
+    )
+    .unwrap();
 
     // The dev session's script-reload seam: compile gate, clear, re-run.
     compile_scripts(
         &lua,
         vfs.as_ref(),
-        &["enemy.lua".into(), "slogan.lua".into()],
+        &["enemy.lua".into(), "slogan.lua".into(), "live.lua".into()],
     )
     .unwrap_or_else(|e| panic!("edited demo must compile: {e}"));
     clear_user_modules(&lua, vfs.as_ref()).unwrap();
@@ -687,6 +863,24 @@ fn live_reload_demo_applies_edits_to_running_state() {
     // The demo keeps `slogan` as a file-scope local; read it via require.
     let slogan: String = lua.load("return require('slogan')").eval().unwrap();
     assert_eq!(slogan, "fresh slogan", "non-table module replaced");
+
+    // One live frame after the reload: live.lua's refresh re-derives its
+    // runtime fields through the rewired identity. Pre-rewiring this exact
+    // read stuck nil forever (the [resolve] ... nil regression).
+    lua.globals()
+        .get::<LuaFunction>("_update")
+        .unwrap()
+        .call::<()>(0.016)
+        .unwrap();
+    assert!(
+        check(
+            "return State.live_damage == 9
+               and State.live_ticks == 1
+               and require('live').damage == 9
+               and require('live').DAMAGE == 9"
+        ),
+        "runtime module fields re-derive through the rewired identity"
+    );
 }
 
 /// The demo's compile-skip story: a half-typed save is skipped by the gate —
