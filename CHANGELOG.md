@@ -45,6 +45,18 @@ Features:
   an android probe row, and headless coverage (`core/api/tests/anim.rs`:
   fps mapping, loop vs one-shot, on_complete key resolution, auto/manual
   side by side, weak registry, dumpability, reload survival).
+- `spatial.*` — uniform-grid broad phase, pull-based (no tick registration,
+  no per-frame cost unless called). `spatial.new(cell_w, cell_h)`,
+  `insert`/`insert_circle` (any non-nil id; circles bucket by bounding
+  square), `move` (O(cells touched), errors on unknown ids), `remove`
+  (nil-safe), `query_rect`/`query_circle` returning a dense deduped
+  candidate array (broad phase only - refine with util.*_overlap), `count`.
+  Signed grid: negative coordinates hash consistently. Ships with
+  `meta/spatial.lua`, a loveify shim PORT (pure Lua, no engine dependency),
+  `examples/systems/spatial/`, an android probe row, and headless coverage
+  (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
+  coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
+  test, reload survival).
 
 ## v2.4.1 - December 19, 2026
 

@@ -20,6 +20,7 @@ The API is split one file per domain:
 | `timer.lua`   | v1.0    | `timer` scheduled callbacks on the engine frame loop   |
 | `tween.lua`   | v1.0    | `tween` value animation on the engine frame loop       |
 | `anim.lua`    | v1.0    | `anim` sprite-clip machines on the engine frame loop   |
+| `spatial.lua` | v1.0    | `spatial` uniform-grid broad phase (pull-based)        |
 | `util.lua`    | v1.0    | `util` math/geometry helpers and `util.ease` easings   |
 
 The repo's `.luarc.json` points the LSP at this folder via

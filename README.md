@@ -552,6 +552,17 @@ gfx.spr(anim.frame(State.player_anim), x, y)
 anim.done(State.player_anim) -- true after a non-looping clip ends
 anim.halt(State.player_anim) -- stop seam ticking; manual still works
 
+-- Spatial -- uniform-grid broad phase (pull-based, no per-frame cost)
+
+local grid = spatial.new(32, 32) -- cell size; recreate per scene
+spatial.insert(grid, id, x, y, w, h) -- rect body (top-left + size)
+spatial.insert_circle(grid, id, x, y, r) -- circles bucket by bounding square
+spatial.move(grid, id, x, y) -- O(cells touched); errors on unknown ids
+spatial.remove(grid, id) -- nil-safe
+spatial.query_rect(grid, { x = 0, y = 0, w = 64, h = 64 }) -- dense id array
+spatial.query_circle(grid, { x = 10, y = 10, r = 8 })
+spatial.count(grid)
+
 -- Util -- math
 
 util.clamp(v, lo, hi)
@@ -1816,6 +1827,39 @@ anim.halt(State.player_anim)            -- stop seam ticking
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `anim.*` | yes | yes | yes | yes | yes |
+
+### Spatial: Uniform-Grid Broad Phase
+
+`spatial.*` is the broad phase games with hundreds of movers need before
+all-pairs overlap checks get expensive: bullet-hell bullet sweeps, enemy
+awareness radii, the collision pass in a physics loop. Pull-based by
+design — a grid costs nothing per frame unless you call it.
+
+```lua
+local grid = spatial.new(32, 32)          -- cell size; recreate per scene
+spatial.insert(grid, enemy_id, x, y, 8, 8)
+spatial.move(grid, enemy_id, x, y)        -- O(cells touched)
+for _, id in ipairs(spatial.query_rect(grid, { x = px, y = py, w = 24, h = 24 })) do
+  -- refine the actual overlap here (util.rect_overlap / circ_rect_overlap)
+end
+```
+
+- **`query_rect` / `query_circle` return candidates, not collisions** — a
+  dense array of ids with no duplicates, unrefined. Refine with
+  `util.rect_overlap` / `util.circ_overlap` in the caller. A wide query
+  covering a cell returns every body in that cell; that is the broad-phase
+  contract, not a bug.
+- **Circle bodies bucket by their bounding square**; queries return them
+  without a distance check.
+- **`id` is any non-nil Lua value** (entity reference or integer) — store
+  entity tables, get entity tables back.
+- Grids are plain data you own: keep them in game state (they survive live
+  reload), recreate per scene, no engine reset needed. Out-of-bounds
+  coordinates are legal (the signed grid has no fixed world bounds).
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `spatial.*` | yes | yes | yes | yes | yes |
 
 ### Shaders (Advanced)
 
