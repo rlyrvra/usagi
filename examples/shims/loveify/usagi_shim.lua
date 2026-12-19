@@ -17,14 +17,15 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.10)
+-- usagi_shim.lua (v2.11)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
 --
 -- Routes Usagi's runtime API (gfx, input, sfx, music, usagi, util,
--- effect, timer) through Love's APIs. timer ships as a documented stub
--- (the engine pumps it through an internal seam Love does not have). Autoloads font.png, palette.png, and
+-- effect, timer, tween) through Love's APIs. timer and tween ship as
+-- documented stubs (the engine pumps them through an internal seam Love
+-- does not have). Autoloads font.png, palette.png, and
 -- sprites.png from the project root. `usagi loveify` is the canonical
 -- way to set up the destination project; see
 -- examples/loveify/README.md in the Usagi repo for details.
@@ -56,6 +57,7 @@ end
 -- music .................. (see "music" section)
 -- effect ................. (see "effect" section)
 -- timer .................. (see "timer (stub)" section)
+-- tween .................. (see "tween (stub)" section)
 -- globals install ........ (see "globals" section)
 -- love.* callback wiring . (see "callback wiring" section)
 -- === END OF TABLE OF CONTENTS ===
@@ -2903,6 +2905,22 @@ function timer.pause_all() end
 function timer.resume_all() end
 function timer.count() return 0 end
 
+-- === tween (stub) ===
+
+-- tween module (STUB) ------------------------------------------------------
+-- Engine-side subsystem shipped in runtime/tween.lua and pumped by the
+-- engine's internal tick seam; there is no seam in the Love2D shim yet,
+-- so games using `tween.*` parse and load here but values do not animate.
+-- Per the documented no-op policy this entry exists so `usagi loveify`
+-- output runs; porting the scheduler for real (it is pure Lua - pump
+-- tween.tick(dt) from love.update) is the recorded follow-up.
+
+local tween = {}
+function tween.to(target, fields, opts) return nil end
+function tween.stop(id) end
+function tween.stop_all(target) end
+function tween.count(target) return 0 end
+
 -- === globals ===
 
 -- Install globals -----------------------------------------------------------
@@ -2915,6 +2933,7 @@ _G.sfx = sfx
 _G.music = music
 _G.effect = effect
 _G.timer = timer
+_G.tween = tween
 
 -- === callback wiring ===
 

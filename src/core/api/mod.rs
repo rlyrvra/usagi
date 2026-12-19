@@ -170,6 +170,11 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/timer.lua")
         .eval()?;
     lua.globals().set("timer", timer_table)?;
+    let tween_table: LuaTable = lua
+        .load(include_str!("../../../runtime/tween.lua"))
+        .set_name("usagi/tween.lua")
+        .eval()?;
+    lua.globals().set("tween", tween_table)?;
     Ok(())
 }
 
