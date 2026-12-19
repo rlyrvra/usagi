@@ -95,6 +95,7 @@ First hour: read top to bottom.
 | Example | What it teaches | Key APIs | Level |
 | --- | --- | --- | --- |
 | `save/` | Persistence across runs, the save shape rules | `usagi.save`, `usagi.load` | starter |
+| `save_slots/` | Named slots beside the base save: save/load/delete per slot, slot listing | `usagi.save(t, slot)`, `usagi.save_slots` | easy |
 | `rng.lua` | The auto-seeded PRNG: reroll a scene deterministically | `math.random` | starter |
 | `to_json.lua` | Serializing tables to JSON strings | `usagi.to_json` | easy |
 | `level_from_csv/` | Loading a tile grid from CSV with two `gmatch` loops | `usagi.read_text` | easy |

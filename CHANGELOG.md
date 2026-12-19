@@ -57,6 +57,19 @@ Features:
   (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
   coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
   test, reload survival).
+- Save slots — `usagi.save(t, slot?)` / `usagi.load(slot?)` write and read
+  named slots beside the base save (`save-<slot>.json` on desktop,
+  `usagi.save.<game_id>.<slot>` under localStorage on web); slot names
+  validate against [a-z0-9_-]{1,32} (a bad slot is a catchable error
+  naming the rule); `usagi.save_slots()` lists sorted slot names (desktop
+  scans the save dir, web enumerates the key prefix through a new
+  usagi_save_list JS bridge); `usagi.save_delete(slot?)` is nil-safe
+  (nil deletes the base save). Slotless calls keep today's behavior
+  bit-for-bit: same paths, same keys, same shape rules. The SaveInspector
+  still inspects the base save (slot picker = recorded follow-up). Ships
+  with a meta stub update (usagi.lua v1.6), a slot-aware loveify shim,
+  `examples/systems/save_slots/`, two android probe rows, and slot
+  contract tests (charset rule, file derivation).
 - `draw.*` — per-frame draw queue with layers, z, and the top-down y-sort
   (Pure Lua on the immediate renderer; same-call batches still batch).
   `draw.layers(...)` declares order once; `draw.queue(entry)` takes

@@ -327,6 +327,10 @@ usagi.load()
 usagi.read_json(path) -- read data/<path> as a Lua table
 usagi.read_text(path) -- read data/<path> as a string
 usagi.to_json(t) -- serialize a Lua table to a JSON string (same shape rules as usagi.save)
+usagi.save(t, slot?) -- optional slot ([a-z0-9_-]{1,32}); slotless = base save
+usagi.load(slot?)
+usagi.save_slots() -- sorted slot names; the base save is not a slot
+usagi.save_delete(slot?) -- nil-safe; nil deletes the base save
 usagi.menu_item(label, callback) -- up to 3; same label replaces in place;
                                   -- callback `return true` keeps menu open
 usagi.clear_menu_items()
@@ -1632,6 +1636,30 @@ Engine-level info and persistence.
   **Table keys must be either all strings (a map) or a dense `1..n` integer
   array.** If you want a map indexed by integers, stringify the keys; if you
   want a list, fill `1..n`.
+
+### Save Slots
+
+`usagi.save(t, slot)` / `usagi.load(slot)` write and read NAMED slots
+beside the base save: `save.json` stays the slotless base, a slot writes
+`save-<slot>.json` next to it (web: `usagi.save.<game_id>.<slot>` under
+localStorage). Slot names match `[a-z0-9_-]{1,32}` — lowercase letters,
+digits, `_`, `-`; a bad slot is a catchable error naming the rule.
+
+```lua
+usagi.save(state, "autosave")
+local auto = usagi.load("autosave")
+local slots = usagi.save_slots()     -- sorted; the base save never appears
+usagi.save_delete("autosave")        -- nil-safe; nil deletes the base save
+```
+
+Slotless calls (`usagi.save(t)` / `usagi.load()`) behave exactly as before
+— existing games see zero change. Slot round-trips share the base save's
+shape rules (JSON tables only). The SaveInspector tool inspects the base
+save; a slot picker is the recorded follow-up.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `usagi.save(t, slot?)` / `usagi.load(slot?)` / `usagi.save_slots()` / `usagi.save_delete(slot?)` | yes | yes | yes | yes | yes |
 
 ### Loading Game Data: JSON and Text
 
