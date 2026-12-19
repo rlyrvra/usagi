@@ -944,7 +944,7 @@ function gfx.image_unbind(unit) end
 ---closed-form base as an additive displacement. On Android/web/gles the
 ---whole surface raises catchable errors and `particles` is false — degrade
 ---with the CPU fallback (dandelion.lua, gfx.pxs).
----Example: `examples/dandelion_gpu`.
+---Example: `examples/gpu/dandelion_gpu`.
 ---@param cap integer  pool size 1..=100000 (whole number; draw cost scales
 ---                    with the cap, not the alive count)
 ---@return boolean ok

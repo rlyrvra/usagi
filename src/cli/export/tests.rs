@@ -222,7 +222,7 @@ fn host_platform_string_matches_env() {
 
 #[test]
 fn path_name_hint_uses_parent_for_main_lua() {
-    let p = Path::new("examples/snake/main.lua");
+    let p = Path::new("examples/games/snake/main.lua");
     assert_eq!(path_name_hint(p), "snake");
 }
 

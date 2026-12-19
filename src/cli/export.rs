@@ -806,7 +806,7 @@ fn resolve_web_shell_override(script_path: &Path, flag: Option<&str>) -> Result<
 }
 
 /// Path-derived name hint: parent directory when the script is `main.lua`
-/// (`examples/spr/main.lua` -> `spr`), file stem otherwise. Feeds both
+/// (`examples/basics/shapes/main.lua` -> `shapes`), file stem otherwise. Feeds both
 /// `ProjectName` and `GameId` resolution.
 fn path_name_hint(script_path: &Path) -> &str {
     let stem = script_path

@@ -216,10 +216,10 @@ a). The design constraints:
   drop never double-deletes. Creation paths that fail mid-build release
   everything they allocated before erroring.
 - **Headless verification.** Mesa llvmpipe (GL 4.5 core, compute included)
-  runs the whole pipeline under xvfb; `examples/gpu_particles` ships a smoke
+  runs the whole pipeline under xvfb; `examples/gpu/gpu_particles` ships a smoke
   mode (`USAGI_GPU_SMOKE=1`) that asserts compute movement via `ssbo_read`
   and rasterization via `get_px`, then prints `GPU-SMOKE PASS/FAIL`, and
-  `examples/dandelion.lua` ships the draw-family equivalent
+  `examples/gpu/dandelion.lua` ships the draw-family equivalent
   (`USAGI_DANDELION_SMOKE=1`, prints `DANDELION-SMOKE PASS/FAIL`). See
   `DEVELOPING.md` for the exact commands.
 
@@ -277,7 +277,7 @@ of `sspr_batch_buf` (`gfx.gpu_sspr_draw`). Design notes:
 
 The deep behavior detail behind the config keys `README.md` summarizes. Config sources merge per field with precedence frontmatter > `usagi.conf` (a `_config()` Lua hook would rank last; see below). Values are strings, coerced per field; blank lines and `#` comments in `usagi.conf` are ignored. Config is read once at startup and cached — editing it while running changes nothing until restart.
 
-- **`name`** — display name. Drives the window title bar, the macOS `.app` bundle directory (`Sprite Example.app`), the Info.plist `CFBundleName` / `CFBundleDisplayName`, and (after slugging to ASCII kebab-case) the archive filenames + Linux/Windows binary names produced by `usagi export`. Defaults to the project directory name (`examples/spr/main.lua` → "spr"); falls back to "Usagi" if no path is available.
+- **`name`** — display name. Drives the window title bar, the macOS `.app` bundle directory (`Sprite Example.app`), the Info.plist `CFBundleName` / `CFBundleDisplayName`, and (after slugging to ASCII kebab-case) the archive filenames + Linux/Windows binary names produced by `usagi export`. Defaults to the project directory name (`examples/basics/shapes/main.lua` → "shapes"); falls back to "Usagi" if no path is available.
 - **`pixel_perfect`** (default `false`) — when `true`, the game renders at integer scale multiples only (1×, 2×, 3×, ...) with black letterbox bars filling any leftover window space. When `false`, the game scales at any factor that fits the window while preserving the game's aspect ratio, so bars only appear on the axis with extra room, never distorting the image. The default is `false` because at common fullscreen resolutions (720p, 1080p, 4K) the game's 320×180 native size lands on an integer multiple anyway, and it still looks good in windowed mode.
 - **`game_id`** — reverse-DNS string like `com.brettmakesgames.snake`, namespaces save data and the macOS bundle identifier. Optional.
 - **`icon`** — 1-based tile index into `sprites.png`, used as the window icon and (on `usagi export --target macos`) the `.app` icon: the tile is scaled up and packed into `Resources/AppIcon.icns`. Optional, defaults to the Usagi bunny.

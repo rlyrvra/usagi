@@ -25,7 +25,7 @@ layers:
     fi
 
 run:
-    cargo run -- dev examples/hello_usagi.lua
+    cargo run -- dev examples/basics/hello_usagi.lua
 
 test:
     cargo test
@@ -40,10 +40,10 @@ push:
     # always deploy the website when pushing so I don't forget
     cd website && just deploy
 
-# Regenerate examples/loveify/notetris/ from the canonical sources. Run after editing notetris or the Love shim.
+# Regenerate examples/shims/loveify/notetris/ from the canonical sources. Run after editing notetris or the Love shim.
 loveify:
-    rm -rf examples/loveify/notetris
-    cargo run -- loveify examples/notetris examples/loveify/notetris
+    rm -rf examples/shims/loveify/notetris
+    cargo run -- loveify examples/games/notetris examples/shims/loveify/notetris
 
 [doc("""
 Regenerate THIRD_PARTY_LICENSES.md from the current Cargo.lock. Requires
@@ -60,7 +60,7 @@ licenses:
 
 # Open the Usagi tools window. Optional path is forwarded to `usagi tools`.
 
-# Example: `just tools examples/spr`.
+# Example: `just tools basics/shapes`.
 tools *args:
     cargo run -- tools {{ args }}
 
@@ -104,7 +104,7 @@ build-web:
     cp web/mock-itch.html target/web/
     cp target/wasm32-unknown-emscripten/debug/usagi.wasm target/web/
     cp target/wasm32-unknown-emscripten/debug/usagi.js target/web/
-    cargo run --quiet -- export examples/snake --target bundle -o target/web/game.usagi
+    cargo run --quiet -- export examples/games/snake --target bundle -o target/web/game.usagi
 
 build-web-release:
     bash -c 'set -e; \
@@ -198,50 +198,48 @@ install:
     cp target/release/usagi ~/.local/bin/
     @echo "[usagi] installed to ~/.local/bin/usagi"
 
-# Run a specific example in dev mode (live-reload on). Works for flat files (`just example hello_usagi`) and directory examples `just example spr` -> examples/spr/main.lua.
+# Run a specific example in dev mode (live-reload on). Works for flat files (`just example basics/hello_usagi`) and directory examples `just example games/snake` -> examples/games/snake/main.lua.
 example name:
     cargo run -- dev examples/{{ name }}
 
 examples:
-    just example hello_usagi
-    just example shapes
-    just example demoscene
-    just example input
-    just example input_test
-    just example spr
-    just example sound
-    just example multifile
-    just example operators
-    just example snake
-    just example notetris
-    just example px
-    just example pico8
-    just example dialog
-    just example music
-    just example save
-    just example easing
-    just example mouse
-    just example mouse_physics
-    just example waypoint
-    just example shader
-    just example text
-    just example keyboard
-    just example util
-    just example effect
-    just example resolution/vertical
-    just example resolution/high_res
-    just example custom_sprite_size
-    just example custom_menu
-    just example custom_font
-    just example palette_swap
-    just example level_from_csv
-    just example level_from_json
-    just example localization
-    just example to_json
-    just example bunnymark
-    just example pixel_perfect
-    just example multiple_sprites
-    just example usagi_stress_test
-    just example swapped_and_buttons
-    just example batching
-    USAGI_VERBOSE=1 just example diagnostics
+    just example basics/hello_usagi
+    just example basics/shapes
+    just example basics/demoscene
+    just example input/input
+    just example input/input_test
+    just example audio/sound
+    just example basics/multifile
+    just example basics/operators
+    just example games/snake
+    just example games/notetris
+    just example sprites/px
+    just example shims/pico8
+    just example ui/dialog
+    just example audio/music
+    just example systems/save
+    just example basics/easing
+    just example input/mouse
+    just example input/mouse_physics
+    just example games/waypoint
+    just example gpu/shader
+    just example basics/text
+    just example input/keyboard
+    just example basics/effect
+    just example basics/resolution/vertical
+    just example basics/resolution/high_res
+    just example basics/custom_sprite_size
+    just example ui/custom_menu
+    just example basics/custom_font
+    just example basics/palette_swap
+    just example systems/level_from_csv
+    just example systems/level_from_json
+    just example ui/localization
+    just example systems/to_json
+    just example perf/bunnymark
+    just example basics/pixel_perfect
+    just example sprites/multiple_sprites
+    just example perf/usagi_stress_test
+    just example sprites/swapped_and_buttons
+    just example perf/batching
+    USAGI_VERBOSE=1 just example perf/diagnostics

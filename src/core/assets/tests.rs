@@ -731,10 +731,10 @@ fn compile_scripts_passes_clean_and_flags_broken_paths() {
 /// tests below exercise the exact demo the manual points at. Requires
 /// `cargo test` from the repo root, same as `every_example_script_parses`.
 fn copy_live_reload_demo(root: &std::path::Path) {
-    let demo = std::path::Path::new("examples/live_reload_demo");
+    let demo = std::path::Path::new("examples/systems/live_reload_demo");
     assert!(
         demo.is_dir(),
-        "examples/live_reload_demo missing; test must run from repo root"
+        "examples/systems/live_reload_demo missing; test must run from repo root"
     );
     for name in ["main.lua", "enemy.lua", "slogan.lua", "live.lua"] {
         fs::copy(demo.join(name), root.join(name)).unwrap_or_else(|e| panic!("copy {name}: {e}"));
@@ -917,7 +917,7 @@ fn live_reload_demo_skips_broken_save_then_applies_the_backlog() {
     // Save 2 (while the game still runs the old code): fix enemy.lua AND
     // edit slogan.lua.
     fs::copy(
-        std::path::Path::new("examples/live_reload_demo/enemy.lua"),
+        std::path::Path::new("examples/systems/live_reload_demo/enemy.lua"),
         root.join("enemy.lua"),
     )
     .unwrap();

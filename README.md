@@ -846,7 +846,7 @@ your engine colors and the swatches you paint with.
 Sprite palette recoloring (drawing a sprite with a `{[from]=to}` swap table at
 draw time) has its own API family — `gfx.spr_swapped` and the `*_swapped`
 variants listed in the cheatsheet. See
-[`examples/swapped_and_buttons/main.lua`](https://github.com/rlyrvra/usagi/tree/feature/examples/swapped_and_buttons/main.lua)
+[`examples/sprites/swapped_and_buttons/main.lua`](https://github.com/rlyrvra/usagi/tree/feature/examples/sprites/swapped_and_buttons/main.lua)
 for a runnable demo.
 
 #### Custom Fonts (`font.png`)
@@ -1015,7 +1015,7 @@ agents, field sims, curl noise — the engine exposes the GPU's compute pipeline
 shader storage buffer, `gfx.compute_dispatch` runs the sim entirely on the GPU,
 and `gfx.gpu_points_draw` renders the result in **one draw call** (the GPU
 expands one quad per particle straight from the buffer — the CPU never touches
-the geometry). `examples/gpu_particles` is the full walk-through: a
+the geometry). `examples/gpu/gpu_particles` is the full walk-through: a
 million-particle galaxy at one dispatch + one draw call per frame.
 
 Platform support, and how to write against it:
@@ -1126,7 +1126,7 @@ The sync contract is the whole point:
 - Requires GL 4.3 like the rest of the GPU surface (the same
   `gfx.gpu_caps().compute` probe; the CPU batch call is the fallback twin).
 
-`examples/dandelion.lua` is the walk-through: a particle system whose five
+`examples/gpu/dandelion.lua` is the walk-through: a particle system whose five
 primitive kinds each land as ONE SSBO write + ONE draw call per frame, with
 the CPU batch path drawing the identical staging rows for comparison.
 
@@ -1229,7 +1229,7 @@ end
   resolved through the active palette like every other gfx draw.
 - Motion must be expressible as `(vx, vy, ax, ay, drag)` at spawn time.
   Per-frame chunk wiggle stays in CPU systems like dandelion.lua — the
-  `examples/dandelion_gpu` example shows the declarative-defs authoring
+  `examples/gpu/dandelion_gpu` example shows the declarative-defs authoring
   layer over this API.
 
 `gfx.gpu_caps().particles` is the gate: `false` on Android, web, and the
@@ -1601,7 +1601,7 @@ preserved across reloads; if you want a true reset, press F5. Bundled builds
 have no filesystem to watch, so live reload is a dev-only convenience; exported
 games read once from the bundle.
 
-For CSV, use `read_text` + Lua splitting (see `examples/level_from_csv/`).
+For CSV, use `read_text` + Lua splitting (see `examples/systems/level_from_csv/`).
 
 ### Encoding a Lua Table as JSON
 
@@ -1696,7 +1696,7 @@ support both:
 
 GLES targets prefer `_es.fs` and fall back to `.fs`; desktop GL is the reverse.
 If only one is included, every platform that loads it runs that one, so ship the
-`_es.fs` variant if you want Raspberry Pi and web support. See `examples/shader/`
+`_es.fs` variant if you want Raspberry Pi and web support. See `examples/gpu/shader/`
 for a runnable CRT effect plus a Game Boy palette swap with both variants.
 
 **Live reload.** Saving the active shader's `.fs` or `.vs` file rebuilds it
@@ -1738,7 +1738,7 @@ generation) call stock Lua's `math.randomseed(n)` from `_init`.
 ### Coming from Pico-8?
 
 Check out
-[`./examples/pico8`](https://github.com/rlyrvra/usagi/tree/feature/examples/pico8)
+[`./examples/shims/pico8`](https://github.com/rlyrvra/usagi/tree/feature/examples/shims/pico8)
 to see how you can drop in a `pico8.lua`, `require "pico8"`, and have a lot of
 the same functions as Pico-8.
 
@@ -1755,7 +1755,7 @@ spr(0, 20, 30)
 ```
 
 Other Game Engines to Usagi Engine shims ship with the engine: the Love2D
-shim (`examples/loveify/usagi_shim.lua`) is the deepest one and is what
+shim (`examples/shims/loveify/usagi_shim.lua`) is the deepest one and is what
 `usagi loveify` installs (see [Porting to Love2D](#porting-to-love2d)); the
 Pico-8 shim covers the familiar drawing/input vocabulary.
 
@@ -1790,7 +1790,7 @@ The engine keeps module tables' identity across reloads, so a class module
 whose objects are already spawned picks up edited methods (see
 [Reset](#reset)). These are the rules that make a script reload cleanly;
 `usagi init` starts you out with them, and
-`examples/live_reload_demo/` demonstrates each one.
+`examples/systems/live_reload_demo/` demonstrates each one.
 
 - **Mutable state goes in `State`.** One capitalized global, conventionally
   `State`, holding every counter, cache, flag, and entity list. `State =
@@ -1993,7 +1993,7 @@ out that work well with Usagi:
 platform plus a portable bundle:
 
 ```
-$ usagi export examples/snake
+$ usagi export examples/games/snake
 $ tree export
 export
 ├── snake-linux.zip          # Linux x86_64 fused exe
@@ -2008,10 +2008,10 @@ export
 Or pick one with `--target`:
 
 ```
-$ usagi export examples/snake --target web
-$ usagi export examples/snake --target windows
-$ usagi export examples/snake --target android
-$ usagi export examples/snake --target bundle
+$ usagi export examples/games/snake --target web
+$ usagi export examples/games/snake --target windows
+$ usagi export examples/games/snake --target android
+$ usagi export examples/games/snake --target bundle
 ```
 
 ### macOS Notes
@@ -2162,7 +2162,7 @@ the primary need.
 
 The shim source is well-commented pure Lua at `<your-project>/usagi_shim.lua`.
 When you `usagi loveify`, it's now your code! Open it, read it, edit it. The
-canonical copy lives in [`examples/loveify/`](examples/loveify/usagi_shim.lua).
+canonical copy lives in [`examples/shims/loveify/`](examples/shims/loveify/usagi_shim.lua).
 Updates to the shim ship with new Usagi releases; once you've ported, you're on
 your own copy and that's the intended outcome.
 
@@ -2228,12 +2228,12 @@ Example output for a healthy 60 FPS game:
 [usagi] gc inc pause=250 stepmul=200 stepsize=11200
 [usagi] resolution 320x180 pixel-perfect=off sprite-size=16
 [usagi] pause-menu=on palette=pico-8 font=bundled
-[usagi] script=examples/hello_usagi.lua lua-heap-after-init=80 KB
+[usagi] script=examples/basics/hello_usagi.lua lua-heap-after-init=80 KB
 [usagi] -- end startup snapshot --
 [usagi] frame avg 16.67ms (p50 16.67 / p99 16.67 / max 16.67); over-budget 0/61; lua heap 164 KB
 ```
 
-`examples/diagnostics` is purpose-built for this: short-lived table allocs in
+`examples/perf/diagnostics` is purpose-built for this: short-lived table allocs in
 `_update` with controls to scale the rate, plus a burst button.
 
 Output is zero overhead when the env var is not set: the formatting macros
@@ -2280,7 +2280,7 @@ Usagi is built with [Rust](https://rust-lang.org/).
 - [Brett Chalupa](https://github.com/brettchalupa) — Author of the Usagi Engine.
 - [Official Usagi Engine](https://github.com/brettchalupa/usagi) — Alignments
   from this fork come from the Official Usagi Engine.
-- [dandelion.lua](github.com/spad4/dandelion) — A similar fork is being maintained here. [examples/dandelion](examples/dandelion.lua)
+- [dandelion.lua](github.com/spad4/dandelion) — A similar fork is being maintained here. [examples/dandelion](examples/gpu/dandelion.lua)
 - [Usagi Engine Discord Community](https://usagiengine.com/discord) — Features
   and other helpful discussions are done here.
 
@@ -2298,7 +2298,7 @@ Usagi is built with [Rust](https://rust-lang.org/).
   By [datagoblin](https://datagoblin.itch.io/monogram), released under Creative
   Commons Zero (CC0).
 
-- **Silver** — used by the `examples/custom_font` demo to showcase the custom
+- **Silver** — used by the `examples/basics/custom_font` demo to showcase the custom
   font drop-in. A 5×9-ish pixel font with broad European + partial CJK coverage
   by Pop Works ([poppyworks.itch.io/silver](https://poppyworks.itch.io/silver)),
   licensed under
