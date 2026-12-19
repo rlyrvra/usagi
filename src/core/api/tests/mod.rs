@@ -11,9 +11,12 @@
 
 mod anim;
 mod batch;
+mod draw;
 mod errors;
 mod guards;
+mod i18n;
 mod particles;
+mod preload;
 mod setup;
 mod smoke;
 mod spatial;

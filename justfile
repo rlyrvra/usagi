@@ -235,10 +235,13 @@ examples:
     just example systems/level_from_csv
     just example systems/level_from_json
     just example ui/localization
+    just example ui/i18n
     just example systems/to_json
     just example systems/timer
     just example systems/tween
     just example systems/spatial
+    just example systems/draw_sort
+    just example systems/preload
     just example perf/bunnymark
     just example basics/pixel_perfect
     just example sprites/multiple_sprites

@@ -580,6 +580,45 @@ local function run_update_probes()
     return true
   end)
 
+  -- draw subsystem (queue + sort, validated without drawing)
+  probe("upd", "draw.layers/queue/clear", function()
+    draw.layers("floor", "world")
+    draw.queue({ text = "probe", x = 0, y = 0, layer = "world", z = 1 })
+    draw.queue({ circ_fill = { x = 1, y = 1, r = 2 },
+                 color = gfx.COLOR_WHITE, layer = "floor" })
+    if draw.count() ~= 2 then return false, "count() ~= 2" end
+    draw.clear("floor")
+    if draw.count() ~= 1 then return false, "clear(layer) left " .. draw.count() end
+    draw.clear()
+    if draw.count() ~= 0 then return false, "clear() left entries" end
+    return true
+  end)
+
+  -- preload subsystem (faked read via existing data files)
+  probe("upd", "preload.new/step/progress", function()
+    local loader = preload.new({ "touch/readme.txt" })
+    if preload.step(loader, 10) ~= "done" then
+      -- the android bundle may not ship that path; the contract still holds
+      if preload.state(loader) ~= "done" then
+        return false, "step never reached done"
+      end
+    end
+    if preload.progress(loader) ~= 1 then return false, "progress ~= 1" end
+    return true
+  end)
+
+  -- i18n subsystem (chain + interpolation against the shipped probe file)
+  probe("upd", "i18n.load/t/locale", function()
+    i18n.load({ probe_lang = "probe_strings.json" })
+    i18n.locale("probe_lang")
+    local line = i18n.t("probe.line", { n = 7 })
+    if line ~= "probe line 7" then return false, "t() gave " .. tostring(line) end
+    if i18n.t("probe.missing") ~= "[probe.missing]" then
+      return false, "missing-key rendering broke"
+    end
+    return true
+  end)
+
   -- anim subsystem (machine build + manual advance)
   probe("upd", "anim.new_machine/play/update", function()
     local m = anim.new_machine({
