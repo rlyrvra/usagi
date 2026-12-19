@@ -9,6 +9,7 @@
 //! shader-uniform coverage lives in the sibling domain test modules
 //! (`api/data/tests.rs`, `api/shader/tests.rs`).
 
+mod anim;
 mod batch;
 mod errors;
 mod guards;

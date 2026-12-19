@@ -567,6 +567,21 @@ local function run_update_probes()
     return true
   end)
 
+  -- anim subsystem (machine build + manual advance)
+  probe("upd", "anim.new_machine/play/update", function()
+    local m = anim.new_machine({
+      hit = { frames = { 21, 22, 23 }, fps = 14, loop = false,
+              on_complete = "on_hit" },
+    })
+    local owner = { on_hit = function() end }
+    anim.play(m, "hit", owner)
+    for _ = 1, 30 do
+      anim.update(m, 1 / 14)
+    end
+    if not anim.done(m) then return false, "one-shot clip never finished" end
+    return true
+  end)
+
   -- tween subsystem (registration + last-wins)
   probe("upd", "tween.to/stop/count", function()
     local t = { x = 0 }

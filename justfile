@@ -241,6 +241,7 @@ examples:
     just example perf/bunnymark
     just example basics/pixel_perfect
     just example sprites/multiple_sprites
+    just example sprites/anim
     just example perf/usagi_stress_test
     just example sprites/swapped_and_buttons
     just example perf/batching
