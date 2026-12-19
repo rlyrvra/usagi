@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.15)
+-- usagi_shim.lua (v2.16)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -2906,6 +2906,29 @@ function effect.stop()
   efx.shake_left = 0; efx.shake_total = 0; efx.shake_intensity = 0
   efx.flash_left = 0; efx.flash_total = 0; efx.flash_color = 0
   efx.slow_mo_left = 0; efx.slow_mo_scale = 1
+  efx.tr = nil
+end
+
+-- Scene transition. The engine draws fades, wipes, and irises on the RT;
+-- the shim implements the full timing contract but renders every kind as
+-- a fade (documented limitation - wipes/iris need the engine's overlay
+-- shapes). Covered/cancel semantics are identical to the engine.
+function effect.transition(seconds, kind, color, opts)
+  local hold = 0
+  if type(opts) == "table" and type(opts.hold) == "number" then
+    hold = math.max(0, opts.hold)
+  end
+  efx.tr = { t = 0, phase = math.max(0.001, seconds or 0.5), hold = hold }
+end
+
+function effect.transition_covered()
+  local tr = efx.tr
+  if not tr then return false end
+  return tr.t >= tr.phase and tr.t < tr.phase + tr.hold + 1e-6
+end
+
+function effect.transition_cancel()
+  efx.tr = nil
 end
 
 -- Internal helpers used by love.update / love.draw.
@@ -2916,6 +2939,26 @@ local function effect_tick(dt)
   efx.flash_left = math.max(0, efx.flash_left - dt)
   efx.slow_mo_left = math.max(0, efx.slow_mo_left - dt)
   if efx.slow_mo_left == 0 then efx.slow_mo_scale = 1 end
+  if efx.tr then
+    efx.tr.t = efx.tr.t + dt
+    if efx.tr.t >= efx.tr.phase * 2 + efx.tr.hold then efx.tr = nil end
+  end
+end
+
+-- Returns the transition's fade alpha for this frame (0..1), or nil when
+-- no transition is in flight. Called by love.draw's overlay section.
+local function transition_alpha()
+  local tr = efx.tr
+  if not tr then return nil end
+  local p
+  if tr.t < tr.phase then
+    p = tr.t / tr.phase
+  elseif tr.t < tr.phase + tr.hold then
+    p = 1
+  else
+    p = 1 - math.min(1, (tr.t - tr.phase - tr.hold) / tr.phase)
+  end
+  return math.max(0, math.min(1, p))
 end
 
 local function effect_shake_offset()
@@ -3999,6 +4042,15 @@ function love.draw()
     local alpha = efx.flash_left / efx.flash_total
     set_color(efx.flash_color, alpha)
     love.graphics.rectangle("fill", 0, 0, usagi.GAME_W, usagi.GAME_H)
+  end
+
+  -- Scene transition overlay: same slot as the engine's (after flash),
+  -- rendered as a fade for every kind (documented shim limitation).
+  local tr_alpha = transition_alpha()
+  if tr_alpha and tr_alpha > 0 then
+    love.graphics.setColor(1, 1, 1, tr_alpha)
+    love.graphics.rectangle("fill", 0, 0, usagi.GAME_W, usagi.GAME_H)
+    love.graphics.setColor(1, 1, 1, 1)
   end
 
   -- Snapshot the just-rendered frame for next frame's gfx.get_px. Only

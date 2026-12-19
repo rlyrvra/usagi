@@ -1,5 +1,5 @@
 ---@meta
--- meta/effect.lua (v1.0)
+-- meta/effect.lua (v1.1)
 -- usagi.effect API stubs for lua-language-server.
 -- Declarations only; never executed.
 
@@ -47,3 +47,28 @@ function effect.slow_mo(time, scale) end
 ---F5 / Ctrl+R already call this internally; this is the manual
 ---escape hatch.
 function effect.stop() end
+
+---Starts a scene transition: the screen covers (in-phase), holds covered,
+---then reveals (out-phase). `seconds` is the PER-PHASE duration (total =
+---seconds * 2 + hold); the transition plays at real time, unaffected by
+---slow-mo. Kinds: "fade", "wipe_left" (cover enters from the right edge
+---moving left), "wipe_right", "wipe_up" (enters from the bottom), "wipe_down",
+---"iris" (the screen closes to a circle at opts.iris, default center). opts:
+---`{ hold = seconds (default 0), iris = { x, y } }`. Poll
+---`effect.transition_covered()` to swap scenes underneath without a pop; a
+---new call replaces the one in flight; `effect.transition_cancel()` /
+---`effect.stop()` / F5 clear it.
+---@param seconds number  per-phase duration in seconds (> 0)
+---@param kind string    "fade" | "wipe_left" | "wipe_right" | "wipe_up" | "wipe_down" | "iris"
+---@param color integer?  a gfx.COLOR_* constant (default COLOR_TRUE_WHITE)
+---@param opts table?    `{ hold = number, iris = { x, y } }`
+function effect.transition(seconds, kind, color, opts) end
+
+---True while the transition's hold window is active: the screen is fully
+---covered, safe to swap scenes underneath.
+---@return boolean covered
+function effect.transition_covered() end
+
+---Cancels the in-flight transition immediately (mid-cover: the screen
+---uncovers instantly).
+function effect.transition_cancel() end

@@ -549,6 +549,17 @@ local function run_update_probes()
     return true
   end)
 
+  -- effect.transition (timing contract; rendering is engine-side)
+  probe("upd", "effect.transition/covered/cancel", function()
+    effect.transition(0.05, "fade", gfx.COLOR_BLACK, { hold = 0.05 })
+    if type(effect.transition_covered()) ~= "boolean" then
+      return false, "covered() did not return a boolean"
+    end
+    effect.transition_cancel()
+    if effect.transition_covered() then return false, "cancel left it covered" end
+    return true
+  end)
+
   -- timer subsystem (registration + seam-driven firing)
   probe("upd", "timer.after/every/cancel", function()
     local id = timer.after(0.05, function() end)
