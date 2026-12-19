@@ -27,8 +27,12 @@ should it be relevant or referenced by other files.
 | 0003 | Implementation Plan | Active | Engine Implementation Plans for `0002-future-features.md` |
 | 0004 | Repository Health | Active | Repository Health, Maintenance, and Scaling |
 | 0005 | Documentation Map | Semi-Active | docs/ Organization, Naming, and Lifecycle |
+| 0010 | Glossary | Active | The fork's locked terminology; add new terms here on the commit that introduces them |
 | 0100 | GPU Improvements | Semi-Active | Touching gpu.rs, compute, or platform GPU work |
 | 0101 | GPU Additions | Finished | What To Add To Push The GPU (Verdicts) |
 | 0102 | WebGPU For Usagi | Finished | Feasibility, Evaluation, Phased Plan |
+| 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
+| 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
+| 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
 
 
