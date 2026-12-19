@@ -205,6 +205,7 @@ example name:
 examples:
     just example basics/hello_usagi
     just example basics/shapes
+    just example basics/spinning_tri
     just example basics/demoscene
     just example input/input
     just example input/input_test
@@ -214,6 +215,7 @@ examples:
     just example games/snake
     just example games/notetris
     just example sprites/px
+    just example sprites/spr
     just example shims/pico8
     just example ui/dialog
     just example audio/music
@@ -225,18 +227,44 @@ examples:
     just example games/waypoint
     just example games/transition
     just example gpu/shader
+    just example gpu/2d_gpu_particles
+    just example gpu/3d_gpu_particles
+    just example gpu/gpu_particles
+    just example gpu/dandelion
+    just example gpu/dandelion_2
+    just example gpu/dandelion_3
+    just example gpu/dandelion_4
+    just example gpu/dandelion_gpu
+    just example gpu/hd2d_attempt
+    just example gpu/playdate
     just example basics/text
     just example input/keyboard
+    just example input/mouse_ui
+    just example input/touch
     just example input/rumble
     just example basics/effect
+    just example basics/util
     just example basics/resolution/vertical
     just example basics/resolution/high_res
+    just example basics/resolution/c64
+    just example basics/resolution/fourthree
+    just example basics/resolution/gameboy
+    just example basics/resolution/low_res
+    just example basics/resolution/p8
+    just example basics/resolution/picotron
+    just example basics/resolution/square
     just example basics/custom_sprite_size
     just example ui/custom_menu
+    just example ui/menu_item
     just example basics/custom_font
     just example basics/palette_swap
     just example systems/level_from_csv
     just example systems/level_from_json
+    just example parsers/tiled
+    just example parsers/ldtk
+    just example systems/scene_switching
+    just example systems/live_reload_demo
+    just example systems/rng
     just example ui/localization
     just example ui/i18n
     just example systems/to_json

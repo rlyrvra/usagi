@@ -1,5 +1,7 @@
 # Workflow Standards
 
+Status: Active - Devs, Maintainers. Last reviewed: v2.4.1
+
 *(Codified workflow standards; companion to `DEVELOPING.md`, which owns the build/test/release mechanics. 
 This file owns the order of operations and the easily-missed items. Written to be
 followed verbatim, by any contributor working alone or with tooling
