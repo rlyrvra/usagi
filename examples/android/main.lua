@@ -566,6 +566,17 @@ local function run_update_probes()
     if paused_count < 1 then return false, "count() < 1 while paused" end
     return true
   end)
+
+  -- tween subsystem (registration + last-wins)
+  probe("upd", "tween.to/stop/count", function()
+    local t = { x = 0 }
+    local id = tween.to(t, "x", { to = 10, time = 0.05, ease = "sine_out" })
+    if type(id) ~= "number" then return false, "to() returned " .. type(id) end
+    if tween.count(t) < 1 then return false, "count() < 1" end
+    tween.stop_all(t)
+    if tween.count(t) ~= 0 then return false, "stop_all left tweens" end
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------
