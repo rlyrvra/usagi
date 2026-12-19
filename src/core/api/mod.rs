@@ -175,6 +175,11 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/tween.lua")
         .eval()?;
     lua.globals().set("tween", tween_table)?;
+    let anim_table: LuaTable = lua
+        .load(include_str!("../../../runtime/anim.lua"))
+        .set_name("usagi/anim.lua")
+        .eval()?;
+    lua.globals().set("anim", anim_table)?;
     Ok(())
 }
 

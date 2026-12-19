@@ -17,15 +17,15 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.11)
+-- usagi_shim.lua (v2.12)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
 --
 -- Routes Usagi's runtime API (gfx, input, sfx, music, usagi, util,
--- effect, timer, tween) through Love's APIs. timer and tween ship as
--- documented stubs (the engine pumps them through an internal seam Love
--- does not have). Autoloads font.png, palette.png, and
+-- effect, timer, tween, anim) through Love's APIs. timer, tween, and
+-- anim ship as documented stubs (the engine pumps them through an
+-- internal seam Love does not have). Autoloads font.png, palette.png, and
 -- sprites.png from the project root. `usagi loveify` is the canonical
 -- way to set up the destination project; see
 -- examples/loveify/README.md in the Usagi repo for details.
@@ -58,6 +58,7 @@ end
 -- effect ................. (see "effect" section)
 -- timer .................. (see "timer (stub)" section)
 -- tween .................. (see "tween (stub)" section)
+-- anim ................... (see "anim (stub)" section)
 -- globals install ........ (see "globals" section)
 -- love.* callback wiring . (see "callback wiring" section)
 -- === END OF TABLE OF CONTENTS ===
@@ -2921,6 +2922,25 @@ function tween.stop(id) end
 function tween.stop_all(target) end
 function tween.count(target) return 0 end
 
+-- === anim (stub) ===
+
+-- anim module (STUB) -------------------------------------------------------
+-- Engine-side subsystem shipped in runtime/anim.lua and pumped by the
+-- engine's internal tick seam; there is no seam in the Love2D shim yet,
+-- so games using `anim.*` parse and load here but machines do not advance.
+-- Per the documented no-op policy this entry exists so `usagi loveify`
+-- output runs; porting the machines for real (pure Lua - pump
+-- anim.tick(dt) from love.update) is the recorded follow-up.
+
+local anim = {}
+function anim.new_machine(defs) return { clips = defs or {} } end
+function anim.auto(machine) end
+function anim.halt(machine) end
+function anim.play(machine, name, owner) end
+function anim.update(machine, dt) end
+function anim.frame(machine) return nil end
+function anim.done(machine) return false end
+
 -- === globals ===
 
 -- Install globals -----------------------------------------------------------
@@ -2934,6 +2954,7 @@ _G.music = music
 _G.effect = effect
 _G.timer = timer
 _G.tween = tween
+_G.anim = anim
 
 -- === callback wiring ===
 
