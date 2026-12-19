@@ -36,27 +36,49 @@ fn tick_run(lua: &Lua) -> LuaFunction {
         .unwrap()
 }
 
-#[test]
-fn seam_is_installed_with_timer_registered_once() {
-    let lua = boot();
-    let tick: LuaTable = lua.globals().get("__usagi_tick").unwrap();
-    let order: LuaTable = tick.get("order").unwrap();
-    // One registration, named, first in tick order.
-    let len: usize = order.raw_len();
-    assert_eq!(len, 1, "exactly one subsystem registered so far");
-    let entry: LuaTable = order.get(1).unwrap();
-    assert_eq!(entry.get::<String>("name").unwrap(), "timer");
-    // Re-running setup_api on the same VM (headless callers may) must not
-    // duplicate: the seam itself is replaced wholesale, and the fresh timer
-    // registers into the fresh seam exactly once.
-    setup_api(&lua, false).unwrap();
+/// Collects the seam's registration names in tick order.
+fn order_names(lua: &Lua) -> Vec<String> {
     let order: LuaTable = lua
         .globals()
         .get::<LuaTable>("__usagi_tick")
         .unwrap()
         .get("order")
         .unwrap();
-    assert_eq!(order.raw_len(), 1, "no duplicate registration");
+    let mut names = Vec::new();
+    for i in 1..=order.raw_len() {
+        names.push(
+            order
+                .get::<LuaTable>(i)
+                .unwrap()
+                .get::<String>("name")
+                .unwrap(),
+        );
+    }
+    names
+}
+
+#[test]
+fn seam_is_installed_with_timer_registered_once() {
+    let lua = boot();
+    let names = order_names(&lua);
+    // Timer registered exactly once, first in tick order (the seam grows
+    // as subsystems land: tween, anim follow — never before timer).
+    assert_eq!(
+        names.iter().filter(|n| n.as_str() == "timer").count(),
+        1,
+        "exactly one timer registration, got {names:?}"
+    );
+    assert_eq!(names[0], "timer", "timer ticks first, got {names:?}");
+    // Re-running setup_api on the same VM (headless callers may) must not
+    // duplicate: the seam itself is replaced wholesale, and the fresh timer
+    // registers into the fresh seam exactly once.
+    setup_api(&lua, false).unwrap();
+    let names = order_names(&lua);
+    assert_eq!(
+        names.iter().filter(|n| n.as_str() == "timer").count(),
+        1,
+        "no duplicate registration, got {names:?}"
+    );
 }
 
 #[test]
@@ -395,13 +417,12 @@ fn reload_keeps_state_and_does_not_duplicate_registration() {
     .unwrap();
     let count: u32 = lua.load("return timer.count()").eval().unwrap();
     assert_eq!(count, 1, "the reload guard kept one pending timer");
-    let order: LuaTable = lua
-        .globals()
-        .get::<LuaTable>("__usagi_tick")
-        .unwrap()
-        .get("order")
-        .unwrap();
-    assert_eq!(order.raw_len(), 1, "still exactly one registration");
+    let names = order_names(&lua);
+    assert_eq!(
+        names.iter().filter(|n| n.as_str() == "timer").count(),
+        1,
+        "still exactly one timer registration, got {names:?}"
+    );
     let run = tick_run(&lua);
     for _ in 0..60 {
         run.call::<()>(1.0 / 60.0).unwrap();

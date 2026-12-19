@@ -16,4 +16,5 @@ mod particles;
 mod setup;
 mod smoke;
 mod timer;
+mod tween;
 mod util;
