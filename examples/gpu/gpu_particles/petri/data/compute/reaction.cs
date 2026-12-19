@@ -1,5 +1,5 @@
 #version 430 core
-// Gray-Scott reaction-diffusion step for examples/gpu_particles/petri.
+// Gray-Scott reaction-diffusion step for examples/gpu/gpu_particles/petri.
 // One thread per grid cell per dispatch; the game runs a handful of
 // dispatches per frame, ping-ponging between two SSBOs (the engine orders
 // every dispatch with its own barriers, so no memoryBarrier calls from Lua).

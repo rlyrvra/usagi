@@ -1,6 +1,6 @@
 # Live Reload Demo
 
-`usagi dev examples/live_reload_demo/main.lua`, then edit `enemy.lua` or
+`usagi dev examples/systems/live_reload_demo/main.lua`, then edit `enemy.lua` or
 `slogan.lua` in any editor and save. The running game applies the edit on the
 next frame and keeps its state. `Esc`/`P` opens the pause menu (one `poke`
 row, however often you saved); `F5` is still the full reset.

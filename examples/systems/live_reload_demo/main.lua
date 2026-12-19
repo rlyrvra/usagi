@@ -1,7 +1,7 @@
 -- main.lua
 -- Live reload demo. Run with:
 --
---   usagi dev examples/live_reload_demo/main.lua
+--   usagi dev examples/systems/live_reload_demo/main.lua
 --
 -- then edit enemy.lua / slogan.lua while the game runs and save. See
 -- README.md in this folder for the walk-through of every mechanic.

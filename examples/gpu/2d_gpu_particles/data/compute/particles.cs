@@ -1,5 +1,5 @@
 #version 430 core
-// The galaxy integrator for examples/gpu_particles/main.lua. One thread per
+// The galaxy integrator for examples/gpu/gpu_particles/main.lua. One thread per
 // particle: gravity toward the screen center, mild damping, integrate, write
 // back. The color channels ride along untouched — they are set once at init
 // and the draw reads them straight from the same buffer.

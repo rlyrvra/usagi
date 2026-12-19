@@ -495,7 +495,7 @@ function _draw(dt)
   gfx.clear(gfx.COLOR_BLACK)
   if not S.ok then
     gfx.text(S.reason or "gfx.gpu_part_init failed", 4, 4, gfx.COLOR_ORANGE)
-    gfx.text("Needs desktop GL 3.3+ (see examples/dandelion_gpu CPU fallback)", 4, 16, gfx.COLOR_LIGHT_GRAY)
+    gfx.text("Needs desktop GL 3.3+ (see examples/gpu/dandelion.lua CPU fallback)", 4, 16, gfx.COLOR_LIGHT_GRAY)
     return
   end
 

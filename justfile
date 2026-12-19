@@ -117,7 +117,7 @@ build-web-release:
     cp web/mock-itch.html target/web/
     cp target/wasm32-unknown-emscripten/release/usagi.wasm target/web/
     cp target/wasm32-unknown-emscripten/release/usagi.js target/web/
-    cargo run --release --quiet -- export examples/snake --target bundle -o target/web/game.usagi
+    cargo run --release --quiet -- export examples/games/snake --target bundle -o target/web/game.usagi
 
 [doc("""
 Rebundle target/web/game.usagi from a different example without

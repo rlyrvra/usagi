@@ -1,5 +1,5 @@
 #version 430 core
-// Present pass for examples/gpu_particles/petri: reads the reaction state
+// Present pass for examples/gpu/gpu_particles/petri: reads the reaction state
 // SSBO and colour-maps it into the engine's named image "board" (320x180,
 // r8g8b8a8) through an image unit (imageStore). gfx.img("board") then draws
 // it like any image; the engine's post-dispatch barrier makes the writes
