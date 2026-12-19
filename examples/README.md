@@ -57,6 +57,7 @@ First hour: read top to bottom.
 | --- | --- | --- | --- |
 | `input.lua` | Actions, held vs pressed, the basics | `input.pressed`, `input.down` | starter |
 | `keyboard.lua` | Direct key capture (Esc/P/Enter) with the pause menu off | `input.key_pressed`, config | easy |
+| `rumble/` | Gamepad vibration contract: graceful false without a pad or on unsupported platforms | `input.rumble`, `input.rumble_stop` | easy |
 | `mouse/` | Custom cursor with a particle trail | `input.mouse_x/y`, `gfx.img` | easy |
 | `mouse_ui/` | Click-vs-drag: one-shot button clicks, drag tracking | `input.mouse_pressed`, `input.mouse_held` | easy |
 | `mouse_physics/` | Drag a box, push others: cascading AABB push-out | `input.mouse_*`, collision math | medium |

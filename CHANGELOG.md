@@ -57,6 +57,16 @@ Features:
   (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
   coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
   test, reload survival).
+- `input.rumble(strength, duration)` / `input.rumble_stop()` — gamepad
+  vibration through the fork's SetGamepadVibration, deferred to the frame
+  boundary like set_mouse_visible (the Lua closure has no &mut
+  RaylibHandle). Enhancement-only deviation from the error-on-unsupported
+  discipline (recorded in the stub + README): returns false on web,
+  Android, macOS, without a gamepad, or with duration <= 0 - never raises.
+  strength clamps to 0..1; concurrent calls take the max remaining
+  duration with the latest strength. Ships with meta/input.lua v1.1, headless
+  boolean-contract tests, and an android probe row (asserts graceful false
+  on a vibration-less platform).
 - `effect.transition(seconds, kind, color?, opts?)` — scene-transition
   cover drawn on the game RT after `_draw` (captures and the post shader see
   it; shake does not move it). Kinds: fade, wipe_left/right/up/down (cover

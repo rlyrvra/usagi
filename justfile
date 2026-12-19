@@ -223,9 +223,11 @@ examples:
     just example input/mouse
     just example input/mouse_physics
     just example games/waypoint
+    just example games/transition
     just example gpu/shader
     just example basics/text
     just example input/keyboard
+    just example input/rumble
     just example basics/effect
     just example basics/resolution/vertical
     just example basics/resolution/high_res

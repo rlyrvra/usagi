@@ -549,6 +549,14 @@ local function run_update_probes()
     return true
   end)
 
+  -- input.rumble (enhancement-only: graceful false on vibration-less platforms)
+  probe("upd", "input.rumble/rumble_stop", function()
+    local queued = input.rumble(1.0, 0.1)
+    if type(queued) ~= "boolean" then return false, "rumble did not return boolean" end
+    if not input.rumble_stop() then return false, "rumble_stop not true" end
+    return true
+  end)
+
   -- effect.transition (timing contract; rendering is engine-side)
   probe("upd", "effect.transition/covered/cancel", function()
     effect.transition(0.05, "fade", gfx.COLOR_BLACK, { hold = 0.05 })

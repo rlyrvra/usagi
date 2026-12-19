@@ -190,6 +190,13 @@ impl Session {
         if let Some(visible) = self.input_bridge.pending_cursor.take() {
             input::set_mouse_visible(&mut self.rl, visible);
         }
+        // The pad index rides the snapshot this frame just sampled.
+        if let Some((strength, duration)) = self.input_bridge.pending_rumble.take()
+            && let Some(pad) = self.input_bridge.state.get().last_pad()
+        {
+            self.rl
+                .set_gamepad_vibration(pad, strength, strength, duration);
+        }
         // Best-effort mirror: a script that clobbered `usagi` must not tear down
         // the session.
         self.elapsed.set(self.elapsed.get() + dt as f64);

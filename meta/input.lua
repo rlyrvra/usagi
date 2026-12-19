@@ -289,3 +289,17 @@ function input.touch_pressed(idx) end
 ---@param idx integer  1-based finger slot
 ---@return boolean
 function input.touch_released(idx) end
+---Requests a gamepad rumble. Enhancement-only: returns `false` (never
+---raises) when there is no gamepad, on platforms without a vibration
+---story (web, Android, macOS), or when `duration` <= 0. `strength`
+---clamps to 0..1; concurrent calls take the max remaining duration with
+---the latest strength. Returns `true` when the rumble was queued.
+---@param strength number  0..1, clamped
+---@param duration number  seconds (> 0)
+---@return boolean queued
+function input.rumble(strength, duration) end
+
+---Stops any pending rumble and zeroes a live motor. Always returns true
+---(best-effort cancel, never an error).
+---@return boolean stopped
+function input.rumble_stop() end

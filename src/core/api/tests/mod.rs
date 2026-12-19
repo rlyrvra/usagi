@@ -17,6 +17,7 @@ mod guards;
 mod i18n;
 mod particles;
 mod preload;
+mod rumble;
 mod setup;
 mod smoke;
 mod spatial;

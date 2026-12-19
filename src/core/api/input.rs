@@ -25,6 +25,11 @@ pub(crate) struct InputBridge {
     /// Set by `input.set_mouse_visible(v)`, consumed by the session at frame
     /// start. Deferring keeps the closure free of `&mut RaylibHandle`.
     pub(crate) pending_cursor: Rc<Cell<Option<bool>>>,
+    /// Set by `input.rumble(strength, duration)`, consumed by the session at
+    /// frame start (same deferral as `pending_cursor`: the closure has no
+    /// `&mut RaylibHandle`). Concurrent calls stack by taking the max
+    /// remaining duration with the latest strength.
+    pub(crate) pending_rumble: Rc<Cell<Option<(f32, f32)>>>,
 }
 
 impl InputBridge {
@@ -33,7 +38,22 @@ impl InputBridge {
             state: Rc::new(Cell::new(InputState::default())),
             cursor_visible: Rc::new(Cell::new(true)),
             pending_cursor: Rc::new(Cell::new(None)),
+            pending_rumble: Rc::new(Cell::new(None)),
         }
+    }
+}
+
+/// Rumble is an enrichment, not a capability contract: platforms without a
+/// vibration story return `false` instead of raising (the documented
+/// deviation from the error-on-unsupported discipline).
+pub(crate) fn rumble_supported() -> bool {
+    #[cfg(any(target_os = "emscripten", target_os = "android", target_os = "macos"))]
+    {
+        false
+    }
+    #[cfg(not(any(target_os = "emscripten", target_os = "android", target_os = "macos")))]
+    {
+        true
     }
 }
 
@@ -139,6 +159,47 @@ pub(crate) fn register_input_api(lua: &Lua, bridge: &InputBridge) -> LuaResult<(
     )?;
 
     let cv = Rc::clone(&bridge.cursor_visible);
+    // input.rumble(strength, duration) -> boolean. Enhancement-only: false
+    // on unsupported platforms / no gamepad / zero duration, never an error.
+    let s = Rc::clone(&bridge.state);
+    let pr = Rc::clone(&bridge.pending_rumble);
+    let rumble = lua.create_function(move |_, (strength, duration): (f32, f32)| {
+        if !rumble_supported() {
+            return Ok(false);
+        }
+        let strength = strength.clamp(0.0, 1.0);
+        if duration <= 0.0 {
+            return Ok(false);
+        }
+        if s.get().last_pad().is_none() {
+            return Ok(false); // no gamepad ever seen
+        }
+        // Concurrent calls take the max remaining duration, latest strength.
+        let combined = match pr.get() {
+            Some((_, old_dur)) if old_dur > duration => (strength, old_dur),
+            _ => (strength, duration),
+        };
+        pr.set(Some(combined));
+        Ok(true)
+    })?;
+    input.set(
+        "rumble",
+        wrap(lua, rumble, "input.rumble", &["number", "number"])?,
+    )?;
+
+    // input.rumble_stop() -> boolean: cancels a pending rumble; the applied
+    // zero-duration zero-strength call also stops a vibration raylib is
+    // still playing.
+    let pr = Rc::clone(&bridge.pending_rumble);
+    let rumble_stop = lua.create_function(move |_, ()| {
+        pr.set(Some((0.0, 0.0)));
+        Ok(true)
+    })?;
+    input.set(
+        "rumble_stop",
+        wrap(lua, rumble_stop, "input.rumble_stop", &[])?,
+    )?;
+
     let pc = Rc::clone(&bridge.pending_cursor);
     let set_visible = lua.create_function(move |_, visible: bool| {
         cv.set(visible);
