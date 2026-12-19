@@ -617,7 +617,7 @@ function usagi.load() end
 ---Reads a JSON file from the project's `data/` dir and returns it
 ---as a Lua table. `path` is forward-slash-separated and relative to
 ---`data/` (e.g. `"levels/01.json"`). Bundled by `usagi export`, so
----the same call works in dev and shipped builds. Hot-reload-aware:
+---the same call works in dev and shipped builds. Live-reload-aware:
 ---editing any file under `data/` triggers a script reload, so
 ---top-level `local levels = usagi.read_json("levels.json")` picks
 ---up new bytes without F5.

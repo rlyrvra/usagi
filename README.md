@@ -13,7 +13,7 @@ Usagi is free software originally created by [Brett Chalupa](https://brettchalup
 [Discord](https://usagiengine.com/discord) •
 [Quickstart Video](https://www.youtube.com/watch?v=0i1wIm6c6Rw)
 
-Latest release: **v2.3.5**. [View the changelog.](CHANGELOG.md)
+Latest release: **v2.4.1**. [View the changelog.](CHANGELOG.md)
 
 ## Contents
 
@@ -814,7 +814,7 @@ palette. Pixels are read in **row-major** order (left-to-right, top-to-bottom):
 Behavior:
 
 - Missing `palette.png` → engine uses the Pico-8 default (16 colors).
-- Hot-reloads like `sprites.png`. Save a new `palette.png` over the old one and
+- Live-reloads like `sprites.png`. Save a new `palette.png` over the old one and
   the running game flips colors immediately.
 - Slot indices outside the palette range render as magenta — the "unknown
   color" sentinel. If your palette has 8 colors, `gfx.COLOR_RED` (slot 9) and
@@ -1821,6 +1821,14 @@ whose objects are already spawned picks up edited methods (see
 - **Required modules** → either file-scope `local Foo = require("foo")`, or a
   capitalized global `Foo = require("foo")` if you want `Foo` reachable from
   every file without re-requiring.
+- **A module may fill its own fields at runtime** (a config snapshot set by
+  `M.refresh()`, a lazily built registry) as long as something re-derives
+  them — a refresh call from a system, or a lazy `if not cache then ... end`
+  on first use. Live reload removes runtime fields from the module table and
+  rewires the re-run chunk's functions onto the live table, so the next
+  refresh write is visible everywhere again. What a module must not do is
+  treat a runtime field as its only copy of irreplaceable state: anything
+  that cannot be re-derived belongs in `State` (see above).
 
 General advice: if you want something to persist across the live reload, put it
 into `State`. If you're tuning something and want to see it change
@@ -1844,6 +1852,13 @@ keeps going:
   metatable is a module — the standard `setmetatable(e, Enemy)` class style —
   call the edited methods. Modules that return something else (a function, a
   string) reload as they always did: the fresh value replaces the old one.
+- The re-run chunk's functions are rewired onto that same old table before
+  the merge, so a module that fills its own fields at runtime (an
+  `M.refresh()`, `M.init()`-style snapshot, a lazily built registry) keeps writing the
+  table every pre-save reference holds: one refresh call re-derives the
+  runtime fields in place instead of leaking them into an orphaned copy
+  (which showed up as permanent `nil` fields after a save). Fields nothing
+  re-derives are still removed by the merge — that is what F5 is for.
 - A save that doesn't compile is skipped entirely: no module is cleared, the
   previous callbacks keep running, and the overlay shows
   `reload skipped (compile)` with the error. Fix the file and the next save

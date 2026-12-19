@@ -3,6 +3,28 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.4.1 - December 19, 2026
+
+Fixes:
+- Live reload split every re-run module in two. The identity merge copied
+  the fresh chunk's fields onto the old module table, but the fresh chunk's
+  closures still closed over the fresh table it had built — so a module
+  that fills its own fields at runtime (`M.refresh()`-style snapshots,
+  chunk-local helpers assigning `World.TICK`) wrote an orphaned copy while
+  every pre-save reference kept reading the old table. Fields populated
+  after boot went nil permanently and every frame that touched them raised
+  `attempt to perform arithmetic on a nil value` (seen live as the
+  `[resolve] ... nil` spam in be-the-bullet after any save). The reload
+  wrapper now rewires the re-run chunk's module-table closures onto the old
+  identity before the merge: it walks the fresh return value, its
+  metatable, and the upvalue graph of every reachable closure (that is
+  where chunk-local helpers hide), and rebinds each upvalue pointing at the
+  fresh table to the old one. One table per module name again — edits
+  still merge, removed keys still vanish, and runtime fields re-derive
+  through the module's own refresh/lazy-init path instead of sticking nil.
+  `examples/live_reload_demo` grows a `live.lua` module that exercises
+  this exact mechanic, and the demo tests drive it headlessly.
+
 ## v2.4.0 - December 19, 2026
 
 Features:

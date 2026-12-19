@@ -101,7 +101,7 @@ The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell cal
 8. **VFS Boundary**: All asset reads go through `VirtualFs`. Slash-relative paths, no `\`, no `..`.
 9. **Draw-buffer addresses never travel through Lua numbers**: `gfx.buffer_addr` returns a lightuserdata (type `"userdata"`), and `buffer.rs` pins the buffer in the Lua registry for the session so a cached pointer can never dangle. A Lua number is a double; pointer bits above 2^53 silently truncate. See [Draw Buffers](#draw-buffers).
 10. **Decode workers never touch GL or Lua**: `core/assets/threading.rs` runs pure CPU decode only; GPU upload happens on the main thread. Every spawn is gated behind `emscripten_has_threading_support()` on web. See [Web (Emscripten) Constraints](#web-emscripten-constraints).
-11. **Live reload skips, never half-applies, on a compile error**: the reload seam compiles every changed `.lua` (same VFS read, same preprocessor, same chunk names) before clearing `package.loaded`; a failure leaves the running game untouched. The searcher's Rust closures stay infallible (invariant 2) — the reload identity merge runs in Lua land via a registry-stored helper chunk.
+11. **Live reload skips, never half-applies, on a compile error**: the reload seam compiles every changed `.lua` (same VFS read, same preprocessor, same chunk names) before clearing `package.loaded`; a failure leaves the running game untouched. The searcher's Rust closures stay infallible (invariant 2) — the reload identity rewire + merge run in Lua land via a registry-stored helper chunk.
 
 ## Subsystem Notes
 
@@ -132,12 +132,24 @@ exactly these stages headlessly — no window needed):
    registry table (`usagi.old_modules`). `package.preload`-backed names are
    neither dropped nor stashed: they aren't file-backed, and dropping them
    would re-run the preload function on every save.
-3. **Re-run + merge.** `load_script` re-executes the entry chunk. When
-   `require` hits a stashed module, the searcher hands require a Lua-side
-   wrapper (compiled once into `usagi.reload_wrapper`) that runs the fresh
-   chunk, merges its fields onto the OLD table (rawset/rawget only, both
-   metatables stripped during the merge so `__pairs`/`__newindex` guards
-   can't interfere), removes keys missing from the new chunk, replaces
+3. **Re-run + rewire + merge.** `load_script` re-executes the entry chunk.
+   When `require` hits a stashed module, the searcher hands require a
+   Lua-side wrapper (compiled once into `usagi.reload_wrapper`) that runs
+   the fresh chunk, rewires it onto the old identity, then merges. Rewiring
+   exists because the merge alone splits a module in two: the re-run chunk's
+   closures still close over the fresh table it built, so `M.refresh()`
+   style runtime fields were written to an orphan nobody reads while every
+   pre-save reference kept reading the old table (observed live as permanent
+   `nil` fields and per-frame arithmetic errors in an ECS game after its
+   first save). The wrapper walks the fresh return value — its fields, its
+   metatable, and the upvalue graph of every reachable closure, which is
+   where chunk-local helpers like a `build_groups()` that assigns
+   `World.TICK` hide — and rebinds every upvalue that still points at the
+   fresh table to the old one (`debug.getupvalue`/`setupvalue`; shared
+   upvalue boxes make the first rebind stick for all closures sharing it).
+   Only then does the merge run: fields onto the OLD table (rawset/rawget
+   only, both metatables stripped during the merge so `__pairs`/`__newindex`
+   guards can't interfere), removes keys missing from the new chunk, replaces
    nested tables wholesale, adopts the new metatable, and returns the old
    table so require caches the old identity. Non-table modules and shape
    changes replace wholesale, exactly as before. Stash entries a reload
