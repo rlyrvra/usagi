@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.13)
+-- usagi_shim.lua (v2.14)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -25,8 +25,9 @@ end
 -- Routes Usagi's runtime API (gfx, input, sfx, music, usagi, util,
 -- effect, timer, tween, anim) through Love's APIs. timer, tween, and
 -- anim ship as documented stubs (the engine pumps them through an
--- internal seam Love does not have); spatial ships for real (pure Lua,
--- no engine dependency). Autoloads font.png, palette.png, and
+-- internal seam Love does not have); spatial, draw, preload, and i18n
+-- ship for real (pure Lua, no engine dependency - ported verbatim from
+-- their runtime/ sources). Autoloads font.png, palette.png, and
 -- sprites.png from the project root. `usagi loveify` is the canonical
 -- way to set up the destination project; see
 -- examples/loveify/README.md in the Usagi repo for details.
@@ -61,6 +62,9 @@ end
 -- tween .................. (see "tween (stub)" section)
 -- anim ................... (see "anim (stub)" section)
 -- spatial ................ (see "spatial" section)
+-- draw ................... (see "draw (ported)" section)
+-- preload ................ (see "preload (ported)" section)
+-- i18n ................... (see "i18n (ported)" section)
 -- globals install ........ (see "globals" section)
 -- love.* callback wiring . (see "callback wiring" section)
 -- === END OF TABLE OF CONTENTS ===
@@ -3061,6 +3065,615 @@ function spatial.count(g)
   return n
 end
 
+-- === draw (ported) ===
+
+-- Ported verbatim from runtime/draw.lua (pure Lua, no engine
+-- dependency): the same contract Love2D games get as engine games.
+
+do
+-- draw — per-frame draw queue with layers, z, and y-sort.
+--
+-- Global `draw`, no `require` needed. Queue DESCRIPTORS (plain tables, no
+-- closures) from `_update` or `_draw`, then call `draw.flush()` once per
+-- frame in `_draw`: entries sort by declared layer order, then z, then y
+-- (the top-down y-sort), then insertion order, and draw through the
+-- engine's normal immediate calls — same-call batches still batch.
+--
+--   -- once, in _init:
+--   draw.layers("floor", "world", "fx", "ui")
+--   -- in _update or _draw:
+--   draw.queue({ img = "player", x = p.x, y = p.y, layer = "world" })
+--   draw.queue({ img = "tree", x = t.x, y = t.y, layer = "world" })
+--   draw.queue({ img = "shadow", x = p.x, y = p.y, layer = "floor" })
+--   draw.queue({ kind = "custom", key = "draw_boss_aura",
+--                owner = State, layer = "fx", z = 5 })
+--   -- in _draw, after all queues:
+--   draw.flush()
+--
+-- Descriptor kinds v1 (the FIRST matching key names the kind):
+--   { img = "name", x, y, alpha?, layer?, z?, y? }
+--   { spr = index, x, y, alpha?, layer?, z?, y? }
+--   { rect_fill = { x, y, w, h }, color, alpha?, layer?, z? }
+--   { circ_fill = { x, y, r }, color, alpha?, layer?, z? }
+--   { text = "str", x, y, color?, alpha?, layer?, z? }
+--   { kind = "custom", key = "draw_x", owner?, layer?, z?, ... }
+--     - resolved at flush as `owner[key](entry)`; `owner` defaults to the
+--       globals (so a bare `key = "draw_boss_aura"` resolves
+--       `State.draw_boss_aura` when State is a global). Keys, not
+--       closures: dump-safe and reload-safe.
+--
+-- Sort rule (locked, stable): (layer_index, z, y, insertion) ascending —
+-- `y` defaults to the entry's draw y when it has one. Entries are
+-- consumed by flush (the queue is per-frame by design). `draw.clear()`
+-- drops everything queued; `draw.clear(layer)` drops one layer's entries.
+--
+-- Reload behavior: the queue is per-frame scratch, so there is nothing to
+-- preserve; the layer declaration re-runs in `_init` (or the entry chunk)
+-- on reload, exactly like any other top-level setup. F5 resets.
+--
+-- Queue-point rule when `fixed_update` is set: `_update` runs N times per
+-- rendered frame, so queueing from `_update` queues N copies. Queue from
+-- `_draw` (once per frame) or rely on flush() consuming the queue.
+
+local draw = {}
+
+local T = {
+  layer_names = nil,  -- dense array: declared order
+  layer_index = nil,  -- name -> 1-based index
+  queue = {},         -- dense array of entries
+  insertion = 0,      -- monotonic tiebreaker
+}
+
+local function err(fn_name, msg)
+  error("draw." .. fn_name .. ": " .. msg, 3)
+end
+
+---Declares the layer order (bottom first). Call once in `_init` (or at
+---the top of the entry chunk) before any queue call. Re-calling replaces
+---the order and validates already-queued entries against it.
+---@param ... string  layer names in draw order
+function draw.layers(...)
+  local names = { ... }
+  if #names == 0 then
+    err("layers", "declare at least one layer name")
+  end
+  local index = {}
+  for i, name in ipairs(names) do
+    if type(name) ~= "string" then
+      err("layers", "layer names must be strings, got " .. type(name))
+    end
+    if index[name] then
+      err("layers", "duplicate layer name '" .. name .. "'")
+    end
+    index[name] = i
+  end
+  T.layer_names = names
+  T.layer_index = index
+end
+
+-- Resolves an entry's kind from its descriptor keys. Returns
+-- (kind_name, error_message).
+local function kind_of(entry)
+  if entry.kind == "custom" then
+    return "custom", nil
+  end
+  local found = nil
+  for _, k in ipairs({ "img", "spr", "rect_fill", "circ_fill", "text" }) do
+    if entry[k] ~= nil then
+      if found then
+        return nil, "multiple kind keys (" .. found .. " + " .. k .. ")"
+      end
+      found = k
+    end
+  end
+  if found then
+    return found, nil
+  end
+  if entry.kind ~= nil then
+    return nil, "unknown kind '" .. tostring(entry.kind) .. "'"
+  end
+  return nil, "no kind key (img, spr, rect_fill, circ_fill, text, kind = 'custom')"
+end
+
+local function layer_of(entry)
+  if entry.layer == nil then
+    if T.layer_index and #T.layer_names == 1 then
+      return T.layer_names[1], T.layer_index[T.layer_names[1]]
+    end
+    return nil, nil
+  end
+  local idx = T.layer_index and T.layer_index[entry.layer]
+  if not idx then
+    local declared = T.layer_names and table.concat(T.layer_names, ", ") or "nothing"
+    return nil, "unknown layer '" .. tostring(entry.layer) .. "' (declared: " .. declared
+      .. ")"
+  end
+  return entry.layer, idx
+end
+
+---Queues one descriptor for this frame's flush. Validated now (kind,
+---layer, basic field shapes) so a typo fails at the queue site, not
+---mid-draw.
+---@param entry table  a descriptor; see the module header for the shapes
+function draw.queue(entry)
+  if type(entry) ~= "table" then
+    err("queue", "arg 1 must be a descriptor table, got " .. type(entry))
+  end
+  if not T.layer_names then
+    err("queue", "call draw.layers(...) first (once, in _init)")
+  end
+  local kind, kerr = kind_of(entry)
+  if not kind then
+    err("queue", kerr)
+  end
+  local _, lidx = layer_of(entry)
+  if not lidx then
+    err("queue", "entry needs a 'layer' from the declared set (declared: "
+      .. table.concat(T.layer_names, ", ") .. ")")
+  end
+  if kind == "custom" then
+    if type(entry.key) ~= "string" then
+      err("queue", "custom entries need a string 'key'")
+    end
+    if entry.owner ~= nil and type(entry.owner) ~= "table" then
+      err("queue", "custom 'owner' must be a table or nil")
+    end
+  elseif kind == "img" then
+    if type(entry.x) ~= "number" or type(entry.y) ~= "number" then
+      err("queue", "img entries need numeric x and y")
+    end
+  elseif kind == "spr" then
+    if type(entry.spr) ~= "number" or type(entry.x) ~= "number" or type(entry.y) ~= "number" then
+      err("queue", "spr entries need numeric spr, x, y")
+    end
+  elseif kind == "rect_fill" then
+    local r = entry.rect_fill
+    if type(r) ~= "table" or type(r.x) ~= "number" or type(r.y) ~= "number"
+      or type(r.w) ~= "number" or type(r.h) ~= "number" then
+      err("queue", "rect_fill entries need rect_fill = { x, y, w, h }")
+    end
+    if type(entry.color) ~= "number" then
+      err("queue", "rect_fill entries need a numeric color")
+    end
+  elseif kind == "circ_fill" then
+    local c = entry.circ_fill
+    if type(c) ~= "table" or type(c.x) ~= "number" or type(c.y) ~= "number"
+      or type(c.r) ~= "number" then
+      err("queue", "circ_fill entries need circ_fill = { x, y, r }")
+    end
+    if type(entry.color) ~= "number" then
+      err("queue", "circ_fill entries need a numeric color")
+    end
+  elseif kind == "text" then
+    if type(entry.text) ~= "string" or type(entry.x) ~= "number" or type(entry.y) ~= "number" then
+      err("queue", "text entries need text, numeric x, y")
+    end
+  end
+  T.insertion = T.insertion + 1
+  entry.__insertion = T.insertion
+  T.queue[#T.queue + 1] = entry
+end
+
+---Drops queued entries: everything (no arg) or one layer's entries.
+---@param layer string|nil  layer name, or nil for all
+function draw.clear(layer)
+  if layer == nil then
+    T.queue = {}
+    return
+  end
+  local idx = T.layer_index and T.layer_index[layer]
+  if not idx then
+    err("clear", "unknown layer '" .. tostring(layer) .. "'")
+  end
+  local kept = {}
+  for _, entry in ipairs(T.queue) do
+    local _, lidx = layer_of(entry)
+    if lidx ~= idx then
+      kept[#kept + 1] = entry
+    end
+  end
+  T.queue = kept
+end
+
+---Number of queued entries (debug/testing aid).
+---@return integer count
+function draw.count()
+  return #T.queue
+end
+
+---Sorts (layer order, z, y, insertion) and draws every queued entry, then
+---consumes the queue. Call ONCE per frame, from `_draw` (draw calls
+---outside `_draw` already error — flush inherits that guard through the
+---gfx calls it makes).
+function draw.flush()
+  if not T.layer_names then
+    err("flush", "call draw.layers(...) first (once, in _init)")
+  end
+  local entries = T.queue
+  T.queue = {}
+  -- Fully-determined sort key = stable order without a stable sort.
+  table.sort(entries, function(a, b)
+    local _, lai = layer_of(a)
+    local _, lbi = layer_of(b)
+    lai = lai or 0
+    lbi = lbi or 0
+    if lai ~= lbi then
+      return lai < lbi
+    end
+    local za = a.z or 0
+    local zb = b.z or 0
+    if za ~= zb then
+      return za < zb
+    end
+    local ya = a.y or 0
+    local yb = b.y or 0
+    if ya ~= yb then
+      return ya < yb
+    end
+    return a.__insertion < b.__insertion
+  end)
+  for _, entry in ipairs(entries) do
+    local kind = kind_of(entry)
+    if kind == "img" then
+      gfx.img(entry.img, entry.x, entry.y, entry.alpha)
+    elseif kind == "spr" then
+      gfx.spr(entry.spr, entry.x, entry.y, entry.alpha)
+    elseif kind == "rect_fill" then
+      gfx.rect_fill(entry.rect_fill.x, entry.rect_fill.y, entry.rect_fill.w,
+        entry.rect_fill.h, entry.color, entry.alpha)
+    elseif kind == "circ_fill" then
+      gfx.circ_fill(entry.circ_fill.x, entry.circ_fill.y, entry.circ_fill.r,
+        entry.color, entry.alpha)
+    elseif kind == "text" then
+      gfx.text(entry.text, entry.x, entry.y, entry.color or gfx.COLOR_WHITE,
+        entry.alpha)
+    elseif kind == "custom" then
+      local owner = entry.owner or _G
+      local f = owner[entry.key]
+      if type(f) ~= "function" then
+        err("flush", "custom key '" .. entry.key .. "' is "
+          .. type(f) .. " on the owner table, expected a function")
+      end
+      f(entry)
+    end
+  end
+end
+
+_G.draw = draw
+end
+
+-- === preload (ported) ===
+
+-- Ported verbatim from runtime/preload.lua (pure Lua, no engine
+-- dependency): the same contract Love2D games get as engine games.
+
+do
+-- preload — spread file loads across frames for hitch-free loading screens.
+--
+-- Global `preload`, no `require` needed. Files load synchronously anyway
+-- (usagi.read_json / read_text through the VFS); the SPREAD is what
+-- removes the hitch: one path per step keeps each frame cheap while a
+-- progress bar draws.
+--
+--   -- _init
+--   State.loader = preload.new({ "levels/01.json", "levels/02.json",
+--                                "dialog/intro.txt" })
+--   -- _update
+--   if preload.step(State.loader) == "done" then
+--     State.scene = "title"
+--   end
+--   -- _draw
+--   local p = preload.progress(State.loader)
+--   gfx.rect_fill(0, 100, usagi.GAME_W * p, 4, gfx.COLOR_GREEN)
+--
+-- Contract (locked):
+-- - Results land in `loader.results` keyed by path, exactly the
+--   usagi.read_json / read_text semantics (JSON -> table, text -> string).
+-- - A read error does not throw mid-loading-screen: it is stored in
+--   `loader.errors[path]` and `step` keeps going. Check `preload.errors`
+--   count (or the table) after done.
+-- - `step` after `done` is a no-op (returns "done" forever).
+-- - Paths ride the same VFS rules as the data readers: forward-slash,
+--   relative to the project's `data/` dir for read_json/read_text.
+--
+-- Reload behavior: loaders live in game state; a live reload re-runs the
+-- chunk that created the loader, so the load restarts from scratch
+-- (documented: guard the creation in _init or with a State flag). F5
+-- resets. No tick registration — the game calls step() where it wants.
+--
+-- Queue-point note when `fixed_update` is set: the step budget is per
+-- fixed step; call step from `_draw` for a per-frame budget.
+
+local preload = {}
+
+local function err(fn_name, msg)
+  error("preload." .. fn_name .. ": " .. msg, 3)
+end
+
+---Creates a loader for `paths` (dense array of data/ paths). The order is
+---the load order; results/errors fill in as steps run.
+---@param paths table  `{ "levels/01.json", "dialog/intro.txt", ... }`
+---@return table loader  `{ results = {}, errors = {}, state = "loading" }`
+function preload.new(paths)
+  if type(paths) ~= "table" then
+    err("new", "arg 1 must be an array of data/ paths, got " .. type(paths))
+  end
+  for i, p in ipairs(paths) do
+    if type(p) ~= "string" then
+      err("new", "paths[" .. i .. "] must be a string, got " .. type(p))
+    end
+  end
+  return {
+    paths = paths,
+    next = 1,
+    results = {},
+    errors = {},
+    state = "loading",
+  }
+end
+
+---Loads up to `budget` (default 1) remaining paths, synchronously. Returns
+---the loader state: "loading" while paths remain, "done" once every path
+---is resolved (successfully or as a captured error). Calling step after
+---done is a no-op.
+---@param loader table  from preload.new
+---@param budget number|nil  max paths to load this call (default 1)
+---@return string state
+function preload.step(loader, budget)
+  if type(loader) ~= "table" or type(loader.paths) ~= "table" then
+    err("step", "arg 1 must be a loader (preload.new), got " .. type(loader))
+  end
+  if loader.state == "done" then
+    return "done"
+  end
+  local n = budget or 1
+  if type(n) ~= "number" or n ~= n or n < 1 then
+    err("step", "budget must be a number >= 1, got " .. tostring(n))
+  end
+  local total = #loader.paths
+  while loader.next <= total and n >= 1 do
+    local path = loader.paths[loader.next]
+    local ok, result = pcall(function()
+      if path:sub(-5) == ".json" then
+        return usagi.read_json(path)
+      end
+      return usagi.read_text(path)
+    end)
+    if ok then
+      loader.results[path] = result
+    else
+      loader.errors[path] = tostring(result)
+    end
+    loader.next = loader.next + 1
+    n = n - 1
+  end
+  if loader.next > total then
+    loader.state = "done"
+  end
+  return loader.state
+end
+
+---Load fraction 0..1 (done = 1). Progress counts captured errors as
+---resolved: the bar reaches the end even when files failed.
+---@param loader table
+---@return number progress
+function preload.progress(loader)
+  if type(loader) ~= "table" or type(loader.paths) ~= "table" then
+    err("progress", "arg 1 must be a loader (preload.new), got " .. type(loader))
+  end
+  local total = #loader.paths
+  if total == 0 then
+    return 1
+  end
+  local resolved = loader.next - 1
+  if resolved > total then
+    resolved = total
+  end
+  return resolved / total
+end
+
+---"loading" | "done". Done means every path was attempted, not that all
+---succeeded — check `loader.errors` for failures.
+---@param loader table
+---@return string state
+function preload.state(loader)
+  if type(loader) ~= "table" then
+    err("state", "arg 1 must be a loader (preload.new), got " .. type(loader))
+  end
+  return loader.state or "loading"
+end
+
+_G.preload = preload
+end
+
+-- === i18n (ported) ===
+
+-- Ported verbatim from runtime/i18n.lua (pure Lua, no engine
+-- dependency): the same contract Love2D games get as engine games.
+
+do
+-- i18n — locale string tables with fallback chain and {{var}} interpolation.
+--
+-- Global `i18n`, no `require` needed. String tables live in JSON files
+-- under data/ (usagi.read_json rules); the fallback chain is the load
+-- order — later loads fall back to earlier locales for missing keys.
+--
+--   -- _init (or chunk top level: reload re-runs it, so strings refresh)
+--   i18n.load({ en = "strings/en.json", es = "strings/es.json" })
+--   i18n.locale("es")
+--   -- anywhere
+--   gfx.text(i18n.t("menu.start"), 10, 10, gfx.COLOR_WHITE)
+--   gfx.text(i18n.t("score.points", { points = 120 }), 10, 20, gfx.COLOR_WHITE)
+--
+-- Contract (locked):
+-- - `i18n.t(key)` walks the CURRENT locale first, then the fallback chain
+--   (load order). Missing keys render as `[key]` — visible and greppable,
+--   never blank.
+-- - `{{name}}` interpolates from the `vars` table; non-string values
+--   render error-free via tostring.
+-- - Locale files ride live reload: the chunk that called `load` re-runs
+--   on save, so edited strings refresh without F5 (same behavior the
+--   localization example demonstrates by hand).
+-- - Dot paths: `i18n.t("menu.options")` walks nested tables
+--   (`{ menu = { options = "..." } }`).
+--
+-- Reload behavior: the loaded tables live in the module (identity
+-- preserved); re-calling `load` with the same locales REPLACES the tables
+-- (the top-level reload re-run does exactly that). F5 resets.
+
+local i18n = {}
+
+local T = {
+  locales = {},  -- code -> table (dot-path tree)
+  order = {},    -- load order: fallback chain
+  current = nil, -- active locale code
+}
+
+local function err(fn_name, msg)
+  error("i18n." .. fn_name .. ": " .. msg, 3)
+end
+
+---Loads locale files. `locales` maps a locale code to a data/ JSON path:
+---`{ en = "strings/en.json", es = "strings/es.json" }`. Load order (the
+---array's traversal order is by code name, so declare explicit chains by
+---calling load once per locale, or rely on sorted-code order for the
+---fallback). Later loads fall back to earlier locales.
+---@param locales table  `{ code = "data/strings/<code>.json", ... }`
+function i18n.load(locales)
+  if type(locales) ~= "table" then
+    err("load", "arg 1 must be a table of code = data/ path, got " .. type(locales))
+  end
+  local codes = {}
+  for code, path in pairs(locales) do
+    codes[#codes + 1] = code
+  end
+  table.sort(codes)
+  for _, code in ipairs(codes) do
+    local path = locales[code]
+    if type(path) ~= "string" then
+      err("load", "locales[" .. tostring(code) .. "] must be a data/ path string")
+    end
+    local ok, result = pcall(function()
+      return usagi.read_json(path)
+    end)
+    if not ok then
+      err("load", "reading locale '" .. code .. "' from '" .. path .. "': " .. tostring(result))
+    end
+    if type(result) ~= "table" then
+      err("load", "locale '" .. code .. "' must be a JSON object")
+    end
+    T.locales[code] = result
+    local seen = false
+    for _, existing in ipairs(T.order) do
+      if existing == code then
+        seen = true
+        break
+      end
+    end
+    if not seen then
+      T.order[#T.order + 1] = code
+    end
+  end
+  -- Default: first-loaded locale becomes active (explicit chain: call
+  -- load in fallback order, then locale()).
+  if not T.current then
+    T.current = T.order[1]
+  end
+end
+
+---Sets (or queries) the active locale. `nil` returns the current code;
+---a code that was never loaded errors naming the loaded set.
+---@param code string|nil
+---@return string|nil current
+function i18n.locale(code)
+  if code == nil then
+    return T.current
+  end
+  if type(code) ~= "string" then
+    err("locale", "arg 1 must be a string or nil, got " .. type(code))
+  end
+  if not T.locales[code] then
+    local loaded = table.concat(T.order, ", ")
+    err("locale", "unknown locale '" .. code .. "' (loaded: " .. (loaded == "" and "nothing" or loaded) .. ")")
+  end
+  T.current = code
+  return T.current
+end
+
+-- Resolves a dot path in one locale table; nil when any step is missing.
+local function walk(tbl, key)
+  local node = tbl
+  for part in key:gmatch("[^.]+") do
+    if type(node) ~= "table" then
+      return nil
+    end
+    node = node[part]
+    if node == nil then
+      return nil
+    end
+  end
+  return node
+end
+
+---Translates `key` (dot path) through the fallback chain, interpolating
+---`{{name}}` from `vars`. Missing keys render as `[key]` (visible and
+---greppable, never blank).
+---@param key string  dot path, e.g. "menu.start"
+---@param vars table|nil  `{ name = value, ... }` for {{name}}
+---@return string text
+function i18n.t(key, vars)
+  if type(key) ~= "string" then
+    err("t", "arg 1 must be a string key, got " .. type(key))
+  end
+  local value
+  -- Current locale first, then the fallback chain in load order.
+  local chain = {}
+  if T.current then
+    chain[#chain + 1] = T.current
+  end
+  for _, code in ipairs(T.order) do
+    if code ~= T.current then
+      chain[#chain + 1] = code
+    end
+  end
+  for _, code in ipairs(chain) do
+    local v = walk(T.locales[code], key)
+    if type(v) == "string" then
+      value = v
+      break
+    end
+  end
+  if not value then
+    return "[" .. key .. "]"
+  end
+  if vars ~= nil and type(vars) ~= "table" then
+    err("t", "arg 2 must be a table or nil, got " .. type(vars))
+  end
+  if vars then
+    value = value:gsub("{{(%w+)}}", function(name)
+      local v = vars[name]
+      if v == nil then
+        return "{{" .. name .. "}}"
+      end
+      return tostring(v)
+    end)
+  end
+  return value
+end
+
+---The list of loaded locale codes in fallback order (debug/testing aid).
+---@return table codes
+function i18n.locales()
+  local out = {}
+  for i, code in ipairs(T.order) do
+    out[i] = code
+  end
+  return out
+end
+
+_G.i18n = i18n
+end
+
 -- === globals ===
 
 -- Install globals -----------------------------------------------------------
@@ -3076,6 +3689,9 @@ _G.timer = timer
 _G.tween = tween
 _G.anim = anim
 _G.spatial = spatial
+_G.draw = draw
+_G.preload = preload
+_G.i18n = i18n
 
 -- === callback wiring ===
 

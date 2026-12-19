@@ -188,6 +188,21 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/spatial.lua")
         .eval()?;
     lua.globals().set("spatial", spatial_table)?;
+    let draw_table: LuaTable = lua
+        .load(include_str!("../../../runtime/draw.lua"))
+        .set_name("usagi/draw.lua")
+        .eval()?;
+    lua.globals().set("draw", draw_table)?;
+    let preload_table: LuaTable = lua
+        .load(include_str!("../../../runtime/preload.lua"))
+        .set_name("usagi/preload.lua")
+        .eval()?;
+    lua.globals().set("preload", preload_table)?;
+    let i18n_table: LuaTable = lua
+        .load(include_str!("../../../runtime/i18n.lua"))
+        .set_name("usagi/i18n.lua")
+        .eval()?;
+    lua.globals().set("i18n", i18n_table)?;
     Ok(())
 }
 
