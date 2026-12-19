@@ -71,6 +71,7 @@ First hour: read top to bottom.
 | `menu_item.lua` | Contextual pause-menu rows: register per scene, replace by label | `usagi.menu_item` | easy |
 | `custom_menu.lua` | Hand-rolled menu with the built-in pause overlay disabled | config `pause_menu`, `gfx.*` | medium |
 | `localization/` | String tables in JSON, language swap at runtime | `usagi.read_json` | easy |
+| `i18n/` | The i18n subsystem: locale fallback chain, dot paths, {{var}} interpolation, live-reload refresh | `i18n.load`, `i18n.t` | easy |
 
 ## sprites
 
@@ -98,11 +99,13 @@ First hour: read top to bottom.
 | `to_json.lua` | Serializing tables to JSON strings | `usagi.to_json` | easy |
 | `level_from_csv/` | Loading a tile grid from CSV with two `gmatch` loops | `usagi.read_text` | easy |
 | `level_from_json/` | Loading tile grids from JSON; dev/bundle read parity | `usagi.read_json` | easy |
+| `preload/` | The preload subsystem: per-frame load budget, progress bar, captured read errors | `preload.new`, `preload.step` | easy |
 | `scene_switching/` | Scene tables with `init`/`update`/`draw`/`close` | `require`, structure | easy |
 | `live_reload_demo/` | The reload seam end to end: module identity, rewired closures, what survives a save | `require`, reload rules | medium |
 | `timer/` | The timer subsystem: one-shots, frame counters, count-limited repeats, pause gating, slow-mo coupling | `timer.after`, `timer.every` | easy |
 | `tween/` | The tween subsystem: single/multi-field tweens, ease-name gallery, last-wins takeover, on_done | `tween.to`, `tween.stop_all` | easy |
 | `spatial/` | The spatial subsystem: uniform-grid broad phase, movers vs a cursor query, candidates vs refined overlap | `spatial.new`, `spatial.query_rect` | medium |
+| `draw_sort/` | The draw subsystem: layer/z/y-sorted descriptors, custom keys, layer debug view | `draw.layers`, `draw.queue`, `draw.flush` | medium |
 
 ## gpu
 

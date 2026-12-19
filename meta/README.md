@@ -21,6 +21,9 @@ The API is split one file per domain:
 | `tween.lua`   | v1.0    | `tween` value animation on the engine frame loop       |
 | `anim.lua`    | v1.0    | `anim` sprite-clip machines on the engine frame loop   |
 | `spatial.lua` | v1.0    | `spatial` uniform-grid broad phase (pull-based)        |
+| `draw.lua`    | v1.0    | `draw` per-frame queue: layers, z, y-sort              |
+| `preload.lua` | v1.0    | `preload` frame-spread data loading                    |
+| `i18n.lua`    | v1.0    | `i18n` locale tables with fallback + interpolation     |
 | `util.lua`    | v1.0    | `util` math/geometry helpers and `util.ease` easings   |
 
 The repo's `.luarc.json` points the LSP at this folder via

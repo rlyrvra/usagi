@@ -57,6 +57,37 @@ Features:
   (`core/api/tests/spatial.rs`: bookkeeping, cross-cell dedup, negative
   coords, candidate semantics, shape errors, a 10k-insert/1k-query budget
   test, reload survival).
+- `draw.*` — per-frame draw queue with layers, z, and the top-down y-sort
+  (Pure Lua on the immediate renderer; same-call batches still batch).
+  `draw.layers(...)` declares order once; `draw.queue(entry)` takes
+  descriptors (img/spr/rect_fill/circ_fill/text/custom) validated at the
+  queue site; custom entries resolve `owner[key](entry)` at flush (keys,
+  not closures; owner defaults to globals); `draw.flush()` sorts
+  (layer, z, y, insertion) and consumes the queue; `draw.clear(layer?)` /
+  `draw.count()`. Queue from _draw when fixed_update is set. Ships with
+  `meta/draw.lua`, a loveify shim port, `examples/systems/draw_sort/`, an
+  android probe row, and headless coverage (`core/api/tests/draw.rs`: the
+  full sort matrix, custom resolution + missing-key error, queue
+  validation, clear semantics, the outside-_draw guard).
+- `preload.*` — frame-spread data loading for hitch-free loading screens.
+  `preload.new(paths)` + `preload.step(loader, budget?)` (default 1
+  path/call, no-op after done) + `preload.progress` + `preload.state`;
+  results land in `loader.results` keyed by path (usagi.read_json /
+  read_text semantics); read errors are captured into `loader.errors[path]`
+  instead of throwing. Ships with `meta/preload.lua`, a loveify shim port,
+  `examples/systems/preload/`, an android probe row, and headless coverage
+  (`core/api/tests/preload.rs`: per-step budget, progress math, error
+  capture, json-vs-text decoding, shape errors).
+- `i18n.*` — locale string tables with a fallback chain (load order),
+  dot paths, and {{var}} interpolation; missing keys render as `[key]`
+  (visible, greppable, never blank). `i18n.load(locales)` reads data/ JSON
+  via usagi.read_json; `i18n.locale(code?)`; `i18n.t(key, vars?)`;
+  `i18n.locales()`. Locale files ride live reload (the load call re-runs
+  on save). Ships with `meta/i18n.lua`, a loveify shim port,
+  `examples/ui/i18n/` (evolving the localization example's pattern), an
+  android probe row (against a shipped strings file), and headless
+  coverage (`core/api/tests/i18n.rs`: fallback chain, interpolation,
+  missing-key rendering, locale validation, reload refresh, load errors).
 
 ## v2.4.1 - December 19, 2026
 

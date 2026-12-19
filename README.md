@@ -563,6 +563,33 @@ spatial.query_rect(grid, { x = 0, y = 0, w = 64, h = 64 }) -- dense id array
 spatial.query_circle(grid, { x = 10, y = 10, r = 8 })
 spatial.count(grid)
 
+-- Draw -- per-frame queue with layers, z, and the top-down y-sort
+
+draw.layers("floor", "world", "fx", "ui") -- once, in _init
+draw.queue({ img = "player", x = p.x, y = p.y, layer = "world" })
+draw.queue({ spr = 12, x = e.x, y = e.y, layer = "world", z = 2 })
+draw.queue({ rect_fill = { x, y, w, h }, color = gfx.COLOR_BLUE, layer = "floor" })
+draw.queue({ circ_fill = { x, y, r }, color = gfx.COLOR_RED, layer = "fx" })
+draw.queue({ text = "score", x = 4, y = 4, color = gfx.COLOR_WHITE, layer = "ui" })
+draw.queue({ kind = "custom", key = "draw_aura", owner = State, layer = "fx", z = 5 })
+draw.flush() -- once per frame, in _draw: sorts and draws, consumes the queue
+draw.clear(layer?) / draw.count()
+
+-- Preload -- spread data/ reads across frames (hitch-free loading)
+
+loader = preload.new({ "levels/01.json", "dialog/intro.txt" })
+preload.step(loader, budget?) -- default 1 path per call; "loading" | "done"
+preload.progress(loader) -- 0..1
+preload.state(loader) -- "loading" | "done" (errors land in loader.errors)
+
+-- I18n -- locale string tables with fallback chain and {{var}} interpolation
+
+i18n.load({ en = "strings/en.json", es = "strings/es.json" })
+i18n.locale("es") -- nil returns the current code
+i18n.t("menu.start") -- dot path; missing keys render as [menu.start]
+i18n.t("hud.score", { points = 120 }) -- interpolates {{points}}
+i18n.locales() -- loaded codes in fallback order
+
 -- Util -- math
 
 util.clamp(v, lo, hi)
@@ -1860,6 +1887,107 @@ end
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `spatial.*` | yes | yes | yes | yes | yes |
+
+### Draw Queue: Layers, Z, and Y-Sort
+
+`draw.*` solves the most hand-rolled pattern in top-down games: draw order.
+Queue descriptors (plain tables, no closures) from `_update` or `_draw`,
+flush once per frame in `_draw`: entries sort by declared layer order, then
+`z`, then `y` (the y-sort), then insertion order, and draw through the
+engine's normal immediate calls — same-call batches still batch.
+
+```lua
+draw.layers("floor", "world", "fx", "ui")   -- once, in _init
+
+draw.queue({ img = "player", x = p.x, y = p.y, layer = "world" })
+draw.queue({ img = "tree", x = t.x, y = t.y, layer = "world" })
+draw.queue({ img = "shadow", x = p.x, y = p.y, layer = "floor" })
+draw.queue({ kind = "custom", key = "draw_aura", owner = State,
+             layer = "fx", z = 5 })
+
+draw.flush()   -- in _draw, after all queues
+```
+
+- **Descriptor kinds**: `img`, `spr`, `rect_fill` (`{ x, y, w, h }` + `color`),
+  `circ_fill` (`{ x, y, r }` + `color`), `text`, and `custom`. Unknown or
+  ambiguous kinds error at the queue site, not mid-draw.
+- **Custom entries** resolve `owner[key](entry)` at flush — keys, not
+  closures (dump-safe, reload-safe). `owner` defaults to the globals, so a
+  bare `key` resolves `State.draw_aura` when `State` is a global.
+- **Every entry takes `layer`** (required when more than one layer is
+  declared), optional `z` (default 0), and optional `y` (sort override;
+  img/spr entries sort by their draw y automatically).
+- **Entries are consumed by flush** (per-frame queue by design).
+  `draw.clear()` / `draw.clear(layer)` drop queued entries; `draw.count()`
+  counts them (debug).
+- **Queue-point rule when `fixed_update` is set**: `_update` runs N times
+  per rendered frame, so queue from `_draw` (once per frame) or rely on
+  flush consuming the queue.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `draw.*` | yes | yes | yes | yes | yes |
+
+### Preload: Hitch-Free Loading Screens
+
+`preload.*` spreads data/ reads across frames. Files load synchronously
+anyway; the spread is what removes the hitch — one path per step keeps each
+frame cheap while a progress bar draws.
+
+```lua
+State.loader = preload.new({ "levels/01.json", "dialog/intro.txt" })
+
+function _update(dt)
+  if preload.step(State.loader) == "done" then   -- budget arg optional
+    State.scene = "title"
+  end
+end
+
+function _draw()
+  gfx.rect_fill(0, 100, usagi.GAME_W * preload.progress(State.loader), 4,
+    gfx.COLOR_GREEN)
+end
+```
+
+- **Results land in `loader.results` keyed by path** — JSON decodes to a
+  table, text to a string (exactly `usagi.read_json` / `read_text`
+  semantics, VFS rules included).
+- **Read errors never throw mid-loading-screen**: they land in
+  `loader.errors[path]`; `step` keeps going and errors count as resolved
+  (the bar reaches the end). Check `loader.errors` after done.
+- `preload.step(loader, budget)` tunes the per-call budget; step after
+  done is a no-op. A live reload re-runs the chunk that created the
+  loader — guard creation with a `State` flag for per-session loaders.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `preload.*` | yes | yes | yes | yes | yes |
+
+### I18n: Locale String Tables
+
+`i18n.*` keeps user-facing strings in JSON files under `data/` with a
+fallback chain (load order) and `{{var}}` interpolation — the pattern
+`examples/ui/localization/` demonstrates by hand, as an API.
+
+```lua
+i18n.load({ en = "strings/en.json", es = "strings/es.json" })
+i18n.locale("es")
+gfx.text(i18n.t("menu.start"), 10, 10, gfx.COLOR_WHITE)
+gfx.text(i18n.t("hud.score", { points = 120 }), 10, 20, gfx.COLOR_WHITE)
+```
+
+- **Fallback chain is load order**: the current locale first, then earlier
+  loads. Missing keys render as `[key]` — visible and greppable, never
+  blank.
+- **Dot paths** walk nested tables (`{ menu = { start = "..." } }`).
+- **`{{name}}` interpolation** renders any value error-free (tostring for
+  non-strings); a missing var stays visible as `{{name}}`.
+- **Locale files ride live reload**: the chunk that called `load` re-runs
+  on save, so edited strings refresh without F5.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `i18n.*` | yes | yes | yes | yes | yes |
 
 ### Shaders (Advanced)
 
