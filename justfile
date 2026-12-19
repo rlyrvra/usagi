@@ -218,6 +218,7 @@ examples:
     just example ui/dialog
     just example audio/music
     just example systems/save
+    just example systems/save_slots
     just example basics/easing
     just example input/mouse
     just example input/mouse_physics

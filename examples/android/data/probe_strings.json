@@ -1,0 +1,5 @@
+{
+  "probe": {
+    "line": "probe line {{n}}"
+  }
+}

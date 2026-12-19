@@ -1,5 +1,5 @@
 ---@meta
--- meta/usagi.lua (v1.5)
+-- meta/usagi.lua (v1.6)
 -- usagi (info) API stubs for lua-language-server.
 -- Declarations only; this file is never executed by the runtime.
 
@@ -33,15 +33,31 @@ function usagi.measure_text(text) end
 ---@return string pretty  human-readable Lua-ish source for `v`
 function usagi.dump(v) end
 
----Persist a Lua table as JSON. Saves are per-game, namespaced by game_id from usagi.conf / frontmatter (or the deprecated _config())
+---Persist a Lua table as JSON. Saves are per-game, namespaced by game_id from usagi.conf / frontmatter (or the deprecated _config()).
 ---One file per game; nest your own structure inside (settings, run state, unlocks).
+---`slot` (optional) writes a named slot instead of the base save: slot
+---names match [a-z0-9_-]{1,32} (lowercase, digits, '_', '-'); a bad slot
+---errors naming the rule. Slotless calls keep today's behavior.
 ---@param t table   table to serialize. functions, userdata, NaN, and cycles error
-function usagi.save(t) end
+---@param slot string?  optional slot name ([a-z0-9_-]{1,32})
+function usagi.save(t, slot) end
 
 ---Read the persisted save table back. Returns `nil` on first run
 ---(no save file). Idiomatic call: `state = usagi.load() or { ... defaults ... }`.
+---`slot` (optional) reads that slot instead of the base save.
+---@param slot string?  optional slot name ([a-z0-9_-]{1,32})
 ---@return table?
-function usagi.load() end
+function usagi.load(slot) end
+
+---Lists the saved slot names (dense array, sorted). The slotless base
+---save is not a slot and never appears here.
+---@return string[] slots
+function usagi.save_slots() end
+
+---Deletes the base save (`slot` nil) or one named slot. Nil-safe: a
+---missing file is a no-op, not an error.
+---@param slot string?  optional slot name
+function usagi.save_delete(slot) end
 
 ---Reads a JSON file from the project's `data/` dir and returns it
 ---as a Lua table. `path` is forward-slash-separated and relative to

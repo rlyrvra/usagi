@@ -17,7 +17,7 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.14)
+-- usagi_shim.lua (v2.15)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
@@ -2431,17 +2431,51 @@ end
 -- when the game_id config is set) is what makes the path game-specific.
 local SAVE_FILE = "save.json"
 
-function usagi.save(t)
+-- Slot names match the engine's [a-z0-9_-]{1,32} rule; slots write
+-- save-<slot>.json next to the base save so one scan lists them.
+local function check_slot(slot)
+  if slot == nil or slot == "" then return nil end
+  if type(slot) ~= "string" or #slot > 32 then
+    error("usagi.save: slot must match [a-z0-9_-]{1,32}", 3)
+  end
+  if not slot:match("^[a-z0-9_%-]+$") then
+    error("usagi.save: slot must match [a-z0-9_-]{1,32}", 3)
+  end
+  return slot
+end
+
+function usagi.save(t, slot)
   local s = json_encode(t)
-  local ok, err = love.filesystem.write(SAVE_FILE, s)
+  local suffix = check_slot(slot) and ("-" .. slot) or ""
+  local ok, err = love.filesystem.write("save" .. suffix .. ".json", s)
   if not ok then error("usagi.save: " .. tostring(err), 2) end
 end
 
-function usagi.load()
-  if not love.filesystem.getInfo(SAVE_FILE) then return nil end
-  local data = love.filesystem.read(SAVE_FILE)
+function usagi.load(slot)
+  local suffix = check_slot(slot) and ("-" .. slot) or ""
+  local name = "save" .. suffix .. ".json"
+  if not love.filesystem.getInfo(name) then return nil end
+  local data = love.filesystem.read(name)
   if not data then return nil end
   return json_decode(data)
+end
+
+function usagi.save_slots()
+  local out = {}
+  for _, name in ipairs(love.filesystem.getDirectoryItems("")) do
+    -- save-<slot>.json where slot is [a-z0-9_-]{1,32} (the engine rule).
+    local slot = name:match("^save%-([a-z0-9_%-]+)%.json$")
+    if slot then
+      out[#out + 1] = slot
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+function usagi.save_delete(slot)
+  local suffix = check_slot(slot) and ("-" .. slot) or ""
+  love.filesystem.remove("save" .. suffix .. ".json")
 end
 
 -- --- usagi dump ---

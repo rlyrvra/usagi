@@ -580,6 +580,30 @@ local function run_update_probes()
     return true
   end)
 
+  -- save slots (round-trip through a slot; base save untouched)
+  probe("upd", "usagi.save(t, slot)/load(slot)", function()
+    local marker = { probe_slot_ok = true, n = 42 }
+    usagi.save(marker, "probe1")
+    local back = usagi.load("probe1")
+    if not back or back.n ~= 42 then return false, "slot round-trip failed" end
+    usagi.save_delete("probe1")
+    if usagi.load("probe1") ~= nil then return false, "delete left data" end
+    return true
+  end)
+  probe("upd", "usagi.save_slots/slot validation", function()
+    usagi.save({ ok = 1 }, "probe2")
+    local slots = usagi.save_slots()
+    local found = false
+    for _, s in ipairs(slots) do
+      if s == "probe2" then found = true end
+    end
+    if not found then return false, "save_slots missing probe2" end
+    usagi.save_delete("probe2")
+    local err = pcall(function() usagi.save({}, "Bad Slot") end)
+    if err then return false, "invalid slot accepted" end
+    return true
+  end)
+
   -- draw subsystem (queue + sort, validated without drawing)
   probe("upd", "draw.layers/queue/clear", function()
     draw.layers("floor", "world")
