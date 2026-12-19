@@ -105,6 +105,10 @@ struct Session {
     usagi_tbl: LuaTable,
     update: Option<LuaFunction>,
     draw: Option<LuaFunction>,
+    /// The subsystem tick seam's `run` function (`__usagi_tick.run`), cached
+    /// per VM like `_update` / `_draw`. Re-fetched on the F5 VM swap; live
+    /// reload never touches it (runtime files do not re-run).
+    tick_run: Option<LuaFunction>,
 
     /// CPU snapshot of the most recently rendered frame, refreshed at
     /// the end of every `frame()` and read by `gfx.get_px(x, y)` in the

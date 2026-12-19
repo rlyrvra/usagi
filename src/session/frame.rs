@@ -210,6 +210,10 @@ impl Session {
             let frozen = self.effects.borrow().frozen();
             let scaled_dt = dt * self.effects.borrow().time_scale();
             if !frozen {
+                // Engine-shipped Lua subsystems tick with the same scaled dt
+                // `_update` receives, immediately before it, and skip under
+                // hitstop together with it (session/mod.rs `tick_run`).
+                self.run_subsystem_ticks(scaled_dt);
                 self.run_update(scaled_dt);
             }
             self.run_draw(dt, fps);
@@ -286,6 +290,23 @@ impl Session {
             return;
         };
         record_err(last_error, "_update", update_fn.call::<()>(dt));
+    }
+
+    /// Runs the engine-shipped Lua subsystems' tickers through the seam
+    /// (`__usagi_tick`, installed by `setup_api`). Cached per VM like
+    /// `_update`; a missing seam (never in practice — it ships with
+    /// `setup_api`) or a game that clobbered the global degrades to a skip,
+    /// matching the best-effort mirror rule for engine-owned globals.
+    fn run_subsystem_ticks(&mut self, dt: f32) {
+        let Self {
+            tick_run,
+            last_error,
+            ..
+        } = self;
+        let Some(tick_fn) = tick_run.as_ref() else {
+            return;
+        };
+        record_err(last_error, "__usagi_tick", tick_fn.call::<()>(dt));
     }
 
     fn run_draw(&mut self, dt: f32, fps: u32) {

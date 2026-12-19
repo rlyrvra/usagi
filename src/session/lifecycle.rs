@@ -136,6 +136,17 @@ fn install_game_apis(
     Ok(())
 }
 
+/// Fetches the subsystem tick seam's `run` function from the VM
+/// (`__usagi_tick.run`). Best-effort: `None` when the global is missing or
+/// was clobbered — the frame loop degrades to a skip, like the `usagi`
+/// mirror. Shared by boot and the F5 VM swap so they cannot drift.
+pub(super) fn subsystem_tick_run(lua: &Lua) -> Option<LuaFunction> {
+    lua.globals()
+        .get::<LuaTable>("__usagi_tick")
+        .ok()
+        .and_then(|t| t.get::<Option<LuaFunction>>("run").ok().flatten())
+}
+
 impl Session {
     pub(super) fn new(
         vfs: Rc<dyn VirtualFs>,
@@ -416,6 +427,7 @@ impl Session {
         }
         let update: Option<LuaFunction> = lua.globals().get("_update").ok();
         let draw: Option<LuaFunction> = lua.globals().get("_draw").ok();
+        let tick_run = subsystem_tick_run(&lua);
 
         #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
         let gif_length = config.gif_length;
@@ -449,6 +461,7 @@ impl Session {
             usagi_tbl,
             update,
             draw,
+            tick_run,
             screen_pixels,
             screen_px_used,
             screen_px_ttl: 0,

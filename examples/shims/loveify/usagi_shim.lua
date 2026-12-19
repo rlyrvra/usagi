@@ -17,13 +17,14 @@ if math.atan2 and math.atan then
   end
 end
 
--- usagi_shim.lua (v2.9)
+-- usagi_shim.lua (v2.10)
 --
 -- Drop next to a Usagi project's main.lua, add `require "usagi_shim"`
 -- at the top, run `love .`. Targets Love2D 11.5 / LuaJIT.
 --
 -- Routes Usagi's runtime API (gfx, input, sfx, music, usagi, util,
--- effect) through Love's APIs. Autoloads font.png, palette.png, and
+-- effect, timer) through Love's APIs. timer ships as a documented stub
+-- (the engine pumps it through an internal seam Love does not have). Autoloads font.png, palette.png, and
 -- sprites.png from the project root. `usagi loveify` is the canonical
 -- way to set up the destination project; see
 -- examples/loveify/README.md in the Usagi repo for details.
@@ -54,6 +55,7 @@ end
 -- sfx .................... (see "sfx" section)
 -- music .................. (see "music" section)
 -- effect ................. (see "effect" section)
+-- timer .................. (see "timer (stub)" section)
 -- globals install ........ (see "globals" section)
 -- love.* callback wiring . (see "callback wiring" section)
 -- === END OF TABLE OF CONTENTS ===
@@ -2881,6 +2883,26 @@ local function effect_shake_offset()
   return math.cos(angle) * mag, math.sin(angle) * mag
 end
 
+-- === timer (stub) ===
+
+-- timer module (STUB) ------------------------------------------------------
+-- Engine-side subsystem shipped in runtime/timer.lua and pumped by the
+-- engine's internal tick seam; there is no seam in the Love2D shim yet,
+-- so games using `timer.*` parse and load here but callbacks do not fire.
+-- Per the documented no-op policy this entry exists so `usagi loveify`
+-- output runs; porting the scheduler for real (it is pure Lua — pump
+-- timer.tick(dt) from love.update) is the recorded follow-up.
+
+local timer = {}
+function timer.after(sec, fn) return nil end
+function timer.after_frames(n, fn) return nil end
+function timer.every(sec, fn, opts) return nil end
+function timer.cancel(id) end
+function timer.clear() end
+function timer.pause_all() end
+function timer.resume_all() end
+function timer.count() return 0 end
+
 -- === globals ===
 
 -- Install globals -----------------------------------------------------------
@@ -2892,6 +2914,7 @@ _G.input = input
 _G.sfx = sfx
 _G.music = music
 _G.effect = effect
+_G.timer = timer
 
 -- === callback wiring ===
 

@@ -54,6 +54,7 @@ impl Session {
         }
         self.update = self.lua.globals().get("_update").ok();
         self.draw = self.lua.globals().get("_draw").ok();
+        self.tick_run = super::lifecycle::subsystem_tick_run(&self.lua);
         if let Ok(init) = self.lua.globals().get::<LuaFunction>("_init") {
             record_err(&mut self.last_error, "_init", init.call::<()>(()));
         }

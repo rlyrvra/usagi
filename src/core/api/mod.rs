@@ -148,6 +148,28 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     let util_src = include_str!("../../../runtime/util.lua");
     let util_table: LuaTable = lua.load(util_src).set_name("usagi/util.lua").eval()?;
     lua.globals().set("util", util_table)?;
+
+    // Subsystem tick seam (runtime/tick.lua): the engine-owned dispatcher
+    // that runs engine-shipped Lua subsystems' tickers before `_update`.
+    // Internal, not game-facing — documented in README_DEV, absent from the
+    // README cheatsheet and from meta stubs. Wired before the subsystems so
+    // their eval-time self-registration finds it.
+    let tick_table: LuaTable = lua
+        .load(include_str!("../../../runtime/tick.lua"))
+        .set_name("usagi/tick.lua")
+        .eval()?;
+    lua.globals().set("__usagi_tick", tick_table)?;
+
+    // Engine-shipped Lua subsystems, in tick order: the seam runs their
+    // tickers in wiring order (timer first; tween, anim follow as they
+    // land — docs/0003 G2). Each module self-registers into
+    // `__usagi_tick.order` at eval time, so entries never duplicate (runtime
+    // files do not re-run on live reload) and F5 rebuilds them with the VM.
+    let timer_table: LuaTable = lua
+        .load(include_str!("../../../runtime/timer.lua"))
+        .set_name("usagi/timer.lua")
+        .eval()?;
+    lua.globals().set("timer", timer_table)?;
     Ok(())
 }
 
