@@ -209,7 +209,7 @@ Features:
 | `gfx.gpu_tris_fill_draw(ssbo, count)` | `gfx.tris_fill` | `x1, y1, x2, y2, x3, y3, slot, alpha` |
 | `gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha)` | `gfx.sspr_batch_buf` (rotation 0) | `x, y` per sprite |
 
-Image binding
+Image binding:
 
 `gfx.sheet_bind(unit, access?, format?)` / `gfx.image_bind(name, unit, ...)`
 / `gfx.image_unbind(unit)` wrap `rlBindImageTexture(id, index, format,

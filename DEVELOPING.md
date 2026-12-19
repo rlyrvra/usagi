@@ -510,7 +510,9 @@ them for spot-checking a PR. For distribution, cut a release.
 8. Run `just licenses` to regenerate `THIRD_PARTY_LICENSES.md` from the current
    `Cargo.lock`. Review the diff and commit it. (See
    [Third-party licenses](#third-party-licenses) for setup.)
-9. Update `CHANGELOG.md` with the new release notes
+9. Update `CHANGELOG.md` with the new release notes, then grep it for
+   headings that do not start with `## v` — a conversational heading belongs
+   to the nearest version section (the 0004 section 4 rule)
 10. Update `README.md` with the new version number and any user-facing changes
 
 ### Tagging
