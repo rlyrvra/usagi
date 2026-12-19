@@ -2,8 +2,8 @@
 
 Answers the "what to add to push the GPU" list and the follow-up question
 "should we add the other CPU equivalent APIs?". Base: v2.3.0 (`09dd428`).
-Companion docs: `GPU_IMPROVEMENTS.md` (platform plans, the two claim
-verifications), `WGPU_USAGI_ENGINE.md` (WebGPU feasibility).
+Companion docs: `0100-gpu-improvements.md` (platform plans, the two claim
+verifications), `0102-wgpu-feasibility.md` (WebGPU feasibility).
 
 ## Contents
 

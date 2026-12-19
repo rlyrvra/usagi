@@ -64,7 +64,7 @@ for coordinates/times.
 
 ## Example: adding a new gfx function
 
-Say you add `gfx.circle(x, y, r, color)` in `src/main.rs`. The meta entry:
+Say you add `gfx.circle(x, y, r, color)` in `src/core/api/mod.rs`. The meta entry:
 
 ```lua
 ---Draws a filled circle centered at (x, y) with radius r.

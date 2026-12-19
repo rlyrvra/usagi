@@ -1,4 +1,4 @@
-# GPU Improvements — Maximal Platform Compatibility Plan
+# GPU_IMPROVEMENTS.md — Maximal Platform Compatibility Plan
 
 Scope: the GPU surface (`gfx.gpu_caps`, the compute API, the SSBO batch
 draw family, image binding) and what it takes to push it onto every

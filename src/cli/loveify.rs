@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 
 /// Canonical Love shim source. Edits in the example dir bake in on the next
 /// `cargo build`.
-const SHIM_LUA: &str = include_str!("../../examples/loveify/usagi_shim.lua");
-const CONF_LUA: &str = include_str!("../../examples/loveify/conf.lua");
+const SHIM_LUA: &str = include_str!("../../examples/shims/loveify/usagi_shim.lua");
+const CONF_LUA: &str = include_str!("../../examples/shims/loveify/conf.lua");
 
 /// Bundled default font in Usagi's baked PNG-with-zTXt format — the exact
 /// layout the shim's font loader expects.

@@ -99,7 +99,7 @@ Performance:
   decision math is unit-tested in `core::lua::vm::guard_tests`; see
   DEVELOPING.md "Heap overshoot guard".
 
-Additions:
+Features:
 
 - The stock GPU batch draw family (`gfx.gpu_pxs_draw` / `gpu_lines_draw` /
   `gpu_rects_fill_draw` / `gpu_circs_fill_draw` / `gpu_tris_fill_draw` /
@@ -145,7 +145,7 @@ Performance:
 
 - perf: lua55 single-crossing validator for the high-arity - Bindings with 8+ validated args now validate through ONE crossing.
 
-Documentations:
+Docs:
 
 - GPU_IMPROVEMENTS.md: the maximal-compatibility plan.
 - GPU_ADDITIONS.md: the 'what to add to push the GPU' verdicts
@@ -209,7 +209,7 @@ Features:
 | `gfx.gpu_tris_fill_draw(ssbo, count)` | `gfx.tris_fill` | `x1, y1, x2, y2, x3, y3, slot, alpha` |
 | `gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha)` | `gfx.sspr_batch_buf` (rotation 0) | `x, y` per sprite |
 
-## Image binding (your followup 2, answered)
+Image binding
 
 `gfx.sheet_bind(unit, access?, format?)` / `gfx.image_bind(name, unit, ...)`
 / `gfx.image_unbind(unit)` wrap `rlBindImageTexture(id, index, format,

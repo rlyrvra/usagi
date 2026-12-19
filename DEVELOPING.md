@@ -59,7 +59,7 @@ Pull requests will be renamed to follow
   `local TICK = 0.12`, `local MAX_BULLETS = 12`, the engine's `gfx.COLOR_*`
   table). Distinguishes "tunable knob" from "runtime variable."
 - Engine API is lowercase (`gfx`, `input`, `sfx`, `music`, `usagi`). It's
-  declared in `meta/usagi.lua` so the LSP treats it as predefined; reads in user
+  declared in `meta/<domain>.lua` so the LSP treats it as predefined; reads in user
   code don't trip `lowercase-global`.
 - **Cross-frame globals are `Capitalized`.** This includes the canonical
   game-state container (`State = { ... }` set inside `_init`) and module imports
@@ -188,7 +188,7 @@ pinch).
 `just example <name>` boots an example in dev mode with live reload.
 
 While developing Usagi itself, replace `usagi` with `cargo run --` (for example
-`cargo run -- dev examples/hello_usagi.lua`).
+`cargo run -- dev examples/basics/hello_usagi.lua`).
 
 `just build-web` then `just serve-web` builds the wasm runtime and serves it
 locally on port 3535. Needs emscripten on PATH; run
@@ -374,7 +374,7 @@ Xvfb :99 -screen 0 320x180x24 &            # one-time per shell
 # Then run the example against it; USAGI_RAYLIB_VERBOSE=1 adds the GL logs.
 DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   USAGI_GPU_SMOKE=1 \
-  ./target/debug/usagi run examples/gpu_particles
+  ./target/debug/usagi run examples/gpu/gpu_particles
 ```
 
 The example's smoke mode asserts that the compute actually moved the particles
@@ -392,7 +392,7 @@ compute shader:
 ```sh
 DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   USAGI_DANDELION_SMOKE=1 \
-  ./target/debug/usagi run examples/dandelion.lua
+  ./target/debug/usagi run examples/gpu/dandelion.lua
 ```
 
 It prints `DANDELION-SMOKE ... alive=<n> lit_gpu=<n> lit_cpu=<n>
@@ -400,19 +400,19 @@ lines_gpu=<n> lines_cpu=<n>` then `DANDELION-SMOKE PASS` or `FAIL`. The
 smoke gates the lines family specifically (a palette-blue pixel probe —
 the generic non-black scan cannot catch one silent family among six). Run
 it after any change to the batch draw shaders, the palette prelude, or
-`build_stock_program`. `examples/bunnymark` exercises `gpu_sspr_draw`
+`build_stock_program`. `examples/perf/bunnymark` exercises `gpu_sspr_draw`
 interactively (BTN3 flips CPU/GPU drawing — flip it under llvmpipe once to
 see both paths rasterize).
 
 The image-binding path (compute imageStore into a live engine texture) has
-its own smoke: `examples/gpu_particles/petri` drives a Gray-Scott reaction
+its own smoke: `examples/gpu/gpu_particles/petri` drives a Gray-Scott reaction
 grid through SSBO ping-pong and presents through `gfx.image_bind` +
 `gfx.img`:
 
 ```sh
 DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   USAGI_PETRI_SMOKE=1 \
-  ./target/debug/usagi run examples/gpu_particles/petri
+  ./target/debug/usagi run examples/gpu/gpu_particles/petri
 ```
 
 It prints `PETRI-SMOKE ...` then `PASS` / `FAIL`. Run it after any change
@@ -424,12 +424,12 @@ variants and the attractor compute layer:
 ```sh
 DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   USAGI_GPUPART_SMOKE=1 \
-  ./target/debug/usagi run examples/dandelion_gpu
+  ./target/debug/usagi run examples/gpu/dandelion_gpu
 # second run: the exact GLSL 330 base draw shader (the macOS GL 3.3 variant);
 # the displacement phases skip because the 430 draw shader is what reads them
 DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   USAGI_GPUPART_SMOKE=1 USAGI_GPUPART_150=1 \
-  ./target/debug/usagi run examples/dandelion_gpu
+  ./target/debug/usagi run examples/gpu/dandelion_gpu
 ```
 
 It prints `GPUPART-SMOKE ... spawn= shapes= decay= ring_guard= attractor=`
@@ -455,7 +455,7 @@ extracted directory in addition to an archive:
 
 ```sh
 just build-web                          # one-time: build the wasm runtime
-cargo run -- export examples/snake --target web \
+cargo run -- export examples/games/snake --target web \
     --template-path target/wasm32-unknown-emscripten/release
 ```
 
@@ -596,7 +596,7 @@ Share the release:
 - YouTube post
 - Discord
 
-Push a new version of notetris to itch.io: `./examples/notetris/push.rb`
+Push a new version of notetris to itch.io: `./examples/games/notetris/push.rb`
 
 After the release is made, bump the version in `Cargo.toml` to the next version
 that will be worked on and add the `-dev` suffix. So if `v1.5.0` was just
@@ -831,7 +831,7 @@ The runtime in `target/web/` is game-agnostic. To swap the game without
 rebuilding the runtime:
 
 ```sh
-just example-web spr           # rebundles examples/spr -> target/web/game.usagi
+just example-web games/snake   # rebundles examples/games/snake -> target/web/game.usagi
 # refresh the browser tab
 ```
 

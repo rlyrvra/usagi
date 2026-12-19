@@ -1,0 +1,34 @@
+# README.md — Index Table
+
+- **Draft** — being written; rough draft proposals.
+- **Active** — actively maintained and must-read; updated on the same
+  commit that changes the code it describes (same discipline as meta stubs).
+- **Semi-Active** - docs is maintained as when referenced only. Doc either has
+nearly executed, waiting for certain triggers, or is still being planned. 
+Read only when maintainer has pushed for it. 
+- **Finished** - kept as record only; not actively maintained but can be viewed
+should it be relevant or referenced by other files.
+- **Superseded** — keep the file, flip the header
+  (`Status: Superseded by NNNN-...`), add a one-line pointer at the top;
+  never delete. History is part of the record (the GPU docs' verdict tables
+  are exactly the kind of artifact that stays useful after supersession).
+- **Decision records (9000+)** — append-only, one page each: context, the
+  choice, why, what would change our mind. First candidates when adopted:
+  "GL 4.3 desktop default" (the sola fork change), "module-identity live
+  reload semantics", "immediate-mode renderer (no draw list)".
+- The index is the only place that lists everything; each doc links *down*
+  into at most one deeper doc, never sideways into a sibling's whole content
+  (one-home-per-fact).
+
+| # | Doc | Status | Read it when |
+| --- | --- | --- | --- |
+| 0001 | Workflow Standards | Active | Starting any feature or engine change |
+| 0002 | Future Features | Active | Design Plan for Upcoming Subsystems |
+| 0003 | Implementation Plan | Active | Engine Implementation Plans for `0002-future-features.md` |
+| 0004 | Repository Health | Active | Repository Health, Maintenance, and Scaling |
+| 0005 | Documentation Map | Semi-Active | docs/ Organization, Naming, and Lifecycle |
+| 0100 | GPU Improvements | Semi-Active | Touching gpu.rs, compute, or platform GPU work |
+| 0101 | GPU Additions | Finished | What To Add To Push The GPU (Verdicts) |
+| 0102 | WebGPU For Usagi | Finished | Feasibility, Evaluation, Phased Plan |
+
+

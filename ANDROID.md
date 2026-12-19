@@ -218,7 +218,7 @@ image binding `gfx.image_bind` — see "GPU Compute", "GPU Batch Draws" and
 "GPU Image Binding" in `README.md`) is desktop-only: Android's GLES2 driver
 stack can't run it, and `gfx.gpu_caps().compute` reports `false` here. A
 well-behaved game probes that flag and falls back to its CPU path, which is
-what the bundled `examples/gpu_particles` and `examples/dandelion.lua` demos
+what the bundled `examples/gpu/gpu_particles` and `examples/gpu/dandelion.lua` demos
 do. Nothing else about Android games changes — the API exists, it just
 refuses politely instead of computing.
 
