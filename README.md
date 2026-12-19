@@ -538,6 +538,20 @@ tween.to(target, field, opts) -- opts = { to = number, time = seconds,
 tween.to(target, { "y", "alpha" }, { to = { 40, 1 }, time = 0.3 })
 tween.stop(id) / tween.stop_all(target) / tween.count(target)
 
+-- Anim -- sprite-clip machines on the engine's frame loop (game time)
+
+State.player_anim = anim.new_machine({
+  idle = { frames = { 1, 2, 3, 4 }, fps = 6, loop = true },
+  boom = { frames = { 20, 21, 22 }, fps = 14, loop = false,
+           on_complete = "despawn" },   -- State key, not a closure
+})
+anim.auto(State.player_anim) -- optional: the seam advances it every frame
+anim.play(State.player_anim, "walk") -- (re)start a clip at frame 1
+anim.update(State.player_anim, dt)   -- advance manually instead
+gfx.spr(anim.frame(State.player_anim), x, y)
+anim.done(State.player_anim) -- true after a non-looping clip ends
+anim.halt(State.player_anim) -- stop seam ticking; manual still works
+
 -- Util -- math
 
 util.clamp(v, lo, hi)
@@ -1755,6 +1769,53 @@ tween.count(panel)         -- live count for a target (debug)
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `tween.*` | yes | yes | yes | yes | yes |
+
+### Anim: Sprite-Clip Machines on the Frame Loop
+
+`anim.*` is the sprite animation helper every non-trivial game ends up
+hand-rolling over `gfx.spr` indices: named clips, per-clip fps, looping,
+one-shot completion hooks. Machines are plain tables — `usagi.dump` prints
+them and they satisfy the save-shape rules — advanced in *game time* by the
+engine's seam right after `tween` (same scaled `dt`, so animations follow
+slow-mo and freeze under hitstop), or advanced by hand per machine.
+
+```lua
+State.player_anim = anim.new_machine({
+  idle = { frames = { 1, 2, 3, 4 }, fps = 6, loop = true },
+  walk = { frames = { 10, 11, 12, 11 }, fps = 10, loop = true },
+  boom = { frames = { 20, 21, 22 }, fps = 14, loop = false,
+           on_complete = "despawn" },   -- State key, not a closure
+})
+anim.auto(State.player_anim)            -- optional: the seam ticks it
+anim.play(State.player_anim, "walk")    -- (re)start at frame 1
+anim.update(State.player_anim, dt)      -- advance manually instead
+gfx.spr(anim.frame(State.player_anim), x, y)
+anim.done(State.player_anim)            -- true after a non-looping clip ends
+anim.halt(State.player_anim)            -- stop seam ticking
+```
+
+- **`anim.new_machine(defs)`** builds the machine. Clips need `frames` (a
+  dense array of `gfx.spr` indices) and `fps` (> 0); `loop` defaults to
+  false; `on_complete` is a STRING KEY resolved against the machine's owner
+  table at fire time — reload-safe and dump-friendly. A missing key errors
+  naming it.
+- **`anim.play(m, name, owner?)`** starts (or restarts) a clip at its first
+  frame and clears `done`. `owner` (typically your `State`) is where
+  `on_complete` keys resolve; it sticks on the machine for later plays.
+- **`anim.auto(m)` / `anim.halt(m)`** register / unregister the machine with
+  the seam. The registry holds weak references: machines dropped from game
+  state stop being ticked without an explicit `halt`. `auto` is idempotent.
+- **`anim.update(m, dt)`** advances manually — both patterns work side by
+  side (see `examples/sprites/anim/`). `anim.frame(m)` returns the current
+  `gfx.spr` index (nil when nothing plays; a finished one-shot holds its
+  last index). Restart only when the clip actually changes — calling
+  `play` every frame would freeze the cycle at frame 1.
+- Machines live in game state, so playback position survives live reload;
+  F5 resets everything.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `anim.*` | yes | yes | yes | yes | yes |
 
 ### Shaders (Advanced)
 

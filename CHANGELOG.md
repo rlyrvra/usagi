@@ -32,6 +32,19 @@ Features:
   an android probe row, and headless coverage (`core/api/tests/tween.rs`:
   landing exactness, mid-flight ease values, last-wins field takeover,
   on_done ordering, call-time ease validation, reload survival).
+- `anim.*` — sprite-clip machines on the same seam (ticks after tween).
+  `anim.new_machine(defs)` builds plain-table machines (dumpable, no
+  closures) from `{ frames, fps, loop, on_complete }` clips;
+  `anim.play(m, name, owner?)` restarts at frame 1 and stores the owner
+  table `on_complete` string keys resolve against at fire time (missing
+  keys error naming them); `anim.auto(m)` / `anim.halt(m)` register /
+  unregister with the seam (weak registry, idempotent); `anim.update(m, dt)`
+  advances manually; `anim.frame(m)` / `anim.done(m)` read state. Ships
+  with `meta/anim.lua`, a loveify shim stub, `examples/sprites/anim/`
+  (4-direction walker + one-shot explosion with a generated teach sheet),
+  an android probe row, and headless coverage (`core/api/tests/anim.rs`:
+  fps mapping, loop vs one-shot, on_complete key resolution, auto/manual
+  side by side, weak registry, dumpability, reload survival).
 
 ## v2.4.1 - December 19, 2026
 
