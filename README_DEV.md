@@ -166,6 +166,25 @@ cap.
 ### Recolor Cache
 `*_swapped` draws parse `{[from]=to}` swap tables, resolve source pixels to target palette slots, and upload to GPU textures keyed by `(kind, source id, swaps hash)`. Returns non-owning `WeakTexture2D` views. Must be drawn within the same frame; `tick`/`clear` run at frame start and can evict entries.
 
+### Subsystem Tick Seam (`__usagi_tick`)
+
+Engine-shipped Pure-Lua subsystems (`timer`, later `tween`/`anim`) tick
+without the game pumping them. `runtime/tick.lua` installs the dispatcher as
+the `__usagi_tick` global (underscore: not game-facing); `setup_api` wires it
+right after `util` and then each subsystem module, whose eval-time tail
+appends `{ name, fn }` to `__usagi_tick.order` — wiring order is tick order,
+and runtime files never re-run on live reload so entries never duplicate. The
+session caches the `run` function per VM (`Session::tick_run`, refreshed on
+the F5 VM swap beside `_update`/`_draw`) and calls it inside the hitstop gate
+immediately before `run_update` with the same scaled dt — errors surface
+through `record_err` exactly like an `_update` error. When `config.fixed_update`
+is set the same seam is invoked once per fixed step instead (see the
+Fixed Stepper note and docs/0003 P2.11); the contract never changes, only the
+cadence. Subsystems are documented for games in README (each ships meta stubs,
+a loveify shim entry — stub per the no-op policy — an example, and an android
+probe row); the seam itself is absent from cheatsheet and meta stubs on
+purpose.
+
 ### Draw Buffers
 
 `core/api/gfx/buffer.rs` owns the highest-throughput sprite draw path: the engine holds a flat `f32` buffer, the game fills positions into it, and `gfx.sspr_batch_buf` / `gfx.img_sspr_batch_buf` emit one draw call from it. The API surface is identical on both backends; the fill mechanism is the per-backend internal, and it lives here, not in game code:

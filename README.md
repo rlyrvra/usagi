@@ -520,6 +520,16 @@ effect.flash(time, color)
 effect.slow_mo(time, scale)
 effect.stop() -- stop all running effects
 
+-- Timer -- callbacks on the engine's frame loop (game time)
+
+timer.after(sec, fn) -- once, sec game-seconds from now; returns id
+timer.after_frames(n, fn) -- once, after n frames (or fixed steps); returns id
+timer.every(sec, fn, opts?) -- repeats; opts = { count = n, immediate = true }
+timer.cancel(id) -- nil-safe, idempotent, legal inside callbacks
+timer.clear() -- drop every pending timer
+timer.pause_all() / timer.resume_all() -- game-level gating
+timer.count() -- pending count (debug)
+
 -- Util -- math
 
 util.clamp(v, lo, hi)
@@ -1656,6 +1666,50 @@ parameter, the latest call wins. Spam-calling is safe.
 **Pause.** When the engine pause overlay is open, effect timers don't tick and
 shake is suppressed under the "PAUSED" view, so nothing decays or rattles while
 the game is held.
+
+### Timer: Callbacks on the Engine's Frame Loop
+
+`timer.*` schedules Lua callbacks in *game time* — the engine pumps the
+scheduler before `_update` each frame with the same scaled `dt` your game
+receives, so timers slow down under `effect.slow_mo` and freeze under
+`effect.hitstop` and the pause menu, exactly like your `_update` code. No
+accumulator bookkeeping, no per-game pump call.
+
+```lua
+local id = timer.after(2.0, function()
+  State.boss_phase = 2
+end)
+timer.every(0.5, function() spawn_wave() end, { count = 4 })  -- 4 waves, then removes itself
+timer.every(1.0, function() blink = not blink end, { immediate = true })
+timer.cancel(id)                                              -- nil-safe, idempotent
+```
+
+- **`timer.after(sec, fn)`** fires `fn` once, `sec` game-seconds from now.
+  `sec = 0` fires on the next tick. Returns the timer id.
+- **`timer.after_frames(n, fn)`** fires once after `n` engine ticks — frames,
+  or fixed steps when `fixed_update` is configured (see "Fixed timestep").
+- **`timer.every(sec, fn, opts?)`** repeats every `sec` seconds. `opts.count`
+  stops after n fires (the timer removes itself); `opts.immediate` also fires
+  once right now, at registration (not counted against `count`). `sec` must
+  be > 0.
+- **`timer.cancel(id)`** cancels a pending timer — nil-safe and idempotent,
+  legal from inside any callback, including the cancelled timer's own.
+- **`timer.clear()`** drops every pending timer.
+- **`timer.pause_all()` / `timer.resume_all()`** gate firing for game-level
+  pauses (cutscene hold, shop screen). Timers registered while paused are not
+  paused. Engine-level pauses (pause menu, hitstop) already freeze the
+  scheduler — this is for your own gating.
+- **`timer.count()`** returns the pending count (debug/testing aid).
+
+**Live reload.** Pending timers survive a save (the scheduler keeps its state
+across reloads); callbacks may go stale — they close over the chunk that
+registered them. Re-register per-session timers in `_init` (it runs on boot
+and F5 only) and keep cross-frame flags in a `State` global. F5 resets
+everything.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `timer.*` | yes | yes | yes | yes | yes |
 
 ### Shaders (Advanced)
 

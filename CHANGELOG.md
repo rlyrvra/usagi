@@ -3,6 +3,26 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v2.5.0 - Unreleased
+
+Features:
+- `timer.*` — callback scheduling in game time, shipped as the first
+  engine-shipped Lua subsystem. `timer.after(sec, fn)` fires once after sec
+  game-seconds; `timer.after_frames(n, fn)` counts engine ticks; `timer.every(sec,
+  fn, opts?)` repeats with optional `{ count = n, immediate = true }`;
+  `timer.cancel(id)` / `timer.clear()` / `timer.pause_all()` / `timer.resume_all()` /
+  `timer.count()` manage the queue. Tickers run through the new internal
+  subsystem seam (`__usagi_tick`) immediately before `_update` with the same
+  scaled dt, so timers slow down under `effect.slow_mo` and freeze under
+  hitstop and the pause menu like game code does; errors surface through the
+  same overlay/log path as an `_update` error. Pending timers survive live
+  reload (module identity); F5 resets them with the VM. Ships with
+  `meta/timer.lua`, a loveify shim stub (documented no-op per policy),
+  `examples/systems/timer/`, two android probe rows, and headless coverage
+  (`core/api/tests/timer.rs`: fire frames, count-limited repeats, cancel/clear
+  from callbacks, pause gating, chained zero-second deferral, reload
+  survival, seam single-registration).
+
 ## v2.4.1 - December 19, 2026
 
 Fixes:

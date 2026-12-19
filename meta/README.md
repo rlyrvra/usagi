@@ -17,6 +17,7 @@ The API is split one file per domain:
 | `sfx.lua`     | v1.0    | `sfx` sound-effect playback                           |
 | `music.lua`   | v1.0    | `music` track playback and modulation                 |
 | `effect.lua`  | v1.0    | `effect` juice (hitstop, shake, flash, slow-mo)        |
+| `timer.lua`   | v1.0    | `timer` scheduled callbacks on the engine frame loop   |
 | `util.lua`    | v1.0    | `util` math/geometry helpers and `util.ease` easings   |
 
 The repo's `.luarc.json` points the LSP at this folder via

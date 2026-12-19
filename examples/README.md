@@ -99,6 +99,7 @@ First hour: read top to bottom.
 | `level_from_json/` | Loading tile grids from JSON; dev/bundle read parity | `usagi.read_json` | easy |
 | `scene_switching/` | Scene tables with `init`/`update`/`draw`/`close` | `require`, structure | easy |
 | `live_reload_demo/` | The reload seam end to end: module identity, rewired closures, what survives a save | `require`, reload rules | medium |
+| `timer/` | The timer subsystem: one-shots, frame counters, count-limited repeats, pause gating, slow-mo coupling | `timer.after`, `timer.every` | easy |
 
 ## gpu
 
