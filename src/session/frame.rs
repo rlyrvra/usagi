@@ -29,6 +29,7 @@
 
 use super::Session;
 use super::helpers::{begin_rt_blend, end_rt_blend};
+use crate::core::effect::TransitionOverlay;
 use crate::core::input;
 use crate::core::lua::record_err;
 use crate::core::palette::color;
@@ -312,6 +313,11 @@ impl Session {
     fn run_draw(&mut self, dt: f32, fps: u32) {
         let flash_overlay = self.effects.borrow().flash_overlay();
         let res = self.config.resolution;
+        // The transition overlay is pre-computed under the same borrow as
+        // the flash (one read of the effect state per frame); drawn after
+        // `_draw`'s flash below, in game pixels, on the RT — captures and
+        // the post shader see it, shake does not move it.
+        let transition_overlay = self.effects.borrow().transition_overlay(res.w, res.h);
         let Self {
             rl,
             thread,
@@ -336,6 +342,42 @@ impl Session {
             let mut c = color(idx);
             c.a = alpha;
             d_rt.draw_rectangle(0, 0, res.w as i32, res.h as i32, c);
+        }
+        if let Some(overlay) = transition_overlay {
+            match overlay {
+                TransitionOverlay::Fade { color_index, alpha } => {
+                    let mut c = color(color_index);
+                    c.a = alpha;
+                    d_rt.draw_rectangle(0, 0, res.w as i32, res.h as i32, c);
+                }
+                TransitionOverlay::Wipe { color_index, rect } => {
+                    let mut c = color(color_index);
+                    c.a = 255;
+                    d_rt.draw_rectangle(
+                        rect.0.round() as i32,
+                        rect.1.round() as i32,
+                        rect.2.round() as i32,
+                        rect.3.round() as i32,
+                        c,
+                    );
+                }
+                TransitionOverlay::Iris {
+                    color_index,
+                    center,
+                    inner_r,
+                } => {
+                    let c = color(color_index);
+                    d_rt.draw_ring(
+                        Vector2::new(center.0, center.1),
+                        inner_r,
+                        4096.0,
+                        0.0,
+                        360.0,
+                        72,
+                        c,
+                    );
+                }
+            }
         }
         if *show_fps {
             d_rt.draw_text_ex(
