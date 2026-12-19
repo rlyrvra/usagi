@@ -1,0 +1,12 @@
+{
+  "levels": [
+    { "name": "atrium", "width": 40, "height": 24, "spawn": [3, 3] },
+    { "name": "halls", "width": 64, "height": 40, "spawn": [1, 1] },
+    { "name": "vault", "width": 32, "height": 32, "spawn": [16, 16] },
+    { "name": "garden", "width": 48, "height": 48, "spawn": [6, 40] },
+    { "name": "rooftops", "width": 72, "height": 24, "spawn": [2, 2] },
+    { "name": "undercroft", "width": 30, "height": 90, "spawn": [15, 1] },
+    { "name": "belltower", "width": 20, "height": 120, "spawn": [10, 118] },
+    { "name": "archive", "width": 56, "height": 28, "spawn": [4, 4] }
+  ]
+}
