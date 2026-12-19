@@ -129,9 +129,8 @@ fn multi_field_one_call() {
     let alpha: f64 = p.get("alpha").unwrap();
     assert!((y - 40.0).abs() < 1e-9, "y = {y}");
     assert!((alpha - 1.0).abs() < 1e-9, "alpha = {alpha}");
-    assert_eq!(
+    assert!(
         state.get::<bool>("done").unwrap(),
-        true,
         "on_done fired once"
     );
 }
