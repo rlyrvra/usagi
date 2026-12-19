@@ -2313,7 +2313,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     "gfx.gpu_points_draw: count must be a finite number >= 0, got {count}"
                 )));
             }
-            if !size.is_finite() || size < 0.0 || size > 1e9 {
+            if !size.is_finite() || !(0.0..=1e9).contains(&size) {
                 return Err(mlua::Error::external(format!(
                     "gfx.gpu_points_draw: size must be a finite number in 0..1e9, got {size}"
                 )));
