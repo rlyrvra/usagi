@@ -1,7 +1,9 @@
-# IMPLEMENTATION_PLAN.md — Engine Implementation Plans for `0002-future-features.md`
+# Implementation Plan — Engine Implementation Plans for `0002-future-features.md`
+
+Status: Active - Devs, Maintainers. Last reviewed: v2.4.1
 
 Base: `rlyrvra/usagi@feature` = v2.4.1 (`8b13816`), `rlyrvra/sola-raylib@main` = `f503547`.
-Read with `FUTURE_FEATURES.md` (what and why) and `WORKFLOW_STANDARDS.md` (the
+Read with `0002-future-features.md` (what and why) and `0001-workflow-standards.md` (the
 gates every step below must pass). File paths are real paths in the current
 tree; line references were verified against the base commit.
 
@@ -58,7 +60,7 @@ return timer
 6. Cheatsheet row in `README.md` (`### Cheatsheet` block) + one-screen user
    section + CHANGELOG entry — the standing checklist from
    `DEVELOPING.md "Adding New Functions and Constants"`, extended by
-   `WORKFLOW_STANDARDS.md`.
+   `0001-workflow-standards.md`.
 
 ### G2. The auto-tick seam (the only shared engine change in Phase 1)
 
@@ -715,7 +717,7 @@ every platform including GLES2/WebGL2 — no caps interaction); rect clamped to
 the RT; auto-clear at frame end like the rest of the RT state; the nesting
 error names the rule instead of silently mis-clipping. Deliberately ships
 early in Phase 2 (before camera/audio per the rollout order in
-`FUTURE_FEATURES.md`) because it is the cheapest unblock for minimaps and
+`0002-future-features.md`) because it is the cheapest unblock for minimaps and
 dialog panels, and the camera example's minimap panel uses it.
 
 Tests: clipped vs unclipped raster probe; clamp at RT edge; nesting error;
@@ -724,7 +726,7 @@ cleared across frames.
 ### P2.11 `config.fixed_update` — engine diff (Engine, M)
 
 **Ships early in Phase 2** — 3rd in the rollout order from
-`FUTURE_FEATURES.md` (after P2.3 `input.rumble` and P2.10 `gfx.clip`, before
+`0002-future-features.md` (after P2.3 `input.rumble` and P2.10 `gfx.clip`, before
 P2.1 `camera`), so `physics` (P2.5) rides it when set and the flagship camera
 lands on a stable loop contract. Placed here rather than near P2.1 so the
 existing Phase-2 numbering stays stable.
@@ -800,7 +802,7 @@ Locked decisions:
   real `dt`). Stepped delays use `timer`. Doc-level rule, not a code change.
 - **`config.fixed_update` is a loop-contract knob, not a subsystem gate** — no
   `enable_subsystems` table, no subsystem availability changes; Principle 2 in
-  `FUTURE_FEATURES.md` survives (it was amended to say so).
+  `0002-future-features.md` survives (it was amended to say so).
 - **Field is read per VM** (cached like `_update`; refreshed on reload
   alongside the `_update`/`_draw` refetch at `reload.rs:74-75`). Changing it
   at runtime takes effect next frame — documented as "set once in `_init`"
@@ -938,4 +940,4 @@ profiler, targets, chains) add the engine commit first, with the invariant
 checklist §G4 reviewed in the series cover letter. No series mixes two
 features. Every series ends with: `just ok` green both flavors, `just
 examples` green, the feature's smoke env green, and the meta/cheatsheet
-diff present — WORKFLOW_STANDARDS.md is the checklist, not this section.
+diff present — 0001-workflow-standards.md is the checklist, not this section.

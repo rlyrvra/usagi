@@ -40,10 +40,10 @@ for, and it composes with the rest of the family: the reaction state can
 drive `gpu_points_draw` particles, and the post shader runs on top of the
 result.
 
-## What becomes POSSIBLE once the GPU_IMPROVEMENTS.md plans land
+## What becomes POSSIBLE once the GPU improvement plans land
 
 The demo is deliberately only built from what v2.3.0 ships. The plans in
-`GPU_IMPROVEMENTS.md` (the fork's roadmap for the GPU surface) unlock
+`docs/0100-gpu-improvements.md` (the fork's roadmap for the GPU surface) unlock
 the next tiers:
 
 - **Screen-bound compute post-processing** (`bind the render target` plan):

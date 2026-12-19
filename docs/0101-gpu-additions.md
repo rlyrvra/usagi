@@ -1,5 +1,7 @@
 # GPU Additions — What To Add To Push The GPU (Verdicts)
 
+Status: Finished (record only) - Maintainers. Last reviewed: v2.3.0
+
 Answers the "what to add to push the GPU" list and the follow-up question
 "should we add the other CPU equivalent APIs?". Base: v2.3.0 (`09dd428`).
 Companion docs: `0100-gpu-improvements.md` (platform plans, the two claim
@@ -20,7 +22,7 @@ verifications), `0102-wgpu-feasibility.md` (WebGPU feasibility).
 | 1. Real shadows from compute (occluder edges -> shadow quads via `gpu_tris_fill_draw`) | **EXAMPLE, not engine code** | Every piece exists: the compute surface, SSBOs, and `gfx.gpu_tris_fill_draw`. The work is a shader + an example. Fold it into a follow-up demo (candidate: the HD-2D scene) once P1/P2 land, so the same example runs on Android. |
 | 2. Compute lightmap (hundreds of lights through a wall grid, written to an image) | **EXAMPLE, not engine code** | `image_bind` + `compute_dispatch` + `gfx.img` is exactly the petri demo's present path, already proven end to end on llvmpipe. The six-light cap is a limit of the POST-SHADER example, not of the engine — the lightmap recipe sidesteps it without touching the API. |
 | 3. Particles that react to the scene (solid-tile grid in an SSBO) | **EXAMPLE, not engine code** | `ssbo_write` once + the sim reading the grid — pure content work. |
-| 4. Huge sprite fields (`gpu_sspr_draw`) | **ALREADY SHIPPED** | The API exists and is smoke-covered by the bunnymark. The real upgrade is per-instance data (rotation/scale/tint/alpha columns) — that is `GPU_IMPROVEMENTS.md` P4. |
+| 4. Huge sprite fields (`gpu_sspr_draw`) | **ALREADY SHIPPED** | The API exists and is smoke-covered by the bunnymark. The real upgrade is per-instance data (rotation/scale/tint/alpha columns) — that is `0100-gpu-improvements.md` P4. |
 | 5. Heavier simulations (fluid, sand, boids, n-body with workgroup shared memory) | **EXAMPLE, not engine code** | The petri dish is the first entry in this tier (emergent chemistry at ~920k cell-updates/frame). Shared-memory tiling and bitonic sorts are shader-level techniques; the API already admits them. |
 
 ## Why no engine code was needed
@@ -44,7 +46,7 @@ One addition shipped this round, found by building the crazy demo:
   uniform and the likely fix. Two `glGetError` calls per uniform set, no
   hot-path cost elsewhere.
 
-The rest of the engine-level queue lives in `GPU_IMPROVEMENTS.md` (P1-P6),
+The rest of the engine-level queue lives in `0100-gpu-improvements.md` (P1-P6),
 risk-classified, with P3 (queried capability limits) the next low-risk
 step.
 

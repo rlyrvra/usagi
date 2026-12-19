@@ -1,8 +1,15 @@
-# DOCUMENTATION_MAP.md — docs/ Organization, Naming, and Lifecycle
+# Documentation Map — docs/ Organization, Naming, and Lifecycle
+
+Status: Semi-Active - Maintainers. Last reviewed: v2.4.1
 
 Base: `rlyrvra/usagi@feature` = v2.4.1 (`8b13816`). Verified current state at
 that commit; the migration below is written as commands so it is reviewable
 and reversible.
+
+Migration status: executed. The `docs/` move landed in `e9646cc` (0001-0005
+created, the three GPU docs renumbered in), the examples counterpart
+(`0004` section 3) landed in `11210b0` and the index/references commit that
+follows it. What remains here is the scheme and the rules going forward.
 
 ## Contents
 
@@ -23,7 +30,7 @@ Verified inventory at the base commit:
 | Location | Files | Status |
 | --- | --- | --- |
 | Root (keep) | `README.md` (2321 lines), `README_DEV.md`, `DEVELOPING.md`, `ANDROID.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `THIRD_PARTY_LICENSES.md`, `UNLICENSE` | Correct at root |
-| Root (misplaced) | `WGPU_USAGI_ENGINE.md`, `GPU_ADDITIONS.md`, `GPU_IMPROVEMENTS.md` | Deep-dive planning docs with no home; they crowd the root and are invisible next to the entry-point docs |
+| Root (misplaced) | `0102-wgpu-feasibility.md`, `0101-gpu-additions.md`, `0100-gpu-improvements.md` | Deep-dive planning docs with no home; they crowd the root and are invisible next to the entry-point docs |
 | `docs/` | **does not exist** | — |
 | `book/` | mdBook (upstream tutorials + 17 recipes) | Separate artifact, deployed to book.usagiengine.com; stays as is |
 | `website/`, `templates/`, `about.md.hbs` | site + license tooling | Out of scope |
@@ -33,14 +40,14 @@ Problems this fixes:
 1. **Root clutter vs. entry points.** The root should answer "start here" —
    user docs, dev docs, build guide, Android. Planning/verdict documents are
    neither and mix into the shelf.
-2. **No place for future docs.** `FUTURE_FEATURES.md`, `IMPLEMENTATION.md`,
+2. **No place for future docs.** `0002-future-features.md`, `0003-implementation-plan.md`,
    workflow and repo-health docs have no natural home; without one they pile
    onto the root (the exact failure mode already visible).
 3. **No index, no lifecycle.** A stray non-version heading already sits in
    `CHANGELOG.md` (line 212, `## Image binding (your followup 2, answered)`)
    — a symptom of "no schema anywhere". Docs get written, never retired.
 4. **Rules exist but are not codified centrally.** The good rules (TOC,
-   no-emoji, one-home-per-fact) live only in `GPU_IMPROVEMENTS.md`'s
+   no-emoji, one-home-per-fact) live only in `0100-gpu-improvements.md`'s
    guardrails section. They belong in one place with a name.
 
 ## The proposal
@@ -95,9 +102,9 @@ docs/
   0003-implementation-plan.md    
   0004-repository-health.md      
   0005-documentation-map.md      
-  0100-gpu-improvements.md       # = GPU_IMPROVEMENTS.md (moved)
-  0101-gpu-additions.md          # = GPU_ADDITIONS.md (moved)
-  0102-wgpu-feasibility.md       # = WGPU_USAGI_ENGINE.md (moved)
+  0100-gpu-improvements.md       # = 0100-gpu-improvements.md (moved)
+  0101-gpu-additions.md          # = 0101-gpu-additions.md (moved)
+  0102-wgpu-feasibility.md       # = 0102-wgpu-feasibility.md (moved)
   (9000+ decisions as they arise)
 ```
 
@@ -134,7 +141,7 @@ These already governed the GPU docs; now they have one home:
    between files (a summary + link is allowed; duplication is not).
 4. **Tables over prose** for verdicts, matrices, and checklists; prose for
    reasoning. Every claim that was verified says what it was verified
-   against (commit, file, line) — the house style of `GPU_IMPROVEMENTS.md`.
+   against (commit, file, line) — the house style of `0100-gpu-improvements.md`.
 5. **Base header.** Every planning doc opens with the base commit it was
    written against (`Base: rlyrvra/usagi@feature = vX.Y.Z (sha)`), so a
    reader knows its shelf life.

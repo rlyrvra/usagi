@@ -1,10 +1,12 @@
-# REPOSITORY_HEALTH.md — Repository Health, Maintenance, and Scaling
+# Repository Health — Maintenance and Scaling
+
+Status: Active - Devs, Maintainers. Last reviewed: v2.4.1
 
 Base: `rlyrvra/usagi@feature` = v2.4.1 (`8b13816`). Opinionated, verified
 against the current tree, ordered by leverage: each section states what to
 change, why it pays off as the feature count grows, and the first concrete
-step. Companion to `DOCUMENTATION_MAINTENANCE.md` (docs layout) and
-`WORKFLOW_STANDARDS.md` (the pipeline this whole list supports).
+step. Companion to `0005-documentation-map.md` (docs layout) and
+`0001-workflow-standards.md` (the pipeline this whole list supports).
 
 ## Contents
 
@@ -43,10 +45,10 @@ Suggestion: make `meta/` the single source of truth and add two cheap checks:
    which is currently caught only by the 6-file checklist being followed
    perfectly, every time, by every contributor.
 2. **Extend the android probe on every feature** (already the rule in
-   `WORKFLOW_STANDARDS.md`): `examples/android/main.lua` becomes the on-device
+   `0001-workflow-standards.md`): `examples/android/main.lua` becomes the on-device
    conformance suite; new subsystems add one pcall row each.
 
-Payoff: as the API grows by ~20 functions across `FUTURE_FEATURES.md`, the
+Payoff: as the API grows by ~20 functions across `0002-future-features.md`, the
 contract stays provably in sync instead of carefully maintained. Effort: a
 day for the script, one CI line.
 
@@ -72,7 +74,7 @@ examples:
         export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         Xvfb :99 &
         just examples
-    - run: USAGI_GPU_SMOKE=1 ./target/debug/usagi run examples/gpu_particles
+    - run: USAGI_GPU_SMOKE=1 ./target/debug/usagi run examples/gpu/gpu_particles
 ```
 
 `just examples` boots all 40 examples (fail-fast catches broken examples at
@@ -176,7 +178,7 @@ target** (GL-free build), **smoke**, **dev/release build**, **game_id**,
 **bus** (once audio lands).
 
 Suggestion: `docs/0010-glossary.md` (or a README_DEV appendix) + one rule in
-`WORKFLOW_STANDARDS.md` step 5: new terms are added there on the same commit
+`0001-workflow-standards.md` step 5: new terms are added there on the same commit
 that introduces them. Payoff: docs, patches, and reviews stop re-litigating
 words ("rewire" vs "merge" vs "re-run" describe three different steps today).
 
@@ -188,9 +190,9 @@ immediate-mode renderer (no draw list), the 11-action input bitmask, module
 identity across reloads, panic=unwind on Windows, the vendored LuaJIT. Each
 is one `docs/90NN-*.md` page: context, choice, why, what would change our
 mind. The first four are already half-written inside
-`GPU_IMPROVEMENTS.md`/`README_DEV.md` — recording them costs an hour each
+`0100-gpu-improvements.md`/`README_DEV.md` — recording them costs an hour each
 and prevents the next contributor from re-proposing a draw list (a recurring
-temptation, see `FUTURE_FEATURES.md` rejected alternatives).
+temptation, see `0002-future-features.md` rejected alternatives).
 
 ## 7. Declare API stability tiers and a deprecation policy
 
@@ -200,7 +202,7 @@ need to know what they can rely on:
 | Tier | Meaning | Where used |
 | --- | --- | --- |
 | **Stable** | Breaking only at a major version, with a migration note | Everything in the README cheatsheet today |
-| **Beta** | Additive; signatures may gain optional args; a version of soak before Stable | New subsystems from `FUTURE_FEATURES.md` in their first release |
+| **Beta** | Additive; signatures may gain optional args; a version of soak before Stable | New subsystems from `0002-future-features.md` in their first release |
 | **Internal** | Not for games; may change any release | `__usagi_tick`, registry internals |
 
 Mechanics: tier marked in the meta stub header (`---@stability stable`) and
@@ -208,7 +210,7 @@ in the README section; **deprecation = doc + stub comment + one release of
 console warning** (the `_config()` deprecation is the precedent — it is
 annotated, warned at resolve time, and still works). Rule of thumb recorded
 in one place: optional trailing args are the only allowed signature change
-(the save-slots design in `IMPLEMENTATION.md` follows it deliberately).
+(the save-slots design in `0003-implementation-plan.md` follows it deliberately).
 
 ## 8. Publish a module ownership map
 
@@ -235,7 +237,7 @@ with humans still first-class:
 1. **Stable paths.** Root docs, `meta/`, `runtime/`, `examples/<category>/`,
    `docs/NNNN-` — paths that scripts can hardcode because they are promised
    not to shuffle (enforced by the policies in sections 3 and
-   DOCUMENTATION_MAINTENANCE).
+   0005-documentation-map.md).
 2. **One grep away.** Every API function is findable by grepping its stub
    (`function gfx.sspr_batch`) — keep the stub signature line the canonical
    spelling so codegen/`api-check` can parse them mechanically.
@@ -243,7 +245,7 @@ with humans still first-class:
    already carry versions and doc comments — that is the right home for
    stability tiers too (section 7). Avoid a parallel config until a tool
    demands it.
-4. **Checklist-shaped rules.** `WORKFLOW_STANDARDS.md`'s pre-ship checklist is
+4. **Checklist-shaped rules.** `0001-workflow-standards.md`'s pre-ship checklist is
    deliberately tickable; new rules join it as checklist items, not prose —
    the same style a contributor or an assistant can both execute verbatim.
 5. **Prove-by-command.** Review culture already expects pasted command output;
@@ -260,7 +262,7 @@ Ranked by effort-to-payoff:
 2. CI `examples` job with llvmpipe (section 2) — one afternoon, makes the
    smoke discipline a machine gate.
 3. `docs/` migration + examples restructure (sections 3 and
-   DOCUMENTATION_MAINTENANCE) — one commit each, mostly `git mv`.
+   0005-documentation-map.md) — one commit each, mostly `git mv`.
 4. CHANGELOG canonization + stray-heading fix (section 4) — thirty minutes.
 5. Glossary + first four decision records (sections 5–6) — two hours total,
    using content that already exists in README_DEV and the GPU docs.

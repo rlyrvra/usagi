@@ -1,4 +1,6 @@
-# GPU_IMPROVEMENTS.md — Maximal Platform Compatibility Plan
+# GPU Improvements — Maximal Platform Compatibility Plan
+
+Status: Semi-Active - Maintainers. Last reviewed: v2.4.1
 
 Scope: the GPU surface (`gfx.gpu_caps`, the compute API, the SSBO batch
 draw family, image binding) and what it takes to push it onto every
@@ -232,7 +234,7 @@ switch splits the batch; the API is per-BATCH by design).
 
 ### P6. WebGPU (wgpu / raygpu) [HIGH]
 
-Covered in its own doc: `WGPU_USAGI_ENGINE.md` (feasibility, the raygpu
+Covered in its own doc: `0102-wgpu-feasibility.md` (feasibility, the raygpu
 evaluation, phased plan, and the triggers for actually doing it). Summary:
 strategically attractive (compute on macOS and web), realistically a
 second-backend project gated on raygpu/wgpu maturity — not this round.

@@ -1,4 +1,4 @@
-# WORKFLOW_STANDARDS.md
+# Workflow Standards
 
 *(Codified workflow standards; companion to `DEVELOPING.md`, which owns the build/test/release mechanics. 
 This file owns the order of operations and the easily-missed items. Written to be
@@ -36,9 +36,9 @@ Before writing any code:
 1. **Grep the API first.** The engine has shipped more than people remember.
    Check, in this order: `meta/*.lua` (the API contract), the README
    cheatsheet, `runtime/*.lua` (pure-Lua helpers already embedded globally),
-   `examples/` (a pattern may already be demonstrated — `localization/`,
-   `scene_switching/`, `mouse_physics/`, `waypoint/` teach patterns that are
-   deliberately *not* engine APIs), and `src/core/api/` (registration site).
+   `examples/` (a pattern may already be demonstrated — `ui/localization/`,
+   `systems/scene_switching/`, `input/mouse_physics/`, `games/waypoint/` teach
+   patterns that are deliberately *not* engine APIs), and `src/core/api/` (registration site).
 2. **Classify before building.** Subsystem (new global) vs Extension
    (additive on an existing module) vs Pure Lua (`runtime/`) vs Engine
    (`src/core/`|`features/`) vs Deferred (needs evidence) vs Out of scope
@@ -71,7 +71,7 @@ code honor it:
 
 ## Step 3 — Lua code and examples
 
-1. **Every feature ships a runnable example** under `examples/<name>/`, added
+1. **Every feature ships a runnable example** under `examples/<category>/<name>/`, added
    to the `examples` recipe in the `justfile` in the same patch (`just
    examples` must stay green).
 2. **Example house rules** (what reviewers check first):
@@ -131,14 +131,14 @@ Constants"`, made explicit — **all six or the feature is not done**:
 | 2 | Architecture note (if engine-side) | `README_DEV.md` |
 | 3 | Meta stubs | `meta/<domain>.lua` |
 | 4 | CHANGELOG entry | `CHANGELOG.md` |
-| 5 | Loveify shim stub (no-op acceptable; note it) | `examples/loveify/usagi_shim.lua` |
-| 6 | Example exercising the feature | `examples/<name>/` + `justfile` |
+| 5 | Loveify shim stub (no-op acceptable; note it) | `examples/shims/loveify/usagi_shim.lua` |
+| 6 | Example exercising the feature | `examples/<category>/<name>/` + `justfile` |
 
 Plus: docs are `deno fmt`-formatted (not CI-enforced — run `just fmt`);
 TOC in any doc longer than a screen; no emoji; **one home per fact** (the
 user-facing answer lives in README; the deep dive lives in its own doc that
 README links once — never duplicate whole sections); when docs are
-reorganized, follow `DOCUMENTATION_MAINTENANCE.md`.
+reorganized, follow `0005-documentation-map.md`.
 
 ## The easily-missed list
 
@@ -177,7 +177,7 @@ How multi-round changes stay coherent:
    ones are treated as scope.
 6. **Disagreements get written down.** When a review round reverses a
    decision, the loser of the argument still gets a doc paragraph (the
-   recorded-rejection pattern from `FUTURE_FEATURES.md "Out of scope"`) so
+   recorded-rejection pattern from `0002-future-features.md "Out of scope"`) so
    the same debate is not re-held every quarter.
 
 ## The pre-ship checklist

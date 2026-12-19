@@ -1,9 +1,11 @@
-# FUTURE_FEATURES.md — Design Plan for Upcoming Subsystems
+# Future Features — Design Plan for Upcoming Subsystems
+
+Status: Active - Devs, Maintainers. Last reviewed: v2.4.1
 
 Base: `rlyrvra/usagi@feature` = v2.4.1 (`8b13816`), `rlyrvra/sola-raylib@main` = `f503547`.
-Companion docs: `IMPLEMENTATION.md` (per-feature code plans, files, tests),
-`WORKFLOW_STANDARDS.md` (the pipeline every feature follows). GPU-platform work
-keeps living in `GPU_IMPROVEMENTS.md` (P1–P6); this doc classifies and sequences
+Companion docs: `0003-implementation-plan.md` (per-feature code plans, files, tests),
+`0001-workflow-standards.md` (the pipeline every feature follows). GPU-platform work
+keeps living in `0100-gpu-improvements.md` (P1–P6); this doc classifies and sequences
 the gameplay/ergonomics surface and maps onto those plans where they meet.
 
 ## Contents
@@ -17,7 +19,7 @@ the gameplay/ergonomics surface and maps onto those plans where they meet.
 - [Additions beyond the suggestion list](#additions-beyond-the-suggestion-list)
 - [Out of scope, with reasons](#out-of-scope-with-reasons)
 - [Sequencing and dependencies](#sequencing-and-dependencies)
-- [Relationship to GPU_IMPROVEMENTS P1–P6](#relationship-to-gpu_improvements-p1p6)
+- [Relationship to 0100 P1-P6](#relationship-to-0100-p1-p6)
 
 ## How this document decides
 
@@ -35,7 +37,7 @@ Each feature is labeled by implementation layer — **Pure Lua** (a `runtime/*.l
 module, zero Rust surface, the cheapest to maintain), **Engine** (Rust surface in
 `src/core/` or `src/features/`), or **Hybrid** — plus effort (S < 2 days, M 2–5,
 L 5+) and risk (`[low]` additive, `[mid]` restructure, `[high]` can break stuff)
-using the same classes as `GPU_IMPROVEMENTS.md`.
+using the same classes as `0100-gpu-improvements.md`.
 
 Phases are risk-staged, not wish-lists:
 
@@ -56,7 +58,7 @@ that could stand in for it.
 | # | Suggestion | Verified state in repo | Verdict | Phase |
 | --- | --- | --- | --- | --- |
 | 1 | 2D camera API | Absent — no camera/transform state anywhere in the gfx path (`draw_context.rs`, `api/gfx/*`); shake is applied at blit only; `tiled/`, `ldtk/`, `hd2d_attempt/` hand-roll scroll | **Subsystem** `camera`, Hybrid | 2 (flagship) |
-| 2 | Render targets (`gfx.target`) | Absent — one fixed engine-owned RT; `GPU_IMPROVEMENTS.md` P2 plans internal RT ping-pong but no Lua surface | **Subsystem** `gfx.target_*`, Engine | 3 |
+| 2 | Render targets (`gfx.target`) | Absent — one fixed engine-owned RT; `0100-gpu-improvements.md` P2 plans internal RT ping-pong but no Lua surface | **Subsystem** `gfx.target_*`, Engine | 3 |
 | 3 | Multi-pass shader chains | Absent — exactly one post shader, one `begin_shader_mode` at blit (`frame.rs`) | **Extension** of shader system, Engine | 3 (after targets) |
 | 4 | Physics / collision response | Absent — `util.*_overlap` detect only; `mouse_physics/` hand-rolls a positional AABB solver | **Subsystem** `physics`, Pure Lua | 2 |
 | 5 | Spatial hash / quadtree | Absent | **Subsystem** `spatial`, Pure Lua | 1 (foundation for physics) |
@@ -129,7 +131,7 @@ simpler than Love2D because the subsystem is already wired.
    ten.
 8. **Every feature lands with the full kit.** Example under `examples/`,
    headless test, both-flavor gates, meta stub, loveify stub, README
-   cheatsheet, CHANGELOG — the checklist is `WORKFLOW_STANDARDS.md`, and no
+   cheatsheet, CHANGELOG — the checklist is `0001-workflow-standards.md`, and no
    feature is "done" with items unticked.
 
 ## Phase 1 — Foundation wins
@@ -711,7 +713,7 @@ debug view.
 
 Two items, both GPU: render targets and the shader chains that consume them.
 They depend on each other and on the internal RT groundwork from
-`GPU_IMPROVEMENTS.md` P2. All-platform note up front: render textures exist on
+`0100-gpu-improvements.md` P2. All-platform note up front: render textures exist on
 every backend the fork ships (GLES2/WebGL2 included) — **targets are not
 compute-gated**; only the P2 compute-post ping-pong stays `gl43`.
 
@@ -753,7 +755,7 @@ keeps the current uniform model (`shader_uniform` targets the active pass,
 indexed form `gfx.shader_uniform("crt", name, v)` added additively); `_es`
 variant resolution per pass unchanged. Costs one extra RT per pass — capped at
 4 passes with a clear error. The six-uniform light cap and bloom-4K costs
-already documented in `GPU_IMPROVEMENTS.md` apply verbatim.
+already documented in `0100-gpu-improvements.md` apply verbatim.
 
 Example: extends `examples/shader/` with a 3-pass chain scene.
 
@@ -806,7 +808,7 @@ nav → tile → rng → console → profiler → (batch_begin/end only on evide
 with the full kit; nothing ships from phase N+1 while phase N has an open
 regression.
 
-## Relationship to GPU_IMPROVEMENTS P1–P6
+## Relationship to 0100 P1-P6
 
 | This doc | GPU doc | Coupling |
 | --- | --- | --- |

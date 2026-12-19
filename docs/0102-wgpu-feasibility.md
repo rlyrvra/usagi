@@ -1,5 +1,7 @@
 # WebGPU For Usagi — Feasibility, Evaluation, Phased Plan
 
+Status: Finished (record only) - Maintainers. Last reviewed: v2.3.0
+
 The question: is a WebGPU path for usagi realistically possible, stable,
 and maintainable? Base: v2.3.0 (`09dd428`), sola-raylib `f503547`. Verdict
 up front, evaluation and the phased plan after, and the triggers that
@@ -27,7 +29,7 @@ But it is a second-renderer project behind a fork that today is entirely
 GL-shaped, and the candidate foundations are not yet stable enough to
 bet the engine's build matrix on. The plan below is written so that WHEN
 the triggers fire, the work starts from this document instead of from
-zero. See `GPU_IMPROVEMENTS.md` P1 first: Android GLES 3.1 compute
+zero. See `0100-gpu-improvements.md` P1 first: Android GLES 3.1 compute
 delivers compute-on-phones for a fraction of this cost.
 
 ## Why WebGPU matters to this engine
@@ -124,7 +126,7 @@ option (b) is a rewrite. Neither is a patch round.
 ## Phased plan
 
 - **Phase 0 (now):** GL 4.3 remains the compute story; Android ES 3.1
-  compute (`GPU_IMPROVEMENTS.md` P1) extends it to phones for ~a fork
+  compute (`0100-gpu-improvements.md` P1) extends it to phones for ~a fork
   patch's cost. Nothing WebGPU.
 - **Phase 1 (watch):** track raygpu releases (compute + texture interop +
   1.0), wgpu GL-interop stabilization, and WebGPU availability in iOS
