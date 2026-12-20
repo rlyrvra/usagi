@@ -1,0 +1,500 @@
+# Testing Checklists — Guarding Every Local Commit
+
+Status: Active — Maintainers + Tester. Written: v2.5.0
+Purpose: every commit in the local v2.5.0 series is tested by a human before
+it is treated as landed. Each feature section cites its contract in
+`0002-future-features.md` and its implementation record in
+`0003-implementation-plan.md`. A series is "tested" only when its sign-off
+row at the bottom of this doc is filled.
+
+## Contents
+
+- [How to use this doc](#how-to-use-this-doc)
+- [Gate commands (every series)](#gate-commands-every-series)
+- [Phase 0 — baseline docs and chores](#phase-0--baseline-docs-and-chores)
+- [Phase 1 — Foundation wins (0002)](#phase-1--foundation-wins-0002)
+- [Phase 2 — Engine-backed ergonomics (0002)](#phase-2--engine-backed-ergonomics-0002)
+- [Phase 3 — GPU depth (0002)](#phase-3--gpu-depth-0002)
+- [Docs sync and plans](#docs-sync-and-plans)
+- [Android probe sweep](#android-probe-sweep)
+- [Sign-off log](#sign-off-log)
+
+## How to use this doc
+
+1. Apply the patches in numbered order (`git am 00*.patch` — the numbers
+   match this doc's commit tables; the export is checked to apply on
+   `rlyrvra/usagi@feature` = `11210b0`).
+2. After each patch, the working tree must stay lint-clean
+   (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`).
+3. After a series (feat + test + docs commits), run the gate commands below,
+   then walk that feature's manual checklist.
+4. Fill the sign-off row only when headless AND manual steps pass. A failing
+   series blocks everything after it — the series are ordered by dependency.
+
+## Gate commands (every series)
+
+From `0001-workflow-standards.md` (the floor, not the ceiling):
+
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                                          # lua55 flavor (default)
+cargo test --no-default-features --features luajit  # luajit flavor
+```
+
+Manual runs use the examples sweep or a single example:
+
+```
+just example systems/camera    # one example
+just examples                  # the full sweep
+```
+
+## Phase 0 — baseline docs and chores
+
+| # | Commit | What |
+| --- | --- | --- |
+| 1 | d8168c0 | examples: category index, reference sweep, drop the root sprites.png |
+| 2 | 311ae4e | docs: status headers, kebab-case 0100, and a cross-link sweep |
+| 3 | d8c7563 | docs: glossary (0010) and the first decision records (9000-9002) |
+| 4 | 632bd53 | docs: CHANGELOG label discipline (0004 section 4) |
+| 5 | 5c09458 | chore: satisfy clippy::manual_range_contains |
+
+Checklist:
+
+- [ ] `examples/README.md` index renders one row per example and
+      `just examples` completes without a missing-file error.
+- [ ] `docs/README.md` links resolve (no dead anchors after the kebab-case
+      sweep); every doc has a status header.
+- [ ] `docs/0010-glossary.md` terms match README usage (spot-check three
+      terms you know).
+- [ ] CHANGELOG headings follow the label discipline from 0004 section 4.
+- [ ] Full gate green after the clippy chore (it touches code).
+
+Pass: gates green; no broken doc links; examples sweep runs.
+
+## Phase 1 — Foundation wins (0002)
+
+Cite: `0002-future-features.md`, section "Phase 1 — Foundation wins"
+(implementation records: 0003 P1.1-P1.9).
+
+### 1.1 Runtime tick seam + `timer` (P1.1, G2)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 6 | 8471895 | feat: runtime subsystem tick seam + timer |
+| 7 | b36823d | test: timer headless coverage + example + probe rows |
+| 8 | de99946 | docs: timer cheatsheet, guide, and changelog |
+
+Manual (`just example systems/timer`):
+
+- [ ] `timer.after` / `timer.every` fire on visual time (not raw frames).
+- [ ] `timer.pause_all()` freezes pending timers; `timer.resume_all()`
+      releases them; cancel-during-callback does not error.
+- [ ] `effect.slow_mo` halves the observed timer rate.
+
+Pass: both-flavor gates green; example behaves as above; reset (F5) clears
+pending timers.
+
+### 1.2 `tween` (P1.2)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 9 | e9140ae | feat: tween subsystem |
+| 10 | 8206fcb | style: cargo fmt for the new seam tests |
+| 11 | 99ef394 | test: tween headless coverage + example + probe row |
+| 12 | 769ed5b | docs: tween cheatsheet, guide, and changelog |
+| 13 | 4ae5e61 | style: bool_assert_comparison in the tween test |
+
+Manual (`just example systems/tween`):
+
+- [ ] Named eases (linear, quad-in/out, cubic, elastic spot-check) land on
+      the target exactly at duration.
+- [ ] Starting a second tween on the same property cancels the first
+      (last-wins) without error.
+- [ ] Unknown ease name errors with a clear message; active tween survives
+      live reload at its position.
+
+Pass: gates green; example matches; F5 clears tweens.
+
+### 1.3 `anim` (P1.3)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 14 | 04d36d1 | feat: anim subsystem |
+| 15 | e9f0cee | test: anim headless coverage + example + probe row |
+| 16 | bd4f8e1 | docs: anim cheatsheet, guide, and changelog |
+
+Manual (`just example sprites/anim`):
+
+- [ ] fps-to-frame mapping is stable across a fixed frame count.
+- [ ] `loop` loops; one-shot fires `on_complete` exactly once.
+- [ ] Key resolution picks the right sheet keys; reload preserves position.
+
+Pass: gates green; example matches; F5 resets anims.
+
+### 1.4 `spatial` (P1.4)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 17 | d61c5cf | feat: spatial subsystem |
+| 18 | bca8721 | test: spatial headless coverage + example + probe row |
+| 19 | 144425a | docs: spatial cheatsheet, guide, and changelog |
+
+Manual (`just example systems/spatial`):
+
+- [ ] Moving a body updates queries with no stale results.
+- [ ] A body spanning two cells appears once in a cross-border query (no
+      duplicates).
+- [ ] A few-thousand-body stress scene still queries interactively.
+
+Pass: gates green; example matches.
+
+### 1.5 `draw` queue (P1.5)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 20 | 6dcd2d2 | feat: draw subsystem - per-frame queue with layers, z, y-sort |
+| 21 | d9c3cff | test: draw headless coverage + example + probe row |
+
+Manual (`just example systems/draw_sort`):
+
+- [ ] Order is layer > z > y > insertion — build a scene that visually
+      proves each level of the sort.
+- [ ] Descriptors and direct calls produce identical pixels (the example's
+      parity toggle).
+- [ ] Queued draws outside `_draw` error with a clear message.
+
+Pass: gates green; example matches.
+
+### 1.6 `preload` (P1.6)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 22 | 4bb9cb0 | feat: preload subsystem |
+| 23 | e8ce5bc | test: preload headless coverage + example |
+
+Manual (`just example systems/preload`):
+
+- [ ] Progress goes 0 -> 1 one path per asserted frame; the bar renders.
+- [ ] `done` is true exactly when every path loaded; `step` after `done` is
+      a no-op; a missing path surfaces as a captured error, not a crash.
+
+Pass: gates green; example matches.
+
+### 1.7 `i18n` (P1.7)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 24 | 8d67536 | feat: i18n subsystem |
+| 25 | ad9c0c4 | test: i18n headless coverage + example |
+
+Manual (`just example ui/i18n`):
+
+- [ ] Locale switch re-renders strings; fallback chain fills missing keys.
+- [ ] Interpolation substitutes values; a missing key renders its key or the
+      configured fallback (not an error).
+- [ ] Editing a locale file triggers reload refresh (dev mode).
+
+Pass: gates green; example matches.
+
+### 1.8 Save slots (P1.8)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 26 | c7bfed4 | feat: save slots |
+| 27 | bfabc56 | feat: save slots surface - meta stub, shim, example, probe rows |
+| 28 | 7a0e52d | docs: save slots cheatsheet, guide, and changelog |
+
+Manual (`just example systems/save_slots`):
+
+- [ ] Round-trip: save to a named slot, quit, relaunch, load — state
+      matches.
+- [ ] The sanitizer rejects hostile payloads (the example's malicious-save
+      toggle) without corrupting the slot.
+- [ ] The v1-to-v2 migration helper upgrades a fixture save.
+- [ ] On web builds the key scheme is cfg-gated (only if you build web).
+
+Pass: gates green; example matches.
+
+### 1.9 `effect.transition` (P1.9)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 29 | 7bbbf90 | feat: effect.transition - scene switch cover |
+| 30 | db617de | feat: effect.transition surface - meta stub, shim, example, probe row |
+| 31 | b758910 | docs: effect.transition cheatsheet, guide, and changelog |
+
+Manual (`just example games/transition`):
+
+- [ ] Cover in -> switch -> cover out reads as one continuous wipe.
+- [ ] Skip/during-cover input behaves per the locked semantics (no
+      double-switch).
+- [ ] Works layered with the flash overlay without fighting it.
+
+Pass: gates green; example matches.
+
+## Phase 2 — Engine-backed ergonomics (0002)
+
+Cite: `0002-future-features.md`, section "Phase 2 — Engine-backed
+ergonomics" (implementation records: 0003 P2.1-P2.12).
+
+### 2.1 `input.rumble` (P2.3)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 32 | bd9c12f | feat: input.rumble + input.rumble_stop |
+
+Manual (`just example input/rumble`, gamepad plugged):
+
+- [ ] Weak/strong magnitudes clamp to 0..1; `rumble_stop` stops instantly.
+- [ ] With no pad connected the calls are silent no-ops (no error, no log
+      spam).
+
+Pass: gates green; no-op contract holds without a pad.
+
+### 2.2 `gfx.clip_begin` / `gfx.clip_end` (P2.10)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 33 | b9343b9 | feat: gfx.clip_begin / gfx.clip_end |
+
+Manual (`just example systems/clip`):
+
+- [ ] Clipped draws cut at the rect; nothing renders outside it.
+- [ ] Nested clips error; clip state is gone next frame (no leak after an
+      unbalanced call).
+- [ ] The camera example's minimap panel clips correctly (cross-feature
+      check).
+
+Pass: gates green; example matches.
+
+### 2.3 Restructure follow-through (0004 section 3)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 34 | c8c5ea4 | refactor: complete the restructure follow-through |
+
+Checklist:
+
+- [ ] Full gate green; `just examples` sweep unchanged in behavior.
+- [ ] No moved file left a stale reference (grep the moved module names).
+
+Pass: gates green; no dangling references.
+
+### 2.4 `config.fixed_update` (P2.11)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 35 | e6c1794 | feat: config.fixed_update - opt-in fixed timestep |
+
+Manual (`just example systems/fixed_step`):
+
+- [ ] With the config key unset, behavior is byte-identical to before
+      (existing games must not change) — compare against the pre-series
+      build if unsure.
+- [ ] With `config.fixed_update` set, the fixed tick fires at the configured
+      rate under fps stress (cap the fps and watch the accumulator catch up
+      without spiral).
+- [ ] Physics determinism: same inputs + same frame count = same positions
+      (the example's replay readout).
+
+Pass: gates green; default unchanged; opt-in deterministic.
+
+### 2.5 `camera` (P2.1 — the flagship)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 36 | 49a8db0 | feat: camera - world-to-screen view state |
+| 37 | a773a61 | test: camera headless coverage |
+| 38 | 56cb7ea | docs: camera cheatsheet, guide, and changelog |
+
+Manual (`just example systems/camera`):
+
+- [ ] Follow keeps the target inside the deadzone; lerp settles smoothly,
+      no visible stair-stepping at low speeds.
+- [ ] Bounds clamp at map edges (no void visible past the map).
+- [ ] `screen_to_world` / `world_to_screen` round-trip exactly, including
+      with the minimap clip active.
+- [ ] Shake/offset (if exercised in the example) composes with follow.
+
+Pass: gates green (21 camera tests + full suite); example matches.
+
+### 2.6 Splash screen (P2.12 — deliverable 4)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 39 | 138d836 | feat: splash screen - animated made-with gate at boot |
+| 40 | c52d176 | docs: splash screen - user section, example, and plan entries |
+
+Manual (`just example basics/splash`, plus any example at boot):
+
+- [ ] Boot shows the animated "MADE WITH Usagi Engine" + logo gate before
+      the game's first frame.
+- [ ] Confirm key skips the gate; the gate also ends on its own timer.
+- [ ] Timing/opacity animation is smooth (no pops); the engine honors the
+      config knob that disables the gate (documented in README's splash
+      section).
+- [ ] Opening sequencing claim (0103): a game's first frame comes after the
+      gate, never under it.
+
+Pass: gates green; gate shows, skips, and disables cleanly.
+
+### 2.7 Audio buses (P2.2)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 41 | 52e60f0 | feat: audio buses - sfx/music levels with duck ramps |
+| 42 | 340ee8b | test: audio buses headless coverage |
+| 43 | e6cbd2c | docs: audio buses - cheatsheet, guide, example, and kit |
+
+Manual (`just example audio/buses`):
+
+- [ ] `audio.bus_volume("sfx" / "music", v)` scales the bus; read-back
+      matches what was set.
+- [ ] Duck ramp lands exactly on the target at the ramp end (listen for the
+      ramp, not a jump).
+- [ ] Mute persists until unmute; bus changes survive live reload.
+
+Pass: gates green; example matches (tolerance-checked in tests).
+
+### 2.8 The pull-based quartet: `rng`, `tile`, `nav`, `physics` (P2.5-P2.8)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 44 | 184ed52 | feat: rng, tile, nav, and physics - the pull-based quartet |
+| 45 | 1c3ad1f | test: rng, tile, nav, and physics headless coverage |
+| 46 | 80f6e78 | docs: rng, tile, nav, and physics - cheatsheets, guides, and changelog |
+
+Manual (one example each):
+
+- `rng` (`just example systems/rng`):
+  - [ ] Same seed reproduces the same sequence; `state`/`set_state`
+        round-trip mid-stream.
+- `tile` (`just example systems/tile_collision`):
+  - [ ] Bounds solidity; `query_rect` across tile borders returns each tile
+        once; raycast corners behave as documented.
+- `nav` (`just example systems/nav`):
+  - [ ] Paths are optimal on the demo grid; corner-cut guard blocks
+        diagonal squeezes; unreachable targets return nil; budget guard
+        bails instead of stalling.
+- `physics` (`just example systems/physics`):
+  - [ ] Gravity lands bodies on floors; bounce restitution is exact on one
+        axis; layer masks filter pairs; static bodies never move.
+
+Pass: all four gates green (the quartet's tests run in the full suite);
+each example matches its bullets.
+
+### 2.9 Console REPL + profiler overlay (P2.4, P2.9)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 47 | c70245a | feat: console REPL + profiler overlay |
+| 48 | 5e9618b | test + docs: console and profiler - headless coverage, example, and guide |
+
+Manual (`just example perf/console`, backtick toggles the console):
+
+- [ ] Console opens/closes on the toggle key; game input is swallowed while
+      open and restored on close.
+- [ ] Eval mutates game state live (run the example's suggested expression;
+      the visible object reacts).
+- [ ] A syntax error in the console prints the error and keeps the VM alive.
+- [ ] Profiler overlay shows the per-section frame breakdown and does not
+      leak into dev captures.
+
+Pass: gates green; console and overlay behave as above.
+
+## Phase 3 — GPU depth (0002)
+
+Cite: `0002-future-features.md`, section "Phase 3 — GPU depth"
+(implementation records: 0003 P3.1-P3.2). Platform note from 0002 holds:
+render textures exist on all targets, but the fast shader paths here are
+desktop/GL-4.3-first — verify on your weakest supported GPU too.
+
+### 3.1 Render targets `gfx.target_*` (P3.1)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 49 | f63eb04 | feat: gfx.target_* - named render targets |
+
+Manual (`just example gpu/render_target`):
+
+- [ ] Draw into a named target; use it as a texture; scale it with POINT
+      filtering crisply (no smearing).
+- [ ] The target respects the camera's modelview at draw-into time.
+- [ ] Resize handles cleanly; targets release on reset.
+
+Pass: gates green; example matches.
+
+### 3.2 Shader chains (P3.2)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 50 | 36fbea1 | feat: gfx.shader_chain - ordered multi-pass post |
+
+Manual (`just example gpu/shader`):
+
+- [ ] A two-pass chain applies in declared order (flip the order and see the
+      visual difference the guide describes).
+- [ ] Chain output lands in the final present; disabling the chain restores
+      the plain frame.
+- [ ] Uniform updates per frame do not stall the loop.
+
+Pass: gates green; example matches.
+
+## Docs sync and plans
+
+| # | Commit | What |
+| --- | --- | --- |
+| 51 | 2966f66 | docs: mark Phases 1-3 landed - Semi-Active verdicts |
+| 52 | a4cdc55 | docs: video playback plan (0103) |
+
+Checklist:
+
+- [ ] `docs/README.md` shows 0002/0003 as Semi-Active and lists 0103 as
+      Draft; 0002 phase sections carry the landed notes.
+- [ ] `docs/0103-video-playback.md` links resolve; the verdict matrix and
+      staged plan read coherently; the 0002 out-of-scope row is unchanged
+      (the flip happens on Stage V1 adoption, not now).
+
+Pass: docs read correctly; no placeholders.
+
+## Android probe sweep
+
+`examples/android/main.lua` gained probe rows across the series (the
+quartet, camera, buses, splash, and others). On-device sweep:
+
+- [ ] Each probe row reports OK (the on-screen readout lists them).
+- [ ] The probe additions did not regress the existing rows.
+
+Only needed when you cut a new Android build; desktop testing can defer it.
+
+## Sign-off log
+
+Fill one row per tested series. "Tested" = gates green on both flavors plus
+the manual checklist above, on the commit hashes listed in each section.
+
+| Series | Commits | Tester | Date | Result |
+| --- | --- | --- | --- | --- |
+| Phase 0 baseline | 1-5 | | | |
+| Tick seam + timer | 6-8 | | | |
+| Tween | 9-13 | | | |
+| Anim | 14-16 | | | |
+| Spatial | 17-19 | | | |
+| Draw queue | 20-21 | | | |
+| Preload | 22-23 | | | |
+| i18n | 24-25 | | | |
+| Save slots | 26-28 | | | |
+| Transition | 29-31 | | | |
+| Rumble | 32 | | | |
+| Clip | 33 | | | |
+| Restructure follow-through | 34 | | | |
+| Fixed timestep | 35 | | | |
+| Camera | 36-38 | | | |
+| Splash screen | 39-40 | | | |
+| Audio buses | 41-43 | | | |
+| Quartet (rng/tile/nav/physics) | 44-46 | | | |
+| Console + profiler | 47-48 | | | |
+| Render targets | 49 | | | |
+| Shader chains | 50 | | | |
+| Docs sync | 51 | | | |
+| Video plan (0103) | 52 | | | |
