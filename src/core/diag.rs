@@ -1,8 +1,17 @@
-//! core/diag.rs (v2.2)
+//! core/diag.rs (v2.3)
 //!
-//! Verbose-mode diagnostics, active when `USAGI_VERBOSE=1`. Two surfaces: a
-//! one-shot startup snapshot logged after session init, and a per-second frame
-//! budget + Lua heap summary driven from the frame loop.
+//! Verbose-mode diagnostics, active when `USAGI_VERBOSE=1` or while the
+//! profiler overlay is on (P2.9: sampling follows the overlay, not just the
+//! env var). Two surfaces: a one-shot startup snapshot logged after session
+//! init, and a per-second frame budget + Lua heap summary driven from the
+//! frame loop.
+//!
+//! The profiler overlay (P2.9) reads three things from here: the rolling
+//! summary the flush computes (`last_summary`), the per-frame section times
+//! the frame loop writes directly (`sections`), and the emit counters the gfx
+//! layer increments through the atomic helpers at the bottom (drained per
+//! frame by the session). GPU timing is explicitly out: GL timer queries
+//! would cost a sync per read - the recorded rejection.
 //!
 //! The summary exists to catch regressions where everything still runs but
 //! slower: avg / p50 / p99 / max plus an over-budget count separates a spike
@@ -11,7 +20,58 @@
 //! All output goes through `msg::dbg!`, which short-circuits before
 //! `format_args!`, so the sampler's hot path is a vec push and an elapsed check.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+
+/// Emit counters the gfx layer increments (one choke point each: `with_draw`
+/// counts Lua draw primitives, the vb flush counts batches, the gpu dispatch
+/// site counts compute dispatches). The session drains them once per frame
+/// into `ProfilerSnapshot`; the atomics keep the gfx closures allocation-free.
+static DRAW_CALLS: AtomicU32 = AtomicU32::new(0);
+static VB_BATCHES: AtomicU32 = AtomicU32::new(0);
+static GPU_DISPATCHES: AtomicU32 = AtomicU32::new(0);
+
+pub fn count_draw_call() {
+    DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn count_vb_batch() {
+    VB_BATCHES.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn count_gpu_dispatch() {
+    GPU_DISPATCHES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// One frame's section timing (update / draw / blit+overlay) plus the drained
+/// counters. Written by the frame loop each frame, read by the overlay draw.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProfilerSnapshot {
+    pub update_ms: f32,
+    pub draw_ms: f32,
+    pub blit_ms: f32,
+    pub draw_calls: u32,
+    pub batches: u32,
+    pub gpu_dispatches: u32,
+    /// Fixed-step readouts (P2.11 interaction): steps run this frame and the
+    /// leftover accumulator fraction; both meaningless when unset.
+    pub fixed_steps: u32,
+    pub fixed_acc: f32,
+    pub lua_heap_kb: u32,
+}
+
+/// The rolling summary the flush computes, kept for the overlay between
+/// flushes (the overlay shows the last full second, like the log line).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Summary {
+    pub avg_ms: f32,
+    pub p50_ms: f32,
+    pub p99_ms: f32,
+    pub max_ms: f32,
+    pub over_budget: u32,
+    pub frames: u32,
+    pub heap_kb: u32,
+}
 
 /// Frame budget for 60 FPS, in milliseconds. Frames exceeding this are
 /// counted toward the per-second over-budget tally.
@@ -32,6 +92,9 @@ pub struct Sampler {
     enabled: bool,
     frames_ms: Vec<f32>,
     last_flush: Instant,
+    /// The last flush's numbers, for the profiler overlay. Zeroed until the
+    /// first flush.
+    pub last_summary: Summary,
 }
 
 impl Sampler {
@@ -43,10 +106,21 @@ impl Sampler {
             // grows the vec a handful of times and is irrelevant.
             frames_ms: Vec::with_capacity(120),
             last_flush: Instant::now(),
+            last_summary: Summary::default(),
         }
     }
 
-    /// Record one frame's wall-clock time. Cheap when verbose is off
+    /// The overlay can turn sampling on without the env var (P2.9: one
+    /// flag). Verbose-mode stays sticky; the overlay only ever widens.
+    pub fn set_enabled(&mut self, on: bool) {
+        self.enabled = self.enabled || on;
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Record one frame's wall-clock time. Cheap when sampling is off
     /// (`enabled` short-circuit); otherwise it pushes and maybe
     /// flushes. The `lua` handle is taken instead of a pre-fetched
     /// `used_memory()` value so that the mlua lock + userdata read are
@@ -81,12 +155,31 @@ impl Sampler {
             .iter()
             .filter(|&&t| t > FRAME_BUDGET_MS)
             .count();
-        let heap_kb = lua_heap_bytes / 1024;
+        let heap_kb = (lua_heap_bytes / 1024) as u32;
         crate::msg::dbg!(
             "frame avg {avg:.2}ms (p50 {p50:.2} / p99 {p99:.2} / max {max:.2}); over-budget {over_budget}/{n}; lua heap {heap_kb} KB"
         );
+        self.last_summary = Summary {
+            avg_ms: avg,
+            p50_ms: p50,
+            p99_ms: p99,
+            max_ms: max,
+            over_budget: over_budget as u32,
+            frames: n as u32,
+            heap_kb,
+        };
         self.frames_ms.clear();
         self.last_flush = Instant::now();
+    }
+
+    /// Drains the gfx emit counters into a snapshot (P2.9). The section
+    /// times and fixed-step readouts are set by the caller.
+    pub fn drain_counters(&self) -> (u32, u32, u32) {
+        (
+            DRAW_CALLS.swap(0, Ordering::Relaxed),
+            VB_BATCHES.swap(0, Ordering::Relaxed),
+            GPU_DISPATCHES.swap(0, Ordering::Relaxed),
+        )
     }
 }
 

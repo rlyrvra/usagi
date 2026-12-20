@@ -219,6 +219,8 @@ pub fn with_draw<R>(
     // frame; it is reachable only while `DrawScope` is alive, and `f` returns
     // before the guard drops.
     let draw = unsafe { &mut *(raw as *mut RaylibTextureMode<'static, RaylibHandle>) };
+    // P2.9: every Lua draw primitive crosses this choke point exactly once.
+    crate::core::diag::count_draw_call();
     Ok(f(draw))
 }
 

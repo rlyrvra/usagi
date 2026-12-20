@@ -187,7 +187,8 @@ impl Session {
                 prior_pad: prior_state.last_pad(),
             },
         );
-        let capture_swallow = self.pause.open || self.pause.just_closed();
+        let console_open = self.console.borrow().is_open();
+        let capture_swallow = self.pause.open || self.pause.just_closed() || console_open;
         self.input_swallow.update(&sampled, capture_swallow);
         self.input_swallow.apply(&mut sampled);
         self.input_bridge.state.set(sampled);
@@ -223,12 +224,27 @@ impl Session {
             self.music.borrow_mut().resume();
         }
         self.music.borrow_mut().update();
-        if self.pause.open {
+        if console_open {
+            // The console gate (P2.4): _update is paused (same gate as the
+            // pause menu; hitstop semantics unchanged), _draw keeps running
+            // so the world stays visually alive behind the buffer. Typed
+            // keys were sampled above; feed them to the line editor here
+            // (after the swallow, before the eval) and run the eval seam.
+            let submitted = self
+                .console
+                .borrow_mut()
+                .handle_keys(|code| sampled.key_pressed(code));
+            if let Some(line) = submitted {
+                self.console_eval(&line);
+            }
+            self.run_draw(dt, fps);
+        } else if self.pause.open {
             self.run_draw(dt, fps);
             self.draw_paused(&menu_labels);
         } else if self.focus_paused {
             self.run_draw(dt, fps);
         } else {
+            let update_t = std::time::Instant::now();
             self.effects.borrow_mut().tick(dt);
             // Duck ramp (P2.2): wall-clock like the other real-time effects;
             // re-apply into the libraries only when a level actually moved.
@@ -274,7 +290,10 @@ impl Session {
                     }
                 }
             }
+            self.sections.0 = update_t.elapsed().as_secs_f32() * 1000.0;
+            let draw_t = std::time::Instant::now();
             self.run_draw(dt, fps);
+            self.sections.1 = draw_t.elapsed().as_secs_f32() * 1000.0;
         }
         self.shader
             .borrow_mut()
@@ -302,7 +321,23 @@ impl Session {
         } else if self.screen_pixels.borrow().is_some() {
             *self.screen_pixels.borrow_mut() = None;
         }
+        let blit_t = std::time::Instant::now();
         self.blit_and_overlay(screen_w, screen_h);
+        // P2.9: assemble the profiler snapshot (sections + drained counters).
+        // One-frame-old by the time the next overlay draws it, like FPS.
+        let (draw_calls, batches, gpu_dispatches) = self.diag.drain_counters();
+        let (steps, acc) = self.stepper.readout();
+        self.profiler_snap = crate::core::diag::ProfilerSnapshot {
+            update_ms: self.sections.0,
+            draw_ms: self.sections.1,
+            blit_ms: blit_t.elapsed().as_secs_f32() * 1000.0,
+            draw_calls,
+            batches,
+            gpu_dispatches,
+            fixed_steps: steps,
+            fixed_acc: acc,
+            lua_heap_kb: (self.lua.used_memory() / 1024) as u32,
+        };
         // Heap overshoot guard: one used_memory() read + branch in the
         // healthy path; force-collects (and logs) only when the heap has
         // sustained far above its recent low-water mark. Runs after
@@ -382,16 +417,26 @@ impl Session {
         // `_draw`'s flash below, in game pixels, on the RT — captures and
         // the post shader see it, shake does not move it.
         let transition_overlay = self.effects.borrow().transition_overlay(res.w, res.h);
+        // Snapshot the console state before the draw borrow (the caret and
+        // open flag come from the session; the borrow ends here).
+        let console_open = self.console.borrow().is_open();
+        let caret_on = (self.rl.get_time() * 2.0).fract() < 1.0;
+        let res = self.config.resolution;
         let Self {
             rl,
             thread,
             rt,
             draw,
             last_error,
-            show_fps,
+            debug_overlay,
+            profiler_snap,
             font,
             ..
         } = self;
+        // `font` is `&mut &'static Font` out of the destructure; flatten it
+        // so both overlay calls can take the reference by value.
+        #[allow(clippy::explicit_auto_deref)]
+        let font: &Font = font;
         let mut d_rt = rl.begin_texture_mode(thread, rt);
         begin_rt_blend();
         let draw_ptr = &mut d_rt as *mut _ as *mut _;
@@ -453,14 +498,33 @@ impl Session {
                 }
             }
         }
-        if *show_fps {
-            d_rt.draw_text_ex(
+        match debug_overlay {
+            super::DebugOverlay::Fps => {
+                d_rt.draw_text_ex(
+                    font,
+                    &format!("FPS: {}", fps),
+                    Vector2::new(0.0, 0.0),
+                    crate::core::assets::font::MONOGRAM_SIZE as f32,
+                    0.0,
+                    Color::GREEN,
+                );
+            }
+            super::DebugOverlay::Profiler => {
+                let summary = self.diag.last_summary;
+                crate::features::profiler::draw(&mut d_rt, profiler_snap, &summary, font, fps);
+            }
+            super::DebugOverlay::Off => {}
+        }
+        if console_open {
+            // Console overlay (P2.4): after _draw, before the blit, in game
+            // pixels. The caret blinks on a 500ms wall-clock cycle computed
+            // above (before the draw borrow).
+            crate::features::console::draw(
+                &mut d_rt,
+                &self.console.borrow(),
                 font,
-                &format!("FPS: {}", fps),
-                Vector2::new(0.0, 0.0),
-                crate::core::assets::font::MONOGRAM_SIZE as f32,
-                0.0,
-                Color::GREEN,
+                (res.w, res.h),
+                caret_on,
             );
         }
         end_rt_blend();
@@ -543,6 +607,13 @@ impl Session {
             let images = self.images.borrow();
             overlay.draw(&mut d, &images);
         }
+    }
+
+    /// The console eval seam (P2.4): delegates to the free-standing
+    /// `features::console::eval` so headless tests drive the exact
+    /// production path.
+    fn console_eval(&mut self, line: &str) {
+        crate::features::console::eval(&self.lua, &self.console, line);
     }
 
     /// One splash frame (P2.12): tick or skip, draw the choreography onto the

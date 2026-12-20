@@ -1,4 +1,4 @@
-//! core/config/merge.rs (v1.4)
+//! core/config/merge.rs (v1.5)
 //!
 //! Per-field precedence: frontmatter > usagi.conf > `_config()`. Warns when
 //! more than one source set a field so the winner isn't a silent surprise.
@@ -89,6 +89,7 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
         c.fixed_update = Some(v);
     }
     merge!(splash => c.splash);
+    merge!(console_key => c.console_key);
     if let Some(v) = pick!(android_version_code) {
         c.android_version_code = Some(v);
     }

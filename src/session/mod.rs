@@ -52,6 +52,15 @@ mod reload_watcher;
 mod reset;
 mod shortcuts;
 
+/// The `~` debug overlay cycle (P2.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum DebugOverlay {
+    #[default]
+    Off,
+    Fps,
+    Profiler,
+}
+
 use crate::config::Config;
 
 /// The `config.fixed_update` accumulator. Pure logic, unit-tested in
@@ -63,6 +72,11 @@ pub(crate) struct FixedStepper {
     /// True while an overrun episode is live: the log fires once per
     /// episode, not per frame.
     overrun_latched: bool,
+    /// Steps run in the most recent frame (profiler readout, P2.9).
+    last_steps: u32,
+    /// The step size of the most recent frame (denominator for the acc
+    /// fraction; 0 until the first fixed frame).
+    last_step: f32,
 }
 
 impl FixedStepper {
@@ -70,6 +84,8 @@ impl FixedStepper {
         Self {
             acc: 0.0,
             overrun_latched: false,
+            last_steps: 0,
+            last_step: 0.0,
         }
     }
 
@@ -84,6 +100,7 @@ impl FixedStepper {
     /// MAX_STEPS cap trips.
     pub(crate) fn advance(&mut self, scaled_dt: f32, step: f32) -> (u32, f32, bool) {
         self.acc += scaled_dt;
+        self.last_step = step;
         let mut steps = 0;
         while self.acc >= step && steps < frame::MAX_STEPS {
             self.acc -= step;
@@ -93,7 +110,16 @@ impl FixedStepper {
         if overran {
             self.acc = 0.0;
         }
+        self.last_steps = steps;
         (steps, self.acc / step, overran)
+    }
+
+    /// The fixed-step readouts for the profiler overlay (P2.9/P2.11):
+    /// (steps run this frame, leftover accumulator fraction). The steps
+    /// count is written by frame() each frame; the accumulator fraction
+    /// reads live.
+    pub(crate) fn readout(&self) -> (u32, f32) {
+        (self.last_steps, self.acc / self.last_step.max(f32::EPSILON))
     }
 
     /// True exactly when an overrun episode STARTS (the one-log-per-spiral
@@ -181,6 +207,22 @@ struct Session {
     /// state: F5 does not replay the branding.
     splash: crate::core::splash::Splash,
 
+    /// Dev console (P2.4). Shared with the print shim and the
+    /// `usagi.console_cmd` closure; the frame loop owns the eval seam.
+    console: std::rc::Rc<std::cell::RefCell<crate::features::console::Console>>,
+    /// The `~` debug overlay cycle (P2.9): off -> FPS -> profiler -> off.
+    /// Replaces the old boolean show_fps.
+    debug_overlay: DebugOverlay,
+    /// The profiler overlay's data (P2.9): assembled once per frame at frame
+    /// end from the diag sampler + the drained counters.
+    profiler_snap: crate::core::diag::ProfilerSnapshot,
+    /// The resolved `console_key` code (Ctrl is fixed). 0 = unset (no key
+    /// resolves the config value; the console then never opens).
+    console_key_code: u32,
+    /// This frame's (update_ms, draw_ms) section timing (P2.9). Stamped
+    /// inline in frame(); assembled into the snapshot after the blit.
+    sections: (f32, f32),
+
     /// CPU snapshot of the most recently rendered frame, refreshed at
     /// the end of every `frame()` and read by `gfx.get_px(x, y)` in the
     /// next tick's `_update` and `_draw`. `None` on the first frame;
@@ -215,7 +257,6 @@ struct Session {
     music: Rc<std::cell::RefCell<MusicLibrary<'static>>>,
 
     last_error: Option<String>,
-    show_fps: bool,
     /// One-shot guard for the display/scaling diagnostic, logged on the first
     /// frame (after the window size settles) rather than during setup.
     display_logged: bool,

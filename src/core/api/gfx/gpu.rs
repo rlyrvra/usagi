@@ -1295,6 +1295,7 @@ fn dispatch_groups(program: u32, bufs: &[BoundSsbo], gx: u32, gy: u32, gz: u32) 
     // SAFETY: main thread, live context. The dispatch binds its program +
     // SSBOs, barriers, dispatches, then restores the default program and
     // unbinds — the resting state matches raylib's own draws.
+    crate::core::diag::count_gpu_dispatch();
     unsafe {
         gl::rlEnableShader(program);
         for b in bufs {

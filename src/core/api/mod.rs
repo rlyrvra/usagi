@@ -33,6 +33,7 @@ pub mod music;
 pub mod sfx;
 pub mod shader;
 pub mod usagi;
+pub mod usagi_console;
 
 pub use data::register_data_api;
 pub use shader::register_shader_api;

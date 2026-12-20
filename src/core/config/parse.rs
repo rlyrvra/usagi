@@ -1,4 +1,4 @@
-//! core/config/parse.rs (v1.6)
+//! core/config/parse.rs (v1.7)
 //!
 //! Per-source parsing into `Partial`. Invalid values drop to `None`; only
 //! `usagi.conf` warns, because frontmatter shares the file with prose comments
@@ -206,6 +206,18 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "fixed_update" => p.fixed_update = parse_step_seconds(value, key, warn),
         // v4.6: the boot splash gate; default on, `false` opts out.
         "splash" => p.splash = parse_bool(value, key, warn),
+        // v4.6: the dev console toggle key (a KEY_TABLE name; Ctrl is fixed).
+        "console_key" => {
+            if value.is_empty() || value.contains(' ') {
+                if warn {
+                    crate::msg::warn!(
+                        "usagi.conf: 'console_key' expects one KEY_TABLE name, got '{value}'"
+                    );
+                }
+            } else {
+                p.console_key = Some(value.to_ascii_uppercase());
+            }
+        }
         "android_version_code" => {
             p.android_version_code = parse_positive_int(value, key, warn).map(|v| v as u32)
         }
@@ -334,6 +346,12 @@ impl Partial {
         }
         if let Ok(Some(b)) = tbl.get::<Option<bool>>("splash") {
             p.splash = Some(b);
+        }
+        if let Ok(Some(k)) = tbl.get::<Option<String>>("console_key") {
+            let k = k.trim().to_string();
+            if !k.is_empty() && !k.contains(' ') {
+                p.console_key = Some(k.to_ascii_uppercase());
+            }
         }
         if let Ok(Some(g)) = tbl.get::<Option<f32>>("gif_length")
             && g.is_finite()

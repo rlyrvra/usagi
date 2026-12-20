@@ -1,7 +1,7 @@
-//! features/mod.rs (v1.5)
+//! features/mod.rs (v1.6)
 //!
 //! Self-contained engine capabilities: pause, tools, capture, launcher,
-//! menu_items. The rendering-support subsystems (pixels, effect, shader,
+//! menu_items, console (P2.4), profiler (P2.9). The rendering-support subsystems (pixels, effect, shader,
 //! recolor) reclassified to core under ruling R1 — they are shared engine
 //! state, not user-facing capabilities.
 //!
@@ -17,10 +17,12 @@
 // developer filesystem. menu_items/pause run everywhere.
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 pub mod capture;
+pub mod console;
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 pub mod launcher;
 pub mod menu_items;
 pub mod pause;
+pub mod profiler;
 // v1.6: `tools` carries the android gate too. Its submodules import
 // `crate::tools::theme`, which only resolves when lib.rs's
 // `pub use features::tools` exists — and that re-export is excluded on

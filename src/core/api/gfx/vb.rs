@@ -323,6 +323,8 @@ pub(super) unsafe fn draw_batch(
 /// Uploads and draws the accumulated quads with one draw call, then resets
 /// the accumulation. Texture/shader bookkeeping mirrors DrawTexturePro.
 unsafe fn flush(tex_id: u32) {
+    // P2.9: one fast-path batch submit.
+    crate::core::diag::count_vb_batch();
     // Painter's order: our draw lands on the GPU immediately while raylib's
     // own batch may still hold unsubmitted vertices from earlier calls this
     // frame (e.g. `gfx.spr` before `sspr_batch`). Submit those first, exactly

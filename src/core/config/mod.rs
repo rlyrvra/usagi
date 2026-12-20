@@ -1,4 +1,4 @@
-//! core/config/mod.rs (v4.6)
+//! core/config/mod.rs (v4.7)
 //!
 //! Project config: frontmatter > usagi.conf > deprecated `_config()`, merged
 //! per-field. Text sources parse once and feed both the pre-script dimension
@@ -270,6 +270,11 @@ pub struct Config {
     /// Unity-personal analog); `splash = false` opts out for games that ship
     /// their own opening or cannot spare the 1.8 s. Any input skips it.
     pub splash: bool,
+    /// Dev console toggle key (v4.6, P2.4): a `KEY_TABLE` name pressed WITH
+    /// Ctrl (Ctrl is fixed so a plain key never collides with game
+    /// bindings). Default "KEY_BACKTICK". An unknown name warns and falls
+    /// back at boot.
+    pub console_key: String,
     /// Android manifest `versionCode` (export-time only, v4.3).
     pub android_version_code: Option<u32>,
     /// Android manifest `versionName` (export-time only, v4.3).
@@ -298,6 +303,7 @@ impl Default for Config {
             max_fps: None,
             fixed_update: None,
             splash: true,
+            console_key: "KEY_BACKTICK".to_string(),
             android_version_code: None,
             android_version_name: None,
         }
@@ -328,6 +334,7 @@ struct Partial {
     max_fps: Option<u32>,
     fixed_update: Option<f32>,
     splash: Option<bool>,
+    console_key: Option<String>,
     android_version_code: Option<u32>,
     android_version_name: Option<String>,
 }

@@ -61,7 +61,31 @@ impl Session {
             self.toggle_fullscreen();
         }
         if self.rl.is_key_pressed(KeyboardKey::KEY_GRAVE) {
-            self.show_fps = !self.show_fps;
+            // The `~` debug cycle (P2.9): off -> FPS -> profiler -> off.
+            self.debug_overlay = match self.debug_overlay {
+                super::DebugOverlay::Off => super::DebugOverlay::Fps,
+                super::DebugOverlay::Fps => super::DebugOverlay::Profiler,
+                super::DebugOverlay::Profiler => super::DebugOverlay::Off,
+            };
+            // The profiler samples whenever it is visible, without the env var.
+            self.diag
+                .set_enabled(self.debug_overlay == super::DebugOverlay::Profiler);
+        }
+        // Console toggle (P2.4): Ctrl + the configured key, so a plain key
+        // never collides with game bindings. Dev builds only (the toggle is
+        // the dev gate; the module exists everywhere for the shared print
+        // buffer).
+        if self.dev
+            && self.console_key_code > 0
+            && self
+                .input_bridge
+                .state
+                .get()
+                .key_pressed(self.console_key_code)
+            && (self.rl.is_key_down(KeyboardKey::KEY_LEFT_CONTROL)
+                || self.rl.is_key_down(KeyboardKey::KEY_RIGHT_CONTROL))
+        {
+            self.console.borrow_mut().toggle();
         }
         // Caps Lock counts as ctrl: users remap caps to ctrl at the OS level,
         // but raylib/GLFW often sees the raw scancode and misses the remap.
