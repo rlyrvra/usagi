@@ -6,6 +6,29 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `camera.*` — world-to-screen view state, the Phase 2 flagship (docs/0003
+  P2.1). One integer offset applied by the engine as a single modelview
+  translation per frame (verified: rlgl bakes the modelview per-vertex at
+  batch submission, so sprites, shapes, text, the gfx.buffer fast path, and
+  the gpu custom draws all pick it up from one choke point with no per-site
+  math; the integer contract keeps the pixel grid intact). Lua surface:
+  `camera.set` (two-number or table form), `camera.push`/`pop` nested views
+  with catchable underflow, `camera.follow(target, { deadzone, lerp,
+  instant })` with a sub-pixel fractional view state (six 1/360 ticks land
+  exactly where one 1/60 tick lands, so the feel is frame-rate independent
+  under `fixed_update`), first-tick snap, `camera.bounds` view-rect clamping
+  (worlds smaller than the view center), `camera.x`/`camera.y` mirrors, and
+  `screen_to_world`/`world_to_screen` conversions. Live reload edits the
+  follow feel (Lua-side state tables); F5 resets to the identity view.
+  Ships with `meta/camera.lua`, a loveify shim stub (documented no-op per
+  policy; a love.graphics.translate port is the recorded follow-up),
+  `examples/systems/camera/` (follow modes, deadzone box, mouse picking,
+  USAGI_CAMERA_SMOKE pixel probe), an android probe row, the examples index
+  row + justfile line, and headless coverage (`core/api/tests/camera.rs`:
+  set/push/pop/reset, integer floor, matrix layout against rlgl's
+  column-major convention, mirror honesty, snap + deadzone hold + lerp
+  sequences, dt-equivalence at 1/60 vs 6x1/360, bounds clamp + centering,
+  round trips, seam registration order, both flavors).
 - `timer.*` — callback scheduling in game time, shipped as the first
   engine-shipped Lua subsystem. `timer.after(sec, fn)` fires once after sec
   game-seconds; `timer.after_frames(n, fn)` counts engine ticks; `timer.every(sec,

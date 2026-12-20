@@ -561,6 +561,17 @@ gfx.spr(anim.frame(State.player_anim), x, y)
 anim.done(State.player_anim) -- true after a non-looping clip ends
 anim.halt(State.player_anim) -- stop seam ticking; manual still works
 
+-- Camera -- world-to-screen view state (integer offset, one modelview)
+
+camera.set(40, 0) / camera.set{ x = 40, y = 0 } -- offset in world px (floored)
+camera.push() / camera.pop() -- nested views (portal/minimap insets)
+camera.follow(State.player, { deadzone = { w = 40, h = 30 }, lerp = 0.2 })
+camera.follow(nil) -- stop; the view stays where it is
+camera.bounds(0, 0, 480, 300) / camera.bounds(nil) -- clamp the view rect
+camera.x / camera.y -- current offset (read-only mirrors)
+camera.screen_to_world(mx, my) -- mouse picking (two returns)
+camera.world_to_screen(wx, wy) -- inverse (two returns)
+
 -- Spatial -- uniform-grid broad phase (pull-based, no per-frame cost)
 
 local grid = spatial.new(32, 32) -- cell size; recreate per scene
@@ -1958,6 +1969,64 @@ anim.halt(State.player_anim)            -- stop seam ticking
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `anim.*` | yes | yes | yes | yes | yes |
+
+### Camera: World-to-Screen View State
+
+`camera.*` is one integer offset in game pixels: world content drawn at
+`(x, y)` appears on screen at `(x - camera.x, y - camera.y)`. The engine
+applies the offset as a single modelview translation for the whole frame, so
+sprites, shapes, text, draw buffers, and gpu particles all move together with
+no per-call math — there is nothing to opt into per draw. The offset is
+always integer-valued (`camera.set` floors), which keeps the pixel grid
+intact while still allowing smooth sub-pixel follow state.
+
+```lua
+-- _init: follow the player with a deadzone and frame-rate-independent lerp
+camera.follow(State.player, { deadzone = { w = 40, h = 30 }, lerp = 0.2 })
+camera.bounds(0, 0, 480, 300)  -- keep the view inside the world
+
+-- _update: the follow tick runs on the engine frame loop, before _update
+State.player.x = State.player.x + vx * dt  -- just move the target table
+
+-- _draw: draw the world at world coords; HUD at screen coords
+gfx.spr(1, State.player.x, State.player.y)
+gfx.text("score", 4, 4, gfx.COLOR_WHITE)
+```
+
+Key behaviors:
+
+- **`camera.follow(target, opts?)`** tracks a table with numeric `x`/`y`
+  fields. The deadzone box sits around the view center: a target inside it
+  moves the view not at all; the overshoot outside it is what moves the view,
+  closed by `lerp` (fraction per 60Hz-frame, re-exponentiated for the real
+  dt — equal under `fixed_update`, so the feel is frame-rate independent).
+  The first tick snaps the view center onto the target instead of lerping
+  across the world; `opts.instant = true` snaps immediately. The follow
+  state lives in a Lua table, so live reload edits the feel like any other
+  script state. `camera.follow(nil)` stops; the view stays put.
+- **`camera.set` / `camera.push` / `camera.pop`** are the direct surface.
+  `set` takes `(x, y)` or `{ x = n, y = n }`. `push` opens a nested view
+  from the current offset (portal and minimap insets); `set` inside the
+  nested scope moves only the nested view; `pop` restores. Popping nothing
+  is a catchable error.
+- **`camera.bounds(x, y, w, h)`** clamps the view rect (the game resolution
+  in world pixels) inside a world region; a world smaller than the view
+  centers instead of jittering. Bounds constrain the follow, not hand
+  placement via `camera.set`.
+- **`camera.screen_to_world(sx, sy)` / `camera.world_to_screen(wx, wy)`**
+  convert for mouse picking (two returns each). Input stays in screen
+  pixels — conversion is explicit, never implicit.
+- **Composition rules**: `effect.screen_shake` moves the blit, so shake
+  composes on top of any camera (camera translates inside the RT, shake
+  offsets the RT-to-screen copy). `gfx.clip_begin` scissors in RT pixels and
+  is unaffected by the camera — clip a panel, push a camera, draw the
+  inset world, pop, unclip. `gfx.get_px` reads the finished RT, so pixel
+  probes see camera-translated content, which is exactly what a smoke test
+  wants. F5 resets the camera to the identity view with the fresh run.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `camera.*` | yes | yes | yes | yes | yes |
 
 ### Spatial: Uniform-Grid Broad Phase
 
