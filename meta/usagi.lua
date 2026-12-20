@@ -24,6 +24,14 @@ usagi = {}
 ---@return integer height  pixel height (equals the font's line height)
 function usagi.measure_text(text) end
 
+---Registers a console command (dev builds): `/name args` in the console
+---resolves `State[state_key]` AT INVOCATION TIME and calls it with the
+---argument string. Keys are stored, not closures, so a live reload re-binds
+---for free. Same name replaces in place.
+---@param name string       command name (non-empty, space-free, starts with a letter)
+---@param state_key string  the `State` key holding the function to call
+function usagi.console_cmd(name, state_key) end
+
 ---Pretty-prints any Lua value to a string. Tables are recursed with
 ---sorted keys; arrays render in order; cycles render as `<cycle>`;
 ---non-serializable values (functions, userdata, threads) render as

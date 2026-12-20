@@ -14,6 +14,7 @@ mod audio;
 mod batch;
 mod camera;
 mod clip;
+mod console;
 mod draw;
 mod errors;
 mod guards;

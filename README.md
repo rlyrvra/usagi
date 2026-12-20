@@ -730,6 +730,7 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # max_fps = <int>                 // 60; native frame cap (>= 1; web keeps browser pacing)
 # fixed_update = <seconds>        // unset; seconds per _update step ("1/60" or 0.0166) - opt-in fixed timestep
 # splash = <bool>                 // true; the animated boot splash before the first frame
+# console_key = <string>          // "KEY_BACKTICK"; dev console toggle key (Ctrl is fixed)
 # show_touch_controls = <string>  // selection (see Touch); legacy true/false still parse
 # touch_buttons = <string>        // ""; comma-separated ACTION_NAMES for the overlay (e.g. "LEFT, BTN1, START")
 # touch_scale = <number>          // 1.0; overlay button scale multiplier
@@ -796,6 +797,8 @@ Key meanings, briefly:
   loop. See [Fixed timestep](#fixed-timestep-opt-in).
 - `splash` — the animated boot splash; `false` skips straight to the game.
   See [Splash screen](#splash-screen).
+- `console_key` — the dev console toggle key (a `KEY_TABLE` name); Ctrl is
+  fixed as the modifier. See [Console (Lua REPL)](#console-lua-repl).
 - Touch overlay keys — see [Touch](#touch) and [ANDROID.md](ANDROID.md).
 - `android_version_code` / `android_version_name` — APK identity; see
   [ANDROID.md](ANDROID.md).
@@ -2543,10 +2546,46 @@ shim (`examples/shims/loveify/usagi_shim.lua`) is the deepest one and is what
 `usagi loveify` installs (see [Porting to Love2D](#porting-to-love2d)); the
 Pico-8 shim covers the familiar drawing/input vocabulary.
 
+### Console (Lua REPL)
+
+Dev builds get a Lua REPL over the game's globals: **Ctrl+~** opens it, any
+line runs exactly like game code (same globals, same `_ENV`), and everything
+it prints lands in a 200-line scrollback. The game's `_update` pauses while
+the console is open (same gate as the pause menu); `_draw` keeps running, so
+the world stays visually alive behind the buffer, and typed keys are
+swallowed before they reach Lua - nothing leaks into `_update` when the
+console closes.
+
+```lua
+State.player.hp = 99          -- statement: mutates the live game state
+State.player.hp               -- expression: prints `99`
+/heal 99                      -- command: calls State["heal"]("99")
+```
+
+- **Expressions print their values** (the line is retried with `return`
+  prepended); statements run bare and log `ok`. A bad line logs the error
+  into the buffer - the console can never kill the session.
+- **Commands are string keys, not closures** (reload-safe re-binding):
+  `usagi.console_cmd("heal", "heal")` in your script means `/heal 99`
+  resolves `State["heal"]` at invocation time and calls it with the argument
+  string. A live reload re-binds for free because only the KEY was stored.
+  Same name replaces in place.
+- **`print` routes on dev builds**: every printed line still reaches stdout
+  AND lands in the scrollback, so opening the console shows the session's
+  recent history.
+- The toggle key is `console_key` in `usagi.conf` (a `KEY_TABLE` name,
+  default `KEY_BACKTICK`); Ctrl is fixed so a plain key never collides with
+  game bindings. Typed input is lowercase in v1 (the input snapshot carries
+  no shift state). Up/Down recall the submitted history.
+
 ## Shortcuts
 
-- Press **~** (grave/tilde) to toggle the FPS overlay. Hidden by default in
-  `dev`.
+- Press **~** (grave/tilde) to cycle the debug overlay: off -> FPS ->
+  profiler -> off. The profiler shows the per-frame section times (update /
+  draw / blit), the rolling 1s summary (avg / p50 / p99 / max), the emit
+  counters (draw primitives, fast-path batches, GPU dispatches), the Lua
+  heap, and the fixed-step readouts when `fixed_update` is set. Sampling
+  follows the overlay - it needs no `USAGI_VERBOSE=1`.
 - Press **Alt+Enter** to toggle borderless fullscreen. Persists and applies
   before the first frame on the next launch. The player owns this setting.
 - Press **Esc**, **P**, or gamepad **Start** to pause. The same keys (plus
@@ -2554,6 +2593,12 @@ Pico-8 shim covers the familiar drawing/input vocabulary.
   runs each frame, with the pause overlay rendered on top. Music pauses on menu
   open and resumes on close.
 - Press **Shift+Esc** in dev mode to quit the game.
+- Press **Ctrl+~** in dev mode to open the [console](#console-lua-repl): a Lua
+  REPL over the game's globals (`console_key` in config renames the key; Ctrl
+  is fixed so a plain key never collides with game bindings). While it is
+  open the game's `_update` is paused, `_draw` keeps running behind the
+  buffer, and typed input is swallowed before it reaches Lua. `print` lines
+  land in the scrollback on dev builds. See [Console (Lua REPL)](#console-lua-repl).
 - The engine keeps the last few seconds of gameplay (see `gif_length` in
   [Configuration](#configuration)) in memory at all times. Press **F9** or
   **Cmd/Ctrl + G** to write that buffer out as a GIF in your user Downloads dir.

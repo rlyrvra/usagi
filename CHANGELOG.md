@@ -6,6 +6,44 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- Console (Lua REPL) — the dev console (docs/0003 P2.4): Ctrl+~ toggles
+  (`console_key` in config renames the key; Ctrl is fixed so a plain key
+  never collides with game bindings; unknown names warn and fall back at
+  boot). While open the game's `_update` is paused (the pause gate, hitstop
+  semantics unchanged), `_draw` keeps running behind the buffer, and typed
+  input is swallowed before it reaches Lua. Eval seam
+  (`features::console::eval`, free-standing so headless tests drive the
+  exact production path): expressions print their values (the line is
+  retried with `return` prepended), statements log `ok`, errors land in the
+  buffer - the console can never kill the session. `usagi.console_cmd(name,
+  state_key)` stores STRING keys (reload-safe re-binding): `/heal 99`
+  resolves `State["heal"]` at invocation time and calls it with the argument
+  string; same name replaces in place; validation errors name the rule.
+  `print` routes into the 200-line scrollback on dev builds (stdout keeps
+  flowing). Line editor: printable keys + Backspace/Enter/Up/Down history,
+  lowercase v1 (the input snapshot carries no shift state - documented).
+  The `~` key now CYCLES the debug overlay: off -> FPS -> profiler -> off
+  (the old boolean show_fps is replaced by the enum). Ships with the
+  README "Console (Lua REPL)" section + the conf key list row, an android-
+  independent headless suite (`core/api/tests/console.rs`, 11 tests:
+  typing/backspace/submit incl. same-frame full-line semantics, history
+  recall, buffer cap, expression/statement/command/error paths through the
+  real VM, command validation + replacement, print routing dev/release
+  split), and `examples/perf/console/`.
+- Profiler overlay — the second stop on the `~` cycle (docs/0003 P2.9,
+  dev builds): per-frame section times (update / draw / blit, stamped
+  inline in the frame loop), the rolling 1s summary (avg / p50 / p99 / max
+  / over-budget, read from diag::Sampler's flush - no second sampling
+  path), the emit counters (draw primitives via the `with_draw` choke
+  point, fast-path batches via the vb flush, GPU dispatches via the
+  compute dispatch site - atomics drained once per frame), the Lua heap,
+  and the fixed-step readouts when `fixed_update` is set (steps/frame +
+  leftover accumulator fraction - the spiral-of-death diagnostic). Sampling
+  follows the overlay (`Sampler::set_enabled`) - visible means sampled,
+  without `USAGI_VERBOSE=1`; the env var stays sticky. GPU timing is
+  explicitly out (GL timer queries would cost a sync per read - the
+  recorded rejection). The overlay draws in game pixels inside the RT
+  (captures see it; the dev capture policy is unchanged).
 - `rng.*` — seeded PRNG streams separate from `math.random` (which stays
   untouched, engine FX included; the two never fight over one sequence).
   `rng.new(seed?)` returns a xoshiro128** stream: four 32-bit state words,

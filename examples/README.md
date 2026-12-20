@@ -136,6 +136,7 @@ First hour: read top to bottom.
 | `bunnymark/`, `bunnymark.lua` | Sprite throughput stress; the classic benchmark | `gfx.spr` | stress |
 | `usagi_stress_test/` | Benchmark harness: fixed trials, min/median, JSON report | benchmarks, `usagi.save` | dev tool |
 | `diagnostics.lua` | GC and verbose-diagnostics stress (run with `USAGI_VERBOSE=1`) | diagnostics | dev tool |
+| `console/` | The dev console + the `~` profiler cycle: live REPL on game state, `/commands` with reload-safe State keys, print scrollback, section times + counters | `usagi.console_cmd`, console, profiler | dev tool |
 
 ## games
 
