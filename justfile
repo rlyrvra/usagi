@@ -219,6 +219,7 @@ examples:
     just example shims/pico8
     just example ui/dialog
     just example audio/music
+    just example audio/buses
     just example systems/save
     just example systems/save_slots
     just example basics/easing

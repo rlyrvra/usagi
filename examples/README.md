@@ -91,6 +91,7 @@ First hour: read top to bottom.
 | --- | --- | --- | --- |
 | `sound/` | Sound-effect playback, random pitch variation | `sfx.play` | starter |
 | `music/` | Track playback and per-track modulation (duck while held) | `music.play`, `music.mutate` | easy |
+| `buses/` | Bus levels: independent sfx/music buses, linear duck ramps that hold, mute/unmute persistence, live meters + the smoke probe | `audio.bus_volume`, `audio.duck`, `audio.mute` | easy |
 
 ## systems
 

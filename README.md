@@ -1585,6 +1585,39 @@ The file stem is the name; `music/intro.ogg` is `music.play("intro")`. Music
 lives in a separate directory from sfx because the formats and lifetimes differ
 — sfx is loaded fully into memory and one-shotted, music is streamed.
 
+#### Audio buses
+
+Every sound passes through a bus before it reaches the speaker:
+`final = call volume x master (the player's volume setting) x bus`. Two buses
+exist, `"sfx"` and `"music"`, and every value clamps to `0..1`.
+
+```lua
+audio.bus_volume("music", 0.6)            -- direct set, audible immediately
+audio.bus("music")                        -- read-back
+audio.duck("music", 0.25, 0.6)            -- linear ramp toward 0.25, then hold
+audio.mute("sfx") / audio.unmute("sfx")   -- mute remembers the prior level
+audio.buses()                             -- { sfx = n, music = n }
+```
+
+- **A duck ramps and holds.** It restarts from the current level when a new
+  duck replaces it; a zero-second duck lands immediately. A hand
+  `bus_volume` set cancels that bus's duck — an intentional override.
+- **Mute persists** until `unmute`, which restores the pre-mute level
+  (1.0 when there was none). Muting twice keeps the first memory, so
+  mute/mute/unmute restores honestly.
+- **Composition with the track modulator**: `music.mutate` is a per-track
+  game volume that plain `music.play` resets; the bus is above that layer
+  and survives it — duck the music bus, and every current and future track
+  is ducked.
+- The sfx bus multiplies at play time (sounds are short); the music bus
+  re-applies live so a ramp is audible while it moves. Ramps tick with
+  real (wall-clock) dt, like `effect.transition` — slow-mo does not stretch
+  them.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `audio.*` | yes | yes | yes | yes | yes |
+
 ### `util`
 
 Drop-in math and geometry helpers. Pure Lua, no engine state, available as a

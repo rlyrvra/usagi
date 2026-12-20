@@ -718,6 +718,23 @@ local function run_update_probes()
     camera.set(0, 0)
     return true
   end)
+
+  -- audio buses (P2.2): set/read/persistence on the shared cell.
+  probe("upd", "audio.bus_volume/duck/mute", function()
+    audio.bus_volume("sfx", 0.5)
+    if math.abs(audio.bus("sfx") - 0.5) > 1e-5 then return false, "set/read " .. audio.bus("sfx") end
+    audio.duck("music", 0.3, 0.0) -- zero-second duck lands immediately
+    if math.abs(audio.bus("music") - 0.3) > 1e-5 then return false, "instant duck " .. audio.bus("music") end
+    audio.mute("sfx")
+    if audio.bus("sfx") ~= 0 then return false, "mute" end
+    audio.unmute("sfx")
+    if math.abs(audio.bus("sfx") - 0.5) > 1e-5 then return false, "unmute restore " .. audio.bus("sfx") end
+    local b = audio.buses()
+    if type(b) ~= "table" or type(b.sfx) ~= "number" then return false, "buses() shape" end
+    audio.bus_volume("sfx", 1.0)
+    audio.bus_volume("music", 1.0)
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------

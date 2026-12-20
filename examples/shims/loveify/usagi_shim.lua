@@ -62,6 +62,7 @@ end
 -- tween .................. (see "tween (stub)" section)
 -- anim ................... (see "anim (stub)" section)
 -- camera ................. (see "camera (stub)" section)
+-- audio .................. (see "audio (stub)" section)
 -- spatial ................ (see "spatial" section)
 -- draw ................... (see "draw (ported)" section)
 -- preload ................ (see "preload (ported)" section)
@@ -3063,6 +3064,24 @@ function camera.world_to_screen(wx, wy)
 end
 function camera.tick(dt) end
 
+-- === audio (stub) ===
+
+-- audio module (STUB) -------------------------------------------------------
+-- Bus levels ride the engine's voice-apply path (per-call multiply for sfx,
+-- live re-apply for music streams); Love has no equivalent hook without
+-- wrapping every play call, so v1 ships the documented stub per policy:
+-- games using `audio.*` parse and load here; bus levels do not sound.
+-- Porting (wrap love.audio.setVolume per source group) is the recorded
+-- follow-up.
+
+local audio = {}
+function audio.bus_volume(bus, v) end
+function audio.bus(bus) return 1.0 end
+function audio.duck(bus, to, seconds) end
+function audio.mute(bus) end
+function audio.unmute(bus) end
+function audio.buses() return { sfx = 1.0, music = 1.0 } end
+
 -- === spatial ===
 
 -- spatial module (PORTED) --------------------------------------------------
@@ -3831,6 +3850,7 @@ _G.timer = timer
 _G.tween = tween
 _G.anim = anim
 _G.camera = camera
+_G.audio = audio
 _G.spatial = spatial
 _G.draw = draw
 _G.preload = preload

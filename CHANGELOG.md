@@ -6,6 +6,28 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `audio.*` — bus levels between the game's call volume and the voices
+  (docs/0003 P2.2): `final = call x master x bus`, two buses (`sfx`,
+  `music`), everything clamped to 0..1. `audio.bus_volume(bus, v)` sets
+  (audible immediately, cancels that bus's duck), `audio.bus(bus)` reads the
+  ramped value, `audio.duck(bus, to, seconds)` ramps linearly then holds
+  (restarts from the current level; zero-second ducks land instantly),
+  `audio.mute`/`audio.unmute` persist and restore the pre-mute level (first
+  memory wins on double mute), `audio.buses()` snapshots both. The sfx bus
+  multiplies per play call; the music bus re-applies to the live stream so
+  ramps are audible; ramps tick wall-clock like `effect.transition`. The
+  libraries own a `bus` field pushed via `apply_bus` (Buses cell shared
+  between the Lua closures and the frame-loop ramp tick), so
+  `music.mutate` semantics are unchanged and the bus composes on top.
+  Ships with `meta/audio.lua` + the meta/README row, a loveify shim stub
+  (documented no-op per policy), `examples/audio/buses/` (live meters,
+  ducks, mute memory, USAGI_AUDIO_SMOKE probe), an android probe row, the
+  examples index row + justfile line, the README "Audio buses" section, and
+  headless coverage (buses pure math in `assets/audio/buses/tests.rs`:
+  clamps, exact ramp landing, instant ducks, per-bus duck cancellation,
+  mute memory; the Lua surface in `core/api/tests/audio.rs`: set/read/
+  clamp, mute persistence through the shared cell, tick-driven ramp into
+  the library, validation errors).
 - Boot splash — the animated "MADE WITH USAGI ENGINE" gate before the game's
   first frame (docs/0003 P2.12; default on, `splash = false` opts out). Pure
   state machine (`core/splash.rs`: hop + landing squash + text fade + shared
