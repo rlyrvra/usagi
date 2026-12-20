@@ -109,6 +109,7 @@ fn install_game_apis(
     user_font: &'static Font,
     console: &std::rc::Rc<std::cell::RefCell<crate::features::console::Console>>,
     dev_flag: bool,
+    targets: &crate::core::api::gfx::target::SharedTargets,
     input_bridge: &InputBridge,
     game_id: &crate::core::persistence::game_id::GameId,
     sfx: &Rc<std::cell::RefCell<SfxLibrary<'static>>>,
@@ -150,6 +151,7 @@ fn install_game_apis(
         sprite_size: config.sprite_size,
         clock,
         res: (config.resolution.w, config.resolution.h),
+        targets,
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
     api::usagi::register_fullscreen_api(lua, fullscreen_state)?;
@@ -391,6 +393,12 @@ impl Session {
         // Resolve the console toggle key now: an unknown name warns and
         // falls back to the backtick (0 disables the console entirely).
         let console_key_code = resolve_console_key(&config.console_key);
+        // Render targets (P3.1): the shared registry; creation defers to the
+        // frame loop (it owns &mut rl), like the shader manager's loads.
+        let targets = Rc::new(std::cell::RefCell::new(
+            crate::core::targets::TargetRegistry::new(),
+        ));
+        let _ = &targets;
         // v4.4: the overlay exists on this device when the policy lists its
         // platform OR asks for touch detection. Detect-only starts dormant:
         // hidden at boot, shown permanently on the first real touch (see
@@ -440,6 +448,7 @@ impl Session {
             user_font,
             &console,
             dev,
+            &targets,
             &input_bridge,
             &game_id,
             &sfx,
@@ -510,6 +519,7 @@ impl Session {
             profiler_snap: crate::core::diag::ProfilerSnapshot::default(),
             console_key_code,
             sections: (0.0, 0.0),
+            targets,
             screen_pixels,
             screen_px_used,
             screen_px_ttl: 0,
@@ -570,6 +580,7 @@ impl Session {
             self.user_font,
             &self.console,
             self.dev,
+            &self.targets,
             &self.input_bridge,
             &self.game_id,
             &self.sfx,

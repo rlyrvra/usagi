@@ -298,6 +298,15 @@ impl Session {
         self.shader
             .borrow_mut()
             .apply_pending(&mut self.rl, &self.thread, self.vfs.as_ref());
+        // Render-target creation drain (P3.1): same discipline as the shader
+        // manager's pending loads - the frame loop owns &mut rl.
+        let created = self
+            .targets
+            .borrow_mut()
+            .apply_pending(&mut self.rl, &self.thread);
+        for name in &created {
+            crate::msg::info!("target '{name}' created");
+        }
         // Recorder/captures are desktop-only; the Android bundle is
         // immutable (no dev mode) and there is no captures dir.
         #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
@@ -437,11 +446,15 @@ impl Session {
         // so both overlay calls can take the reference by value.
         #[allow(clippy::explicit_auto_deref)]
         let font: &Font = font;
+        // repr(transparent): the rs handle derefs to the raw ffi struct the
+        // target stack stores as its passive return path. Copied before the
+        // texture mode borrows the RT mutably.
+        let main_rt_raw = **rt;
         let mut d_rt = rl.begin_texture_mode(thread, rt);
         begin_rt_blend();
         let draw_ptr = &mut d_rt as *mut _ as *mut _;
         {
-            let _guard = crate::core::draw_context::DrawScope::set(draw_ptr);
+            let _guard = crate::core::draw_context::DrawScope::set(draw_ptr, main_rt_raw);
             if let Some(draw_fn) = draw.as_ref() {
                 match alpha {
                     // Fixed timestep: alpha = leftover/step for

@@ -227,6 +227,7 @@ examples:
     just example input/mouse_physics
     just example games/waypoint
     just example games/transition
+    just example gpu/render_target
     just example gpu/shader
     just example gpu/2d_gpu_particles
     just example gpu/3d_gpu_particles

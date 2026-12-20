@@ -1,4 +1,4 @@
-//! core/draw_context.rs (v3.0)
+//! core/draw_context.rs (v3.1)
 //!
 //! Per-frame draw-handle handoff between `run_draw` and the persistent `gfx.*`
 //! Lua closures. The closures register once at session init and cannot capture
@@ -42,6 +42,14 @@ thread_local! {
     /// contract: runtime/camera.lua floors before pushing, so the modelview
     /// translation can never smear the pixel grid.
     static CAM_STACK: RefCell<CameraStack> = RefCell::new(CameraStack::default());
+    /// Render-target switch stack (P3.1): the RT to return TO, per open
+    /// target. Bottom entry is the main RT, seeded at DrawScope::set and
+    /// cleared on drop. `gfx.target_begin` switches the framebuffer with a
+    /// flush round-trip (EndTextureMode -> BeginTextureMode - raylib's
+    /// EndTextureMode always restores the DEFAULT framebuffer, so the stack
+    /// re-binds the parent explicitly instead of relying on nesting).
+    static TARGET_STACK: RefCell<Vec<ffi::RenderTexture2D>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 /// World-to-screen offset in game pixels (P2.1). Integer type is the
@@ -97,7 +105,12 @@ pub struct DrawScope {
 }
 
 impl DrawScope {
-    pub fn set(ptr: *mut RaylibTextureMode<'static, RaylibHandle>) -> Self {
+    /// `main_rt` is a copy of the RT this scope draws into, seeded as the
+    /// bottom of the target-switch stack (P3.1).
+    pub fn set(
+        ptr: *mut RaylibTextureMode<'static, RaylibHandle>,
+        main_rt: ffi::RenderTexture2D,
+    ) -> Self {
         let raw = ptr as *mut c_void;
         FRAME_DRAW.with(|c| {
             debug_assert!(
@@ -110,6 +123,11 @@ impl DrawScope {
         // module header). Identity offset = identity matrix, the historical
         // path bit-for-bit.
         cam_apply();
+        TARGET_STACK.with(|s| {
+            let mut s = s.borrow_mut();
+            s.clear();
+            s.push(main_rt);
+        });
         Self { ptr: raw }
     }
 }
@@ -127,6 +145,10 @@ impl Drop for DrawScope {
         // Same leak rule for the camera: the overlay draws that follow the
         // drop (flash, transition, fps) speak RT pixels, not world pixels.
         cam_clear_matrix();
+        // And for the target stack: an unclosed target must not leak past
+        // the frame (the guard's EndTextureMode below already restores the
+        // default framebuffer - dropping the stack just resets the state).
+        TARGET_STACK.with(|s| s.borrow_mut().clear());
     }
 }
 
@@ -319,4 +341,76 @@ pub fn cam_offset() -> Camera {
 /// inherits the previous run's view. Mirrors `Effects::reset`.
 pub fn camera_reset() {
     CAM_STACK.with(|s| s.borrow_mut().reset());
+}
+
+// ---------------------------------------------------------------------------
+// Render targets (P3.1)
+//
+// `gfx.target_begin(name)` switches the active framebuffer with a flush
+// round-trip: rlDrawRenderBatchActive + EndTextureMode (which raylib always
+// sends back to the DEFAULT framebuffer) + BeginTextureMode on the target.
+// `target_end` pops the stack and re-binds the parent (the main RT at the
+// bottom). The camera does NOT follow into targets: BeginTextureMode resets
+// the modelview to identity and targets speak their own pixels (documented);
+// `target_end` re-applies the camera for the main RT.
+// ---------------------------------------------------------------------------
+
+unsafe extern "C" {
+    fn rlDrawRenderBatchActive();
+}
+
+/// The texture-mode handle cast to the raw pointer type it came from, so the
+/// switch can flush + rebind around it.
+fn flush_and_leave_texture_mode() {
+    unsafe {
+        rlDrawRenderBatchActive();
+        ffi::EndTextureMode();
+    }
+}
+
+fn enter_texture_mode(rt: ffi::RenderTexture2D) {
+    unsafe {
+        ffi::BeginTextureMode(rt);
+    }
+}
+
+/// `gfx.target_begin` entry: switches the active framebuffer. The registry
+/// is read through the caller-provided lookup; the stack tracks the return
+/// path. Nesting an open target is a catchable error (stack depth 1 in v1
+/// for parent = main RT; the error names the rule).
+pub fn target_begin(rt: ffi::RenderTexture2D) -> Result<(), mlua::Error> {
+    let depth = TARGET_STACK.with(|s| s.borrow().len());
+    if depth > 1 {
+        return Err(mlua::Error::external(
+            "gfx.target_begin: a target is already open (stack depth 1) - call gfx.target_end first",
+        ));
+    }
+    flush_and_leave_texture_mode();
+    enter_texture_mode(rt);
+    TARGET_STACK.with(|s| s.borrow_mut().push(rt));
+    Ok(())
+}
+
+/// `gfx.target_end` entry: pops the stack and re-binds the parent. Returns
+/// true when the camera must be re-applied (the parent is the main RT).
+pub fn target_end() -> Result<bool, mlua::Error> {
+    let popped = TARGET_STACK.with(|s| s.borrow_mut().pop());
+    match popped {
+        Some(parent) => {
+            flush_and_leave_texture_mode();
+            enter_texture_mode(parent);
+            // The bottom of the stack is the main RT: reapply its camera.
+            let is_main = TARGET_STACK.with(|s| s.borrow().len() == 1);
+            if is_main {
+                cam_apply();
+            }
+            Ok(is_main)
+        }
+        None => Err(mlua::Error::external("gfx.target_end: no target is open")),
+    }
+}
+
+/// Frame-end state reset (the DrawScope drop calls this).
+pub fn targets_frame_reset() {
+    TARGET_STACK.with(|s| s.borrow_mut().clear());
 }

@@ -6,6 +6,29 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `gfx.target_*` — named render targets (docs/0003 P3.1): `target_new(name,
+  w, h, opts?)` queues a creation (max 8 concurrent, POINT default,
+  `filter = "linear"` opt-in, re-creation replaces; the frame loop drains
+  the queue with the live handle, the shader-manager discipline),
+  `target_begin`/`target_end` switch the framebuffer with a flush
+  round-trip (raylib's EndTextureMode always restores the DEFAULT
+  framebuffer, so the return path is an explicit re-bind, not nesting — the
+  stack is seeded at DrawScope entry and cleared on drop, so an unclosed
+  target can never eat a frame), `target_draw` blits the target into the
+  current scope at native size, `target_size` reads dimensions, and
+  `target_px` reads a pixel back (per-call GPU-to-CPU copy; the TTL cache
+  is the recorded follow-up). Locked decisions: targets speak their own
+  pixels (the camera does not follow — BeginTextureMode resets the
+  modelview; `target_end` re-applies the camera for the main RT), clip
+  state force-ends on a switch (a scissor rect in the old RT's pixels must
+  not survive), and begin-while-open is a catchable naming error. The
+  registry is a session field with its owner handles declared before
+  `RaylibHandle` (the drop-order invariant). Ships with meta stubs,
+  `examples/gpu/render_target/` (minimap + portal pair, linear A/B, clip
+  composition, USAGI_TARGET_SMOKE probe), the examples index row + justfile
+  line, the README "Render Targets" section, and headless registry coverage
+  (`core/targets/tests.rs`: validation, the cap naming itself, replace
+  semantics, unknown-name misses).
 - Console (Lua REPL) — the dev console (docs/0003 P2.4): Ctrl+~ toggles
   (`console_key` in config renames the key; Ctrl is fixed so a plain key
   never collides with game bindings; unknown names warn and fall back at

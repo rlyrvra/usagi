@@ -1019,3 +1019,46 @@ function gfx.clip_begin(x, y, w, h) end
 
 ---Ends the active clip. No-op when nothing is active.
 function gfx.clip_end() end
+
+---Creates a named render target (P3.1), queued and created next frame
+---(the engine owns the GL handle). Up to 8 concurrent targets. POINT
+---filter by default; `opts.filter = "linear"` opts into smooth sampling.
+---Re-creating a name replaces it.
+---@param name string   the registry name
+---@param w number      width in pixels (> 0)
+---@param h number      height in pixels (> 0)
+---@param opts? table   `{ filter = "point"|"linear" }`
+function gfx.target_new(name, w, h, opts) end
+
+---Switches drawing to the named target. While a target is open, draw
+---calls speak TARGET pixels (the camera does not follow; targets are
+---separate buffers). Nesting an open target is a catchable error.
+---Unclosed targets reset at frame end.
+---@param name string  the registry name
+function gfx.target_begin(name) end
+
+---Ends the open target and returns to the previous buffer (the main RT
+---at the bottom of the stack). Nothing open is a catchable error.
+function gfx.target_end() end
+
+---Blits the named target's texture into the current draw scope at its
+---native size. alpha is the optional opacity (0..1, default 1).
+---@param name string    the registry name
+---@param x number       destination x in the current scope's pixels
+---@param y number       destination y
+---@param alpha? number  opacity 0..1
+function gfx.target_draw(name, x, y, alpha) end
+
+---The named target's `(width, height)`. Errors name the registry when
+---the target does not exist.
+---@param name string  the registry name
+---@return number w, number h
+function gfx.target_size(name) end
+
+---Reads one pixel from the named target (GPU-to-CPU copy per call).
+---Returns `r, g, b, a`; out-of-range reads zero.
+---@param name string  the registry name
+---@param x number     pixel x
+---@param y number     pixel y
+---@return number r, number g, number b, number a
+function gfx.target_px(name, x, y) end

@@ -2444,6 +2444,53 @@ gfx.text(i18n.t("hud.score", { points = 120 }), 10, 20, gfx.COLOR_WHITE)
 | --- | --- | --- | --- | --- | --- |
 | `i18n.*` | yes | yes | yes | yes | yes |
 
+### Render Targets (Advanced)
+
+`gfx.target_*` draws into named offscreen buffers and blits them back into
+the frame at any size — the minimap / portal / "draw the world twice" family.
+Up to 8 concurrent targets; POINT filter by default (pixel art stays crisp),
+`filter = "linear"` opt-in for post-style buffers.
+
+```lua
+-- _init: queue the targets (created next frame; the engine owns the GL handle)
+gfx.target_new("minimap", 64, 64)
+gfx.target_new("portal", 96, 96, { filter = "linear" })
+
+-- _draw: draw into a target at its own resolution...
+gfx.target_begin("minimap")
+gfx.clear(gfx.COLOR_BLACK)
+gfx.rect_fill(0, 0, 64, 64, gfx.COLOR_DARK_BLUE)
+gfx.circ_fill(32, 32, 4, gfx.COLOR_YELLOW)
+gfx.target_end()
+
+-- ...then blit it into the frame (native size, or stretched by the draw)
+gfx.target_draw("minimap", 250, 20)
+```
+
+Locked behavior:
+
+- **Targets are separate buffers.** The camera does not follow into a
+  target (`BeginTextureMode` resets the modelview): draw in TARGET pixels.
+  `camera.push/pop` + targets compose for in-target world views.
+- **The switch is a flush round-trip, not nesting.** `target_end` returns
+  to the parent (the main RT at the bottom); a target open while another
+  begins is a catchable error; unclosed targets reset at frame end — an
+  unclosed target can never eat a frame.
+- **`gfx.clip_begin` + targets compose** (the clip scissors the blit), and
+  clip state force-ends on a switch (a scissor rect in the old RT's pixels
+  must not survive into the new one).
+- **Creation defers one frame** (the engine owns `&mut rl`, the same
+  discipline as shader loads): `target_begin` on an uncreated name is a
+  catchable error that says so. Re-creating a name replaces it.
+- **`gfx.target_px`** reads a pixel back (GPU→CPU copy per call — a debug
+  tool, not a per-pixel loop; the TTL cache is the recorded follow-up).
+- All platforms with render textures (GL/GLES/WebGL2 — every backend the
+  fork ships) support targets; the compute-gated paths are unrelated.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `gfx.target_*` | yes | yes | yes | yes | yes |
+
 ### Shaders (Advanced)
 
 Post-process GLSL fragment shaders run as the final pass when the game's render

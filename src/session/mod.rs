@@ -417,6 +417,9 @@ struct Session {
     /// or after the splash is done). GPU resource: declared before `rl` so
     /// the drop order invariant holds.
     splash_logo: Option<Texture2D>,
+    /// The named render-target registry (P3.1). The owners Vec carries the
+    /// unload-on-drop handles; declared before `rl` per the invariant.
+    targets: std::rc::Rc<std::cell::RefCell<crate::core::targets::TargetRegistry>>,
 
     // Raylib handle last: drops after every GPU resource above, so
     // `CloseWindow` runs only once textures/render targets are unloaded.

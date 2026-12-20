@@ -25,5 +25,6 @@ pub mod preprocess;
 pub mod recolor;
 pub mod shader;
 pub mod splash;
+pub mod targets;
 pub mod version;
 pub mod vfs;

@@ -884,7 +884,7 @@ Locked decisions:
 
 ## Phase 3 implementations
 
-### P3.1 `gfx.target_*` — render targets (Engine, L)
+### P3.1 `gfx.target_*` — render targets (Engine, L) — landed
 
 Files: `src/core/api/gfx/target.rs` (new), `src/core/draw_context.rs`
 (DrawScope target stack), `src/session/mod.rs` (target registry — drop order

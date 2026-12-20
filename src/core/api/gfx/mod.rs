@@ -1,4 +1,4 @@
-//! core/api/gfx/mod.rs (v1.1)
+//! core/api/gfx/mod.rs (v1.2)
 //!
 //! The `gfx` Lua surface, split by concern: `query` (CPU pixel readers and image
 //! metadata), `shape` (clear + geometric draws), `text`, `draw` (sprite/image),
@@ -34,6 +34,7 @@ mod query;
 mod rlgl;
 mod shape;
 mod swap;
+pub(crate) mod target;
 mod text;
 mod vb;
 
@@ -57,6 +58,9 @@ pub(crate) struct GfxCtx<'a> {
     /// The game RT bounds, in game pixels. Boot-fixed per session (the
     /// resolution cannot change mid-run), used by `gfx.clip_begin`'s clamp.
     pub res: (f32, f32),
+    /// The named render-target registry (P3.1). Shared with the session,
+    /// which drains creation requests with the live handle per frame.
+    pub targets: &'a crate::core::api::gfx::target::SharedTargets,
 }
 
 /// Registers the whole `gfx` surface. Each concern owns its own closures.
@@ -78,6 +82,7 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     particles::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
+    target::register_targets(lua, gfx_tbl, ctx.targets)?;
     Ok(())
 }
 
