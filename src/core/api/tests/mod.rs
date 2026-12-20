@@ -1,4 +1,4 @@
-//! core/api/tests/mod.rs (v1.2)
+//! core/api/tests/mod.rs (v1.3)
 //!
 //! Tests grouped by the concern each one locks: the FFI-boundary
 //! guards, error recording, static setup (globals / constants /
@@ -11,6 +11,7 @@
 
 mod anim;
 mod batch;
+mod camera;
 mod clip;
 mod draw;
 mod errors;
