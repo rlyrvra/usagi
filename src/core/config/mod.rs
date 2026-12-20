@@ -1,4 +1,4 @@
-//! core/config/mod.rs (v4.5)
+//! core/config/mod.rs (v4.6)
 //!
 //! Project config: frontmatter > usagi.conf > deprecated `_config()`, merged
 //! per-field. Text sources parse once and feed both the pre-script dimension
@@ -265,6 +265,11 @@ pub struct Config {
     /// `_draw` receives the leftover-accumulator fraction as a second arg
     /// for interpolation. Loop-contract knob, not a subsystem gate.
     pub fixed_update: Option<f32>,
+    /// Boot splash (v4.6): the animated "MADE WITH USAGI ENGINE" gate plays
+    /// before the game's first frame. Default on (engine branding, the
+    /// Unity-personal analog); `splash = false` opts out for games that ship
+    /// their own opening or cannot spare the 1.8 s. Any input skips it.
+    pub splash: bool,
     /// Android manifest `versionCode` (export-time only, v4.3).
     pub android_version_code: Option<u32>,
     /// Android manifest `versionName` (export-time only, v4.3).
@@ -292,6 +297,7 @@ impl Default for Config {
             touch_opacity: 1.0,
             max_fps: None,
             fixed_update: None,
+            splash: true,
             android_version_code: None,
             android_version_name: None,
         }
@@ -321,6 +327,7 @@ struct Partial {
     touch_opacity: Option<f32>,
     max_fps: Option<u32>,
     fixed_update: Option<f32>,
+    splash: Option<bool>,
     android_version_code: Option<u32>,
     android_version_name: Option<String>,
 }

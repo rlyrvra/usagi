@@ -1,9 +1,10 @@
 //! session/frame.rs (v1.7)
 //!
 //! One frame, top to bottom: quit guard, gamepad probe, reload, recolor tick,
-//! fullscreen reconcile, hotkeys, dt clamp, focus gate, pause transition, input
-//! sample + swallow, axis snapshot, cursor, elapsed, music, update/draw, shader
-//! drain, recorder, pixel snapshot, blit + overlays, diagnostics.
+//! fullscreen reconcile, hotkeys, dt clamp, focus gate, boot splash gate,
+//! pause transition, input sample + swallow, axis snapshot, cursor, elapsed,
+//! music, update/draw, shader drain, recorder, pixel snapshot, blit +
+//! overlays, diagnostics.
 //!
 //! Ordering is load-bearing:
 //! - The swallow mask is captured while the pause menu is open or just closed
@@ -207,6 +208,14 @@ impl Session {
         // the session.
         self.elapsed.set(self.elapsed.get() + dt as f64);
         let _ = self.usagi_tbl.set("elapsed", self.elapsed.get());
+        // Boot splash gate (P2.12): while the splash plays, the game does not
+        // run yet - no pause menu, no `_update`/`_draw`, no tick seam, no
+        // recorder, no readback. Input IS sampled above: any press skips.
+        // `usagi.elapsed` keeps ticking (wall-clock, as documented); the game
+        // loop's dt starts fresh when the gate opens.
+        if self.config.splash && self.splash.active() {
+            return self.run_splash_frame(dt, screen_w, screen_h);
+        }
         if self.pause.just_opened() {
             self.music.borrow_mut().pause();
         }
@@ -524,5 +533,125 @@ impl Session {
             let images = self.images.borrow();
             overlay.draw(&mut d, &images);
         }
+    }
+
+    /// One splash frame (P2.12): tick or skip, draw the choreography onto the
+    /// RT in game pixels (crisp through the normal blit; captures and the
+    /// post shader see it too), then run the post-frame tail minus the parts
+    /// the game owns: no recorder (captures start with the game), no readback
+    /// snapshot (no Lua ran; a `get_px` latched by `_init` stays pending until
+    /// the gate opens). Errors surface through the blit's overlay like any
+    /// frame - a broken `_init` is visible behind the fade.
+    fn run_splash_frame(&mut self, dt: f32, screen_w: i32, screen_h: i32) -> bool {
+        // Skip on any input (edge-based, the same snapshot Lua would read);
+        // otherwise advance with the raw clamped frame dt (wall clock - the
+        // splash plays at real speed under slow-mo, matching the transition).
+        if self.input_bridge.state.get().any_pressed() {
+            self.splash.skip();
+        } else {
+            self.splash.tick(dt);
+        }
+        if self.splash.active() {
+            let res = self.config.resolution;
+            // Lazy logo decode: the embedded 16x16 icon, POINT-filtered, one
+            // texture per session. Failure is non-fatal (text-only splash).
+            if self.splash_logo.is_none()
+                && let Ok(img) =
+                    Image::load_image_from_mem(".png", crate::core::platform::icon::ICON_PNG)
+                && let Ok(tex) = self.rl.load_texture_from_image(&self.thread, &img)
+            {
+                tex.set_texture_filter(&self.thread, TextureFilter::TEXTURE_FILTER_POINT);
+                self.splash_logo = Some(tex);
+            }
+            let logo_a = self.splash.logo_alpha();
+            let text_a = self.splash.text_alpha();
+            let hop = self.splash.hop_offset();
+            let squash = self.splash.squash();
+            let bob = self.splash.bob();
+            // Scale the choreography with the resolution: the logo is 16px
+            // source art; the reference height is 180 game pixels. Text sizes
+            // stay integer multiples of the font's native size so the pixel
+            // font stays crisp.
+            let logo_px = ((res.w / 80.0).round().max(2.0) * 16.0).min(res.h * 0.4);
+            let unit = (res.h / 180.0).max(1.0);
+            let logo_cx = res.w / 2.0;
+            let logo_cy = res.h * 0.40 + (hop + bob) * unit;
+            let text_unit = ((logo_px / 64.0).round() as i32).max(1) as f32;
+            let made_size = crate::core::assets::font::MONOGRAM_SIZE as f32 * text_unit;
+            let title_size = made_size * 2.0;
+            let line1_y = res.h * 0.62;
+            let line2_y = line1_y + made_size * 1.5;
+            let Self {
+                rl,
+                thread,
+                rt,
+                splash_logo,
+                font,
+                ..
+            } = self;
+            // `font` is `&mut &'static Font` out of the destructure; flatten
+            // it so both draw_text_ex calls can take the reference by value.
+            #[allow(clippy::explicit_auto_deref)]
+            let font: &Font = font;
+            let mut d_rt = rl.begin_texture_mode(thread, rt);
+            begin_rt_blend();
+            d_rt.clear_background(Color::BLACK);
+            if logo_a > 0
+                && let Some(tex) = splash_logo.as_ref()
+            {
+                // Center-origin dest rect: the landing squash scales around
+                // the middle, not the corner.
+                let dst_w = logo_px;
+                let dst_h = logo_px * squash;
+                d_rt.draw_texture_pro(
+                    tex,
+                    Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: tex.width as f32,
+                        height: tex.height as f32,
+                    },
+                    Rectangle {
+                        x: logo_cx,
+                        y: logo_cy,
+                        width: dst_w,
+                        height: dst_h,
+                    },
+                    Vector2::new(dst_w / 2.0, dst_h / 2.0),
+                    0.0,
+                    Color::new(255, 255, 255, logo_a),
+                );
+            }
+            if text_a > 0 {
+                let made = "MADE WITH";
+                let title = "USAGI ENGINE";
+                let m1 = font.measure_text(made, made_size, 0.0);
+                let m2 = font.measure_text(title, title_size, 0.0);
+                d_rt.draw_text_ex(
+                    font,
+                    made,
+                    Vector2::new((res.w - m1.x) / 2.0, line1_y),
+                    made_size,
+                    0.0,
+                    Color::new(194, 195, 199, text_a),
+                );
+                d_rt.draw_text_ex(
+                    font,
+                    title,
+                    Vector2::new((res.w - m2.x) / 2.0, line2_y),
+                    title_size,
+                    0.0,
+                    Color::new(255, 255, 255, text_a),
+                );
+            }
+            end_rt_blend();
+        }
+        self.shader
+            .borrow_mut()
+            .apply_pending(&mut self.rl, &self.thread, self.vfs.as_ref());
+        self.blit_and_overlay(screen_w, screen_h);
+        self.gc_guard.tick(&self.lua);
+        self.diag.record(dt, &self.lua);
+        true
     }
 }

@@ -465,6 +465,8 @@ impl Session {
             tick_run,
             stepper: super::FixedStepper::new(),
             draw_alpha: None,
+            splash: crate::core::splash::Splash::new(),
+            splash_logo: None,
             screen_pixels,
             screen_px_used,
             screen_px_ttl: 0,

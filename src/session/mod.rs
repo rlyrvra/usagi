@@ -175,6 +175,12 @@ struct Session {
     /// argument when `fixed_update` is set; `None` = today's one-arg call.
     draw_alpha: Option<f32>,
 
+    /// Boot splash state (P2.12): active from session construction, the
+    /// frame loop runs it before the pause menu and the game path until it
+    /// fades out or the player presses anything. Session-lifetime, NOT VM
+    /// state: F5 does not replay the branding.
+    splash: crate::core::splash::Splash,
+
     /// CPU snapshot of the most recently rendered frame, refreshed at
     /// the end of every `frame()` and read by `gfx.get_px(x, y)` in the
     /// next tick's `_update` and `_draw`. `None` on the first frame;
@@ -360,6 +366,12 @@ struct Session {
     /// low-water mark, whatever the pacing constants or the mode. Silent
     /// in healthy runs.
     gc_guard: crate::core::lua::HeapGuard,
+
+    /// The boot splash logo texture, decoded lazily from the embedded
+    /// default icon on the first splash frame (zero cost when `splash = false`
+    /// or after the splash is done). GPU resource: declared before `rl` so
+    /// the drop order invariant holds.
+    splash_logo: Option<Texture2D>,
 
     // Raylib handle last: drops after every GPU resource above, so
     // `CloseWindow` runs only once textures/render targets are unloaded.

@@ -1,4 +1,4 @@
-//! core/input/state.rs (v1.4)
+//! core/input/state.rs (v1.5)
 //!
 //! Per-frame sampling and the snapshot accessors. The `InputState` struct
 //! itself lives in the parent so its private fields stay reachable to the
@@ -247,6 +247,21 @@ impl InputState {
             .filter(|i| (*i as usize) < BINDINGS.len())
             .map(|i| self.actions_released & (1 << i) != 0)
             .unwrap_or(false)
+    }
+
+    /// True when any key, bound action, mouse button, or touch press
+    /// happened this frame. The boot-splash skip signal: the splash must not
+    /// have to guess which device the player favors, and the whole snapshot
+    /// is already edge-based (a held key from a previous frame does not
+    /// re-fire). Virtual overlay presses ride `actions_pressed` like physical
+    /// ones, so a tap on a touch button skips too.
+    pub fn any_pressed(&self) -> bool {
+        self.actions_pressed != 0
+            || self.keys_pressed != 0
+            || self.mouse_left_pressed
+            || self.mouse_right_pressed
+            || self.mouse_middle_pressed
+            || self.touch_pressed != 0
     }
 
     pub fn mouse_button_down(&self, button: u32) -> bool {

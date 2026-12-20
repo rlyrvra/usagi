@@ -24,5 +24,6 @@ pub mod platform;
 pub mod preprocess;
 pub mod recolor;
 pub mod shader;
+pub mod splash;
 pub mod version;
 pub mod vfs;
