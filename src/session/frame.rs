@@ -546,6 +546,18 @@ impl Session {
     /// Blits the game RT to the window over a true-black background, then draws
     /// the error overlay outside the shader scope so it isn't warped.
     fn blit_and_overlay(&mut self, screen_w: i32, screen_h: i32) {
+        // The shader chain runs BEFORE the window draw: both need &mut rl,
+        // and the chain's final output replaces the main RT as the blit
+        // source (shake and the view transform compose with the FINAL blit,
+        // unchanged from the single path).
+        let chain_len = self.shader.borrow().chain_len();
+        // Option<RenderTexture2D>: the chain's last output, or None (the
+        // no-chain path blits the main RT below).
+        let chain_src = if chain_len > 0 {
+            self.run_shader_chain(chain_len, self.config.resolution)
+        } else {
+            None
+        };
         let shake = if self.pause.open {
             (0.0, 0.0)
         } else {
@@ -585,12 +597,13 @@ impl Session {
             d.draw_rectangle(rect_x, rect_y, foot_w, foot_h, color(self.last_clear.get()));
         }
         {
-            let mut sm = self.shader.borrow_mut();
-            if let Some(shader) = sm.active_shader_mut() {
-                let mut s = d.begin_shader_mode(shader);
+            if let Some(final_tex) = chain_src {
+                // The chain's last output replaces the main RT as the blit
+                // source (a passive texture handle; forgotten right after
+                // the draw - the temps own the unload).
                 draw_render_target(
-                    &mut s,
-                    &mut self.rt,
+                    &mut d,
+                    &final_tex,
                     screen_w,
                     screen_h,
                     res,
@@ -600,17 +613,42 @@ impl Session {
                     rotation,
                 );
             } else {
-                draw_render_target(
-                    &mut d,
-                    &mut self.rt,
-                    screen_w,
-                    screen_h,
-                    res,
-                    self.config.pixel_perfect,
-                    self.config.screen_fit,
-                    shake,
-                    rotation,
-                );
+                // Passive handle over the main RT's texture: repr-
+                // transparent read + rewrap; forgotten after the draw (the
+                // session's rt owner does the unload).
+                let main_tex = unsafe {
+                    let raw: ffi::RenderTexture2D =
+                        std::ptr::read(&self.rt as *const RenderTexture2D as *const _);
+                    Texture2D::from_raw(raw.texture)
+                };
+                let mut sm = self.shader.borrow_mut();
+                if let Some(shader) = sm.active_shader_mut() {
+                    let mut s = d.begin_shader_mode(shader);
+                    draw_render_target(
+                        &mut s,
+                        &main_tex,
+                        screen_w,
+                        screen_h,
+                        res,
+                        self.config.pixel_perfect,
+                        self.config.screen_fit,
+                        shake,
+                        rotation,
+                    );
+                } else {
+                    draw_render_target(
+                        &mut d,
+                        &main_tex,
+                        screen_w,
+                        screen_h,
+                        res,
+                        self.config.pixel_perfect,
+                        self.config.screen_fit,
+                        shake,
+                        rotation,
+                    );
+                }
+                std::mem::forget(main_tex);
             }
         }
         if let Some(ref err) = self.last_error {
@@ -620,6 +658,112 @@ impl Session {
             let images = self.images.borrow();
             overlay.draw(&mut d, &images);
         }
+    }
+
+    /// The shader-chain blit loop (P3.2): sequential full-screen passes over
+    /// ping-ponged intermediates at the game resolution. Pass i reads the
+    /// previous output (the main RT for pass 0) and writes an intermediate
+    /// (or, for the last pass, the RT the caller blits to screen - the final
+    /// output lands in a temp either way; the blit picks it up). Uniforms
+    /// drained at apply_pending per pass; shake and the view transform
+    /// compose with the FINAL screen blit, unchanged from the single path.
+    fn run_shader_chain(
+        &mut self,
+        chain_len: usize,
+        res: crate::config::Resolution,
+    ) -> Option<Texture2D> {
+        // Ensure the intermediate pool exists. The pool holds the rs owner
+        // handles (unload-on-drop, declared before rl); each pass reads and
+        // writes through passive ffi copies (repr(transparent)).
+        while self.chain_temps.len() < chain_len {
+            match self
+                .rl
+                .load_render_texture(&self.thread, res.w as u32, res.h as u32)
+            {
+                Ok(tex) => {
+                    tex.texture()
+                        .set_texture_filter(&self.thread, TextureFilter::TEXTURE_FILTER_POINT);
+                    self.chain_temps.push(tex);
+                }
+                Err(e) => {
+                    crate::msg::err!("shader chain: intermediate creation failed: {e}");
+                    return None;
+                }
+            }
+        }
+        // The source is tracked by slot: None = the main RT, Some(i) =
+        // intermediate i (the previous pass's output). The rs owners stay in
+        // the temps vec / the session field, which own the unload.
+        let mut src_slot: Option<usize> = None;
+        for i in 0..chain_len {
+            let mut sm = self.shader.borrow_mut();
+            let Some(shader) = sm.chain_pass(i) else {
+                break;
+            };
+            let shader_ptr = shader as *mut Shader;
+            // repr(transparent): read the ffi struct out of the owner (a
+            // passive copy - the rs owner keeps its unload-on-drop).
+            let (rt_w, rt_h, rt_tex): (i32, i32, ffi::Texture2D) = match src_slot {
+                Some(idx) => {
+                    let o = &self.chain_temps[idx];
+                    let raw: ffi::RenderTexture2D =
+                        unsafe { std::ptr::read(o as *const RenderTexture2D as *const _) };
+                    (raw.texture.width, raw.texture.height, raw.texture)
+                }
+                None => {
+                    let raw: ffi::RenderTexture2D =
+                        unsafe { std::ptr::read(&self.rt as *const RenderTexture2D as *const _) };
+                    (raw.texture.width, raw.texture.height, raw.texture)
+                }
+            };
+            let (src_w, src_h) = (rt_w as f32, rt_h as f32);
+            let src_tex_raw = rt_tex;
+            drop(sm);
+            unsafe {
+                // repr(transparent): the owner derefs to the raw ffi struct
+                // BeginTextureMode takes; the borrow is short-lived.
+                let dst_owner = &mut self.chain_temps[i];
+                let mut dst_raw = **dst_owner;
+                let (dst_w, dst_h) = (dst_raw.texture.width as f32, dst_raw.texture.height as f32);
+                let mut d = self.rl.begin_texture_mode(&self.thread, &mut dst_raw);
+                let mut s = d.begin_shader_mode(&mut *shader_ptr);
+                // Full-screen copy: src texture over dst's full extent. The
+                // Texture2D handle is built raw and forgotten - dropping it
+                // would unload a texture the temps own.
+                let src_handle = Texture2D::from_raw(src_tex_raw);
+                s.draw_texture_pro(
+                    &src_handle,
+                    Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: src_w,
+                        height: src_h,
+                    },
+                    Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: dst_w,
+                        height: dst_h,
+                    },
+                    Vector2::new(0.0, 0.0),
+                    0.0,
+                    Color::WHITE,
+                );
+                std::mem::forget(src_handle);
+            }
+            // The next pass reads what this pass wrote.
+            src_slot = Some(i);
+        }
+        // The final output slot, returned as a PASSIVE Texture2D handle
+        // (raw, built via from_raw): the owner in the temps vec keeps the
+        // unload, so the caller must forget this handle after the blit
+        // (dropping it would unload the chain's output mid-session).
+        src_slot.map(|i| {
+            let o = &self.chain_temps[i];
+            let raw: ffi::RenderTexture2D =
+                unsafe { std::ptr::read(o as *const RenderTexture2D as *const _) };
+            unsafe { Texture2D::from_raw(raw.texture) }
+        })
     }
 
     /// The console eval seam (P2.4): delegates to the free-standing

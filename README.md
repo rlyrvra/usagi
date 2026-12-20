@@ -2491,6 +2491,37 @@ Locked behavior:
 | --- | --- | --- | --- | --- | --- |
 | `gfx.target_*` | yes | yes | yes | yes | yes |
 
+### Shader Chains (Advanced)
+
+`gfx.shader_chain` runs up to 4 full-screen post passes IN ORDER at blit
+time, over ping-ponged intermediates at the game resolution. The chain and
+`gfx.shader_set` are mutually exclusive — the last call wins; `nil` returns
+to the single-shader semantics.
+
+```lua
+gfx.shader_chain({ "crt", "bloom", "grade" })  -- applied in order at blit
+gfx.shader_chain(nil)                          -- back to shader_set semantics
+gfx.shader_uniform("crt", "u_time", t)         -- per-pass uniform routing
+gfx.shader_uniform("u_time", t)                -- the active shader / pass
+```
+
+- **Uniform routing is per pass.** The 3-arg `shader_uniform(pass, name,
+  value)` sends a uniform to the named chain pass; the 2-arg form feeds
+  the active shader. Uniforms a pass does not declare are silent no-ops
+  (the standing rule).
+- **Each pass resolves its `_es` variants independently** — the platform
+  fallback applies per pass, so mixing a GLES2-safe pass with a desktop
+  one works.
+- **Costs one intermediate per pass** (created lazily at the game
+  resolution, reused across frames) and capped at 4 passes — a longer list
+  errors naming the cap. The six-uniform light cap and bloom-4K costs
+  documented in `docs/0100-gpu-improvements.md` apply verbatim.
+- **Shake and the view transform compose with the FINAL blit**, unchanged
+  from the single-pass path: the chain rewrites the RT contents, the blit
+  still owns placement.
+- Live reload rebuilds the whole chain on any pass's source change,
+  preserving each pass's cached uniforms.
+
 ### Shaders (Advanced)
 
 Post-process GLSL fragment shaders run as the final pass when the game's render

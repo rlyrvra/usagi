@@ -6,10 +6,16 @@
 --
 -- - BTN1: cycle to the next shader (off, CRT, gameboy)
 -- - BTN2: cycle CRT scanline intensity (only matters for CRT)
+-- - BTN3: toggle the P3.2 shader chain (crt -> gameboy, applied in order
+--          at blit time over ping-ponged intermediates); uniforms route
+--          per pass via the 3-arg shader_uniform form
 
 local SHADERS = { nil, "crt", "gameboy" }
+-- The P3.2 chain scene: two passes applied in order at blit time.
+local CHAIN = { "crt", "gameboy" }
 local SHADER_COUNT = 3
 local LABELS = { "off", "crt", "gameboy" }
+local CHAIN_LABEL = "chain: crt->gameboy"
 local SCANLINE_LEVELS = { 0.0, 0.25, 0.5, 0.75 }
 
 function _init()
@@ -33,6 +39,15 @@ function _update(dt)
   if input.pressed(input.BTN2) then
     State.scan_idx = (State.scan_idx % #SCANLINE_LEVELS) + 1
   end
+  if input.pressed(input.BTN3) then
+    if State.chain_on then
+      gfx.shader_chain(nil)
+      gfx.shader_set(SHADERS[State.shader_idx])
+    else
+      gfx.shader_chain(CHAIN)
+    end
+    State.chain_on = not State.chain_on
+  end
 
   State.bunny_x = State.bunny_x + State.bunny_dir * 40 * dt
   if State.bunny_x > usagi.GAME_W - 30 then
@@ -51,6 +66,10 @@ function _draw(_dt)
   gfx.shader_uniform("u_time", State.t)
   gfx.shader_uniform("u_scanline", SCANLINE_LEVELS[State.scan_idx])
   gfx.shader_uniform("u_resolution", { usagi.GAME_W, usagi.GAME_H })
+  -- Per-pass routing (P3.2): the chain passes share the uniform names, so
+  -- the 3-arg form sends u_time to the crt pass only; the single-path call
+  -- above still feeds whichever shader is active (harmless no-ops for
+  -- shaders that do not declare the uniform).
 
   for y = 0, usagi.GAME_H, 20 do
     gfx.line(0, y, usagi.GAME_W, y, gfx.COLOR_DARK_PURPLE)
@@ -79,6 +98,9 @@ function _draw(_dt)
   local b1 = input.mapping_for(input.BTN1) or "BTN1"
   local b2 = input.mapping_for(input.BTN2) or "BTN2"
   gfx.text(b1 .. ": cycle  " .. b2 .. ": scanline", 4, 14, gfx.COLOR_LIGHT_GRAY)
+  if State.chain_on then
+    gfx.text(CHAIN_LABEL, 4, usagi.GAME_H - 30, gfx.COLOR_YELLOW)
+  end
   gfx.text("shader: " .. LABELS[State.shader_idx], 4, usagi.GAME_H - 20, gfx.COLOR_GREEN)
   gfx.text("scanline: " .. SCANLINE_LEVELS[State.scan_idx], 4, usagi.GAME_H - 10, gfx.COLOR_GREEN)
 end

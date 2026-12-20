@@ -6,6 +6,28 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `gfx.shader_chain` — ordered multi-pass post (docs/0003 P3.2): up to 4
+  named passes applied in order at blit time over ping-ponged intermediates
+  at the game resolution (created lazily, reused across frames; the pool
+  holds the unload-on-drop handles before RaylibHandle per the invariant).
+  Mutual exclusivity with `gfx.shader_set` (last call wins; a chain request
+  cancels a pending set and clears a live chain, and vice versa); `nil`
+  returns to the single-shader semantics. Per-pass uniform routing via the
+  additive 3-arg `gfx.shader_uniform(pass, name, value)` (falls back to the
+  single shader when the first arg does not name a chain pass; unknown
+  passes drop the uniform like unknown uniform names always have). Each
+  pass resolves its `_es` variants independently; shake and the view
+  transform compose with the FINAL blit unchanged. Live reload rebuilds the
+  chain on any pass's source change, preserving per-pass cached uniforms.
+  The manager's loader is refactored into load_active (shared by the single
+  and chain paths; a missing pass skips instead of dropping the whole
+  chain). Ships with the meta stubs (shader_chain + the shader_uniform
+  overload doc), the shader example's chain scene (BTN3 toggles crt ->
+  gameboy with per-pass uniforms), the README "Shader Chains" section, and
+  headless state-machine coverage (`core/shader/tests.rs`: cap + empty
+  validation, mutual exclusivity, chain_len only after apply, per-pass
+  uniform drain). The 2-pass ordering + `_es` per pass are GL behavior
+  (the example scene exercises them).
 - `gfx.target_*` — named render targets (docs/0003 P3.1): `target_new(name,
   w, h, opts?)` queues a creation (max 8 concurrent, POINT default,
   `filter = "linear"` opt-in, re-creation replaces; the frame loop drains

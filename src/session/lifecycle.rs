@@ -520,6 +520,7 @@ impl Session {
             console_key_code,
             sections: (0.0, 0.0),
             targets,
+            chain_temps: Vec::new(),
             screen_pixels,
             screen_px_used,
             screen_px_ttl: 0,

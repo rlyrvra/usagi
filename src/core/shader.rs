@@ -1,4 +1,4 @@
-//! core/shader.rs (v4.1)
+//! core/shader.rs (v2.0)
 //!
 //! Post-process shaders applied to the game RT during the final window blit.
 //!
@@ -61,7 +61,18 @@ pub struct ShaderManager {
     pending_shader: Option<Option<String>>,
     pending_uniforms: Vec<(String, ShaderValue)>,
     active: Option<Active>,
+    /// The multi-pass chain (P3.2). Exclusive with `active` (last call
+    /// wins): a chain request clears the single and vice versa. Empty vec =
+    /// no chain; the blit runs the single-pass path.
+    chain: Vec<Active>,
+    pending_chain: Option<Option<Vec<String>>>,
+    /// Per-pass uniforms queued while no pass matched yet are held so an
+    /// early uniform call is not lost (the pass loads on the next apply).
+    pending_pass_uniforms: Vec<(String, String, ShaderValue)>,
 }
+
+/// The chain cap (P3.2): 4 full-screen passes. The error names it.
+pub const MAX_CHAIN_PASSES: usize = 4;
 
 impl ShaderManager {
     pub fn new() -> Self {
@@ -70,6 +81,48 @@ impl ShaderManager {
 
     pub fn request_set(&mut self, name: Option<String>) {
         self.pending_shader = Some(name);
+        // Mutual exclusivity: a shader_set replaces any chain (last call wins).
+        self.pending_chain = None;
+        if !self.chain.is_empty() {
+            self.chain.clear();
+        }
+    }
+
+    /// `gfx.shader_chain(list | nil)`. A list of 1..=MAX_CHAIN_PASSES names
+    /// queues the chain (replacing the single, if any); nil returns to the
+    /// `shader_set` semantics (clears the chain).
+    pub fn request_chain(&mut self, names: Option<Vec<String>>) -> Result<(), String> {
+        match names {
+            Some(list) => {
+                if list.is_empty() {
+                    return Err(
+                        "gfx.shader_chain: the list is empty - pass shader names or nil".into(),
+                    );
+                }
+                if list.len() > MAX_CHAIN_PASSES {
+                    return Err(format!(
+                        "gfx.shader_chain: {} passes requested; the cap is {MAX_CHAIN_PASSES}",
+                        list.len()
+                    ));
+                }
+                self.pending_shader = None;
+                self.active = None;
+                self.pending_chain = Some(Some(list));
+                Ok(())
+            }
+            None => {
+                self.pending_chain = Some(None);
+                Ok(())
+            }
+        }
+    }
+
+    /// Per-pass uniform (the 3-arg `gfx.shader_uniform("crt", "u_time", t)`).
+    /// Falls back to the single shader when the first arg does not match a
+    /// chain pass name (documented additive form).
+    pub fn queue_pass_uniform(&mut self, pass: &str, name: String, value: ShaderValue) {
+        self.pending_pass_uniforms
+            .push((pass.to_string(), name, value));
     }
 
     pub fn queue_uniform(&mut self, name: String, value: ShaderValue) {
@@ -84,10 +137,38 @@ impl ShaderManager {
         thread: &RaylibThread,
         vfs: &dyn VirtualFs,
     ) {
+        if let Some(req) = self.pending_chain.take() {
+            match req {
+                Some(names) => {
+                    self.chain.clear();
+                    for name in &names {
+                        let active = self.load_active(rl, thread, vfs, name);
+                        if let Some(a) = active {
+                            self.chain.push(a);
+                        }
+                    }
+                }
+                None => self.chain.clear(),
+            }
+        }
         if let Some(req) = self.pending_shader.take() {
             match req {
                 Some(name) => self.load(rl, thread, vfs, &name),
                 None => self.active = None,
+            }
+        }
+        // Per-pass uniforms: route by pass name; unmatched names fall back
+        // to the single shader (the additive form).
+        for (pass, uname, value) in self.pending_pass_uniforms.drain(..) {
+            let target = self
+                .chain
+                .iter_mut()
+                .find(|a| a.name == pass)
+                .or(self.active.as_mut().filter(|a| a.name == pass));
+            if let Some(a) = target {
+                let loc = a.shader.get_shader_location(&uname);
+                value.apply(&mut a.shader, loc);
+                a.last_uniforms.insert(uname, value);
             }
         }
         if let Some(active) = self.active.as_mut() {
@@ -107,6 +188,35 @@ impl ShaderManager {
         thread: &RaylibThread,
         vfs: &dyn VirtualFs,
     ) -> bool {
+        // Chain mode: any pass's source change rebuilds the whole chain
+        // (uniforms re-cached per pass from last_uniforms).
+        if !self.chain.is_empty() {
+            let stale = self.chain.iter().any(|a| {
+                let fs = file_mtime(vfs, &a.fs_key);
+                let vs = a.vs_key.as_deref().and_then(|k| file_mtime(vfs, k));
+                fs != a.fs_mtime || vs != a.vs_mtime
+            });
+            if !stale {
+                return false;
+            }
+            let names: Vec<String> = self.chain.iter().map(|a| a.name.clone()).collect();
+            let cached: Vec<HashMap<String, ShaderValue>> =
+                self.chain.iter().map(|a| a.last_uniforms.clone()).collect();
+            self.chain.clear();
+            for (i, name) in names.iter().enumerate() {
+                if let Some(mut a) = self.load_active(rl, thread, vfs, name) {
+                    if let Some(u) = cached.get(i) {
+                        for (uname, value) in u {
+                            let loc = a.shader.get_shader_location(uname);
+                            value.apply(&mut a.shader, loc);
+                        }
+                        a.last_uniforms = u.clone();
+                    }
+                    self.chain.push(a);
+                }
+            }
+            return true;
+        }
         let Some(active) = self.active.as_ref() else {
             return false;
         };
@@ -132,6 +242,7 @@ impl ShaderManager {
         self.active.as_mut().map(|a| &mut a.shader)
     }
 
+    /// Loads into the SINGLE slot (the historical path).
     fn load(
         &mut self,
         rl: &mut RaylibHandle,
@@ -139,18 +250,26 @@ impl ShaderManager {
         vfs: &dyn VirtualFs,
         name: &str,
     ) {
-        let Some((fs_key, fs_bytes)) = read_with_fallback(vfs, name, "fs") else {
-            crate::msg::err!("shader '{name}': no shaders/{name}.fs (or _es.fs) found");
-            self.active = None;
-            return;
-        };
+        self.active = self.load_active(rl, thread, vfs, name);
+    }
+
+    /// Loads one named shader into a fresh Active slot (shared by the single
+    /// path and the chain). Failure logs and returns None; the chain skips
+    /// the missing pass instead of dropping the whole chain.
+    fn load_active(
+        &self,
+        rl: &mut RaylibHandle,
+        thread: &RaylibThread,
+        vfs: &dyn VirtualFs,
+        name: &str,
+    ) -> Option<Active> {
+        let (fs_key, fs_bytes) = read_with_fallback(vfs, name, "fs")?;
         let vs_pair = read_with_fallback(vfs, name, "vs");
         let fs_src = match std::str::from_utf8(&fs_bytes) {
             Ok(s) => s.to_string(),
             Err(e) => {
                 crate::msg::err!("shader '{name}': fragment source not valid utf-8: {e}");
-                self.active = None;
-                return;
+                return None;
             }
         };
         let vs_src = match vs_pair.as_ref() {
@@ -158,8 +277,7 @@ impl ShaderManager {
                 Ok(s) => Some(s.to_string()),
                 Err(e) => {
                     crate::msg::err!("shader '{name}': vertex source not valid utf-8: {e}");
-                    self.active = None;
-                    return;
+                    return None;
                 }
             },
             None => None,
@@ -168,17 +286,17 @@ impl ShaderManager {
             Ok(shader) => shader,
             Err(e) => {
                 crate::msg::err!("shader '{name}': failed to load: {e}");
-                return;
+                return None;
             }
         };
         if !shader.is_shader_valid() {
             crate::msg::err!("shader '{name}': compile/link failed (see GL log above)");
-            return;
+            return None;
         }
         let fs_mtime = file_mtime(vfs, &fs_key);
         let vs_key = vs_pair.as_ref().map(|(k, _)| k.clone());
         let vs_mtime = vs_key.as_deref().and_then(|k| file_mtime(vfs, k));
-        self.active = Some(Active {
+        Some(Active {
             name: name.to_string(),
             shader,
             fs_key,
@@ -186,7 +304,32 @@ impl ShaderManager {
             fs_mtime,
             vs_mtime,
             last_uniforms: HashMap::new(),
-        });
+        })
+    }
+
+    /// The chain pass count for the blit loop (0 = single/no shader).
+    pub fn chain_len(&self) -> usize {
+        self.chain.len()
+    }
+
+    /// `pass[i]`'s shader for the blit loop's begin_shader_mode.
+    pub fn chain_pass(&mut self, i: usize) -> Option<&mut Shader> {
+        self.chain.get_mut(i).map(|a| &mut a.shader)
+    }
+
+    /// GL-free drain for headless tests: consumes the queues without
+    /// touching the loader.
+    #[cfg(test)]
+    pub(crate) fn apply_pending_no_gl(&mut self) {
+        let _ = self.pending_chain.take();
+        self.pending_pass_uniforms.clear();
+        self.pending_uniforms.clear();
+    }
+
+    /// Whether pass uniforms are still queued (tests).
+    #[cfg(test)]
+    pub(crate) fn has_pending_pass_uniforms(&self) -> bool {
+        !self.pending_pass_uniforms.is_empty()
     }
 }
 

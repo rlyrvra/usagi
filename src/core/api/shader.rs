@@ -1,4 +1,4 @@
-//! core/api/shader.rs (v1.0)
+//! core/api/shader.rs (v1.1)
 //!
 //! `gfx.shader_set` / `gfx.shader_uniform` against the shared manager. Both
 //! only enqueue; the session drains once per frame after `_draw`, where
@@ -31,20 +31,77 @@ pub fn register_shader_api(lua: &Lua, mgr: &Rc<RefCell<ShaderManager>>) -> LuaRe
     )?;
 
     let m = Rc::clone(mgr);
-    let shader_uniform = lua.create_function(move |_, (name, value): (LuaString, LuaValue)| {
-        let name = name.to_string_lossy();
-        let v = parse_uniform(&value).map_err(mlua::Error::external)?;
-        m.borrow_mut().queue_uniform(name, v);
-        Ok(())
-    })?;
+    let shader_uniform = lua.create_function(
+        move |_, (a, b, c): (LuaValue, LuaValue, Option<LuaValue>)| {
+            // Two forms: (name, value) targets the active shader / pass;
+            // (pass_name, name, value) routes a chain pass (P3.2). The
+            // 3-arg form falls back to the single shader when the first
+            // arg does not name a chain pass (documented additive form).
+            match c {
+                Some(pass_name_value) => {
+                    let pass = a
+                        .as_string()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .ok_or_else(|| {
+                            mlua::Error::external(
+                                "gfx.shader_uniform: 3-arg form expects (pass, name, value)",
+                            )
+                        })?;
+                    let name = b
+                        .as_string()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .ok_or_else(|| {
+                            mlua::Error::external(
+                                "gfx.shader_uniform: uniform name must be a string",
+                            )
+                        })?;
+                    let v = parse_uniform(&pass_name_value).map_err(mlua::Error::external)?;
+                    m.borrow_mut().queue_pass_uniform(&pass, name, v);
+                }
+                None => {
+                    let name = a
+                        .as_string()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .ok_or_else(|| {
+                            mlua::Error::external("gfx.shader_uniform: name must be a string")
+                        })?;
+                    let v = parse_uniform(&b).map_err(mlua::Error::external)?;
+                    m.borrow_mut().queue_uniform(name, v);
+                }
+            }
+            Ok(())
+        },
+    )?;
     gfx.set(
         "shader_uniform",
         wrap(
             lua,
             shader_uniform,
             "gfx.shader_uniform",
-            &["string", "any"],
+            &["any", "any", "any"],
         )?,
+    )?;
+
+    // gfx.shader_chain({ "crt", "bloom", ... } | nil) - P3.2.
+    let m = Rc::clone(mgr);
+    let shader_chain = lua.create_function(move |_, names: Option<LuaTable>| match names {
+        Some(t) => {
+            let mut list = Vec::new();
+            for pair in t.sequence_values::<LuaString>() {
+                list.push(pair?.to_string_lossy().to_string());
+            }
+            m.borrow_mut()
+                .request_chain(Some(list))
+                .map_err(mlua::Error::external)
+        }
+        None => m
+            .borrow_mut()
+            .request_chain(None)
+            .map_err(mlua::Error::external),
+    })?;
+    gfx.set(
+        "shader_chain",
+        wrap(lua, shader_chain, "gfx.shader_chain", &["any"])?,
     )?;
     Ok(())
 }

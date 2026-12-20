@@ -1,4 +1,4 @@
-//! core/platform/render.rs (v3.1)
+//! core/platform/render.rs (v1.1)
 //!
 //! Final RT-to-window blit and the on-screen error overlay.
 //!
@@ -140,7 +140,7 @@ pub fn rotate_vec(x: f32, y: f32, rotation: u16) -> (f32, f32) {
 #[allow(clippy::too_many_arguments)]
 pub fn draw_render_target<D: RaylibDraw>(
     d: &mut D,
-    rt: &mut RenderTexture2D,
+    texture: &Texture2D,
     screen_w: i32,
     screen_h: i32,
     res: Resolution,
@@ -166,7 +166,7 @@ pub fn draw_render_target<D: RaylibDraw>(
     };
     let origin = Vector2::new(scaled_w / 2.0, scaled_h / 2.0);
     d.draw_texture_pro(
-        rt.texture(),
+        texture,
         Rectangle {
             x: 0.0,
             y: 0.0,

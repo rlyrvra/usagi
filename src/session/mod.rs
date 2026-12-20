@@ -420,6 +420,10 @@ struct Session {
     /// The named render-target registry (P3.1). The owners Vec carries the
     /// unload-on-drop handles; declared before `rl` per the invariant.
     targets: std::rc::Rc<std::cell::RefCell<crate::core::targets::TargetRegistry>>,
+    /// The shader-chain intermediates (P3.2). GPU resources: declared
+    /// before `rl`. Created lazily the first frame a chain runs; sized to
+    /// the chain length.
+    chain_temps: Vec<RenderTexture2D>,
 
     // Raylib handle last: drops after every GPU resource above, so
     // `CloseWindow` runs only once textures/render targets are unloaded.

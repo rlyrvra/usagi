@@ -600,6 +600,14 @@ function gfx.shader_set(name) end
 ---queued uniforms once per frame before the post-process pass.
 ---@param name  string                                    uniform name as declared in the shader source
 ---@param value number|number[]                           float, or {x, y} / {x, y, z} / {x, y, z, w}
+---Sets a uniform on the active shader (2-arg form) or on a named chain
+---pass (3-arg form, P3.2: `gfx.shader_uniform("crt", "u_time", t)`). The
+---3-arg form falls back to the single shader when the first arg does not
+---name a chain pass. A number is a float, a 2/3/4-length numeric table is
+---a vec2/3/4.
+---@param name string       uniform name
+---@param value number|table  float or numeric array
+---@overload fun(pass: string, name: string, value: number|table)
 function gfx.shader_uniform(name, value) end
 
 ---Allocates an engine-owned flat `f32` draw buffer of `capacity` slots
@@ -1062,3 +1070,11 @@ function gfx.target_size(name) end
 ---@param y number     pixel y
 ---@return number r, number g, number b, number a
 function gfx.target_px(name, x, y) end
+
+---Sets an ORDERED shader chain (P3.2): up to 4 named passes applied in
+---order at blit time over ping-ponged intermediates. Replaces any single
+---`gfx.shader_set` (last call wins, documented). `nil` returns to the
+---shader_set semantics. Uniforms route per pass via the 3-arg form of
+---`gfx.shader_uniform`.
+---@param names table|nil  array of shader names, or nil to clear
+function gfx.shader_chain(names) end

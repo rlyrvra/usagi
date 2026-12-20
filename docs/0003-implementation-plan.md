@@ -914,7 +914,7 @@ Tests: begin/draw/end round trip with raster probe; nesting error; unclosed
 guard; registry cap; drop-order under session teardown (leak test pattern
 already used for buffers).
 
-### P3.2 Shader chains — engine diff (Engine, M, depends P3.1)
+### P3.2 Shader chains — engine diff (Engine, M, depends P3.1) — landed
 
 Files: `src/core/shader.rs` (chain = ordered `Active` list + shared uniform
 drain), `src/session/frame.rs` (blit loop: for each pass, bind RT →
