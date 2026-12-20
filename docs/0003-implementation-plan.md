@@ -151,7 +151,9 @@ GPU doc enforces).
 
 ## Phase 1 implementations
 
-### P1.1 `timer` — runtime/timer.lua (Pure Lua)
+All landed v2.5.0 (see the per-item "landed" marks).
+
+### P1.1 `timer` — runtime/timer.lua (Pure Lua) — landed
 
 Files: `runtime/timer.lua` (new ~150 lines), `meta/timer.lua` (new),
 `examples/timer/` (new), `examples/loveify/usagi_shim.lua` (+stub), README,
@@ -195,7 +197,7 @@ Tests (headless, both flavors — see [Test strategy](#test-strategy)):
 - Cancel-during-callback; clear-from-callback; pause/resume gating.
 - Slow-mo integration: `effect.slow_mo` halves observed timer rate.
 
-### P1.2 `tween` — runtime/tween.lua (Pure Lua)
+### P1.2 `tween` — runtime/tween.lua (Pure Lua) — landed
 
 Files: `runtime/tween.lua`, `meta/tween.lua`, `examples/tween/`, shim stub,
 README, CHANGELOG.
@@ -227,7 +229,7 @@ Locked semantics:
 Tests: linear precision over N frames; last-wins cancellation; ease-name
 error; reload-survival of an active tween (headless reload seam drives it).
 
-### P1.3 `anim` — runtime/anim.lua (Pure Lua)
+### P1.3 `anim` — runtime/anim.lua (Pure Lua) — landed
 
 Files: `runtime/anim.lua`, `meta/anim.lua`, `examples/anim/`, shim stub,
 README, CHANGELOG.
@@ -255,7 +257,7 @@ Locked semantics:
 Tests: fps→frame mapping across a fixed frame count; loop vs one-shot;
 on_complete key resolution; reload survival of position.
 
-### P1.4 `spatial` — runtime/spatial.lua (Pure Lua)
+### P1.4 `spatial` — runtime/spatial.lua (Pure Lua) — landed
 
 Files: `runtime/spatial.lua`, `meta/spatial.lua`, `examples/spatial/`, shim
 stub, README, CHANGELOG.
@@ -282,7 +284,7 @@ Locked semantics:
 Tests: insert/move/remove bookkeeping; dedup across cell borders; 10k-body
 insert + 1k-query budget assertion (loose time cap, both flavors).
 
-### P1.5 `draw` — runtime/draw.lua (Pure Lua)
+### P1.5 `draw` — runtime/draw.lua (Pure Lua) — landed
 
 Files: `runtime/draw.lua`, `meta/draw.lua`, `examples/draw_sort/`, shim stub,
 README, CHANGELOG.
@@ -316,7 +318,7 @@ Tests: sort order matrix (layer > z > y > insertion); descriptor draw parity
 vs direct calls (raster probe via `gfx.get_px` on a tiny RT-driven case);
 flush-outside-_draw error.
 
-### P1.6 `preload` — runtime/preload.lua (Pure Lua)
+### P1.6 `preload` — runtime/preload.lua (Pure Lua) — landed
 
 Files: `runtime/preload.lua`, `meta/preload.lua`, `examples/preload/`, shim
 stub, README, CHANGELOG.
@@ -335,7 +337,7 @@ screen; `step` after `done` is a no-op.
 
 Tests: 30-path spread (one per asserted frame); error capture; progress math.
 
-### P1.7 `i18n` — runtime/i18n.lua (Pure Lua)
+### P1.7 `i18n` — runtime/i18n.lua (Pure Lua) — landed
 
 Files: `runtime/i18n.lua`, `meta/i18n.lua`, `examples/i18n/` (evolves
 `localization/`'s technique), shim stub, README, CHANGELOG.
@@ -355,7 +357,7 @@ error-free-toString non-strings; locale files ride live reload via
 Tests: fallback chain, interpolation, missing-key rendering, reload
 refresh.
 
-### P1.8 Save slots — engine diff (Engine, S)
+### P1.8 Save slots — engine diff (Engine, S) — landed
 
 Files: `src/core/persistence/save.rs`, `src/core/api/usagi.rs`,
 `src/core/persistence/save/tests.rs`, `meta/usagi.lua`, README (§`usagi`),
@@ -394,7 +396,7 @@ and test. `SaveInspector` tools note: slots listed in the tool's save picker.
 Tests: round-trip per slot; sanitize rejects; `save_slots` sorting; web
 key scheme (cfg-gated); migration helper v1→v2 on a fixture table.
 
-### P1.9 `effect.transition` — engine diff (Engine, M)
+### P1.9 `effect.transition` — engine diff (Engine, M) — landed
 
 Files: `src/core/effect.rs` (state machine next to the existing timers),
 `src/session/frame.rs` (overlay draw slot beside flash at ~314-318),
@@ -435,7 +437,9 @@ flavors.
 
 ## Phase 2 implementations
 
-### P2.1 `camera` — engine diff (Hybrid, M–L, the flagship)
+All landed v2.5.0 (see the per-item "landed" marks).
+
+### P2.1 `camera` — engine diff (Hybrid, M–L, the flagship) — landed
 
 Files: `src/core/draw_context.rs` (camera state + stack),
 `src/core/api/gfx/{mod,draw,rlgl,shape,text}.rs` (emit-time offset),
@@ -506,7 +510,7 @@ deadzone behavior (headless: feed positions, assert offset sequence);
 batch tests with camera active (`api/tests/batch.rs` variant); screen↔world
 round-trip.
 
-### P2.2 `audio` buses — engine diff (Engine, M)
+### P2.2 `audio` buses — engine diff (Engine, M) — landed
 
 Files: `src/core/assets/audio/{sfx,music}.rs` (bus multiply),
 `src/core/api/audio.rs` (new), `src/core/api/mod.rs` (global install),
@@ -531,7 +535,7 @@ Lua surface: `audio.bus_volume(bus, v)`, `audio.bus(bus)` (read),
 Tests: multiply chain; duck ramp reaches target exactly; mute persists until
 unmute; both flavors.
 
-### P2.3 `input.rumble` — engine diff (Engine, S)
+### P2.3 `input.rumble` — engine diff (Engine, S) — landed
 
 Files: `src/core/api/input.rs` (+2 fns), `src/core/input/mod.rs`
 (pad-slot resolution helper reusing `last_pad`), `meta/input.lua`, README
@@ -552,7 +556,7 @@ meta stub + README (rumble is enrichment, not a capability contract).
 
 Tests: clamps; boolean contract per platform (cfg-gated); no-op when no pad.
 
-### P2.4 `console` — features module (Engine, M)
+### P2.4 `console` — features module (Engine, M) — landed
 
 Files: `src/features/console.rs` (new — layering-safe), `src/session/frame.rs`
 (key toggle + input swallow + overlay draw), `src/features/mod.rs` (registry),
@@ -580,7 +584,7 @@ Design points locked:
 Tests (headless): eval seam executes `State.player.hp = 99`; command
 resolution; print routing; error line does not kill the VM.
 
-### P2.5 `physics` — runtime/physics.lua (Pure Lua, M)
+### P2.5 `physics` — runtime/physics.lua (Pure Lua, M) — landed
 
 Files: `runtime/physics.lua`, `meta/physics.lua`, `examples/physics/`, shim
 stub, README, CHANGELOG. Depends on `spatial` (P1.4).
@@ -613,7 +617,7 @@ Tests: gravity landing; bounce restitution exactness on one axis; layer
 masking; static bodies never move; fixed-step determinism (same frame count +
 same inputs = same positions, both flavors).
 
-### P2.6 `tile` — runtime/tile.lua (Pure Lua, M)
+### P2.6 `tile` — runtime/tile.lua (Pure Lua, M) — landed
 
 Files: `runtime/tile.lua`, `meta/tile.lua`, `examples/tile_collision/`, shim
 stub, README, CHANGELOG.
@@ -636,7 +640,7 @@ deliberate default worth its own README line); no coupling to `SPRITE_SIZE`
 Tests: bounds solidity; query_rect across tile borders; raycast corner
 cases; reload survival.
 
-### P2.7 `nav` — runtime/nav.lua (Pure Lua, M)
+### P2.7 `nav` — runtime/nav.lua (Pure Lua, M) — landed
 
 Files: `runtime/nav.lua`, `meta/nav.lua`, `examples/nav/`, shim stub, README,
 CHANGELOG, `examples/android/main.lua` (+probe row).
@@ -657,7 +661,7 @@ re-pathing per decision tick is affordable).
 Tests: optimality on a known grid; corner-cut guard; unreachable → nil;
 budget guard; both flavors.
 
-### P2.8 `rng` — runtime/rng.lua (Pure Lua, S)
+### P2.8 `rng` — runtime/rng.lua (Pure Lua, S) — landed
 
 Files: `runtime/rng.lua`, `meta/rng.lua`, `examples/rng/` (extends the loose
 `rng.lua` idea), shim stub, README, CHANGELOG.
@@ -678,7 +682,7 @@ tree (see PERSONAL_SUGGESTIONS).
 Tests: reproducibility from a fixed seed (golden sequence); state
 save/restore round-trip; distribution smoke (mean/variance bounds).
 
-### P2.9 Profiler overlay — features module (Engine, M)
+### P2.9 Profiler overlay — features module (Engine, M) — landed
 
 Files: `src/core/diag.rs` (expose per-frame breakdown slots — already records
 per-frame dt; add section timers), `src/session/frame.rs` (3 timed sections:
@@ -700,7 +704,7 @@ listed as the recorded rejection).
 Tests: counters increment in headless draw tests; overlay draw does not
 appear in captures (dev capture policy unchanged).
 
-### P2.10 `gfx.clip_begin` / `gfx.clip_end` — engine diff (Engine, S)
+### P2.10 `gfx.clip_begin` / `gfx.clip_end` — engine diff (Engine, S) — landed
 
 Files: `src/core/api/gfx/mod.rs` (+2 fns on the gfx surface),
 `src/core/draw_context.rs` (clip state cleared per frame), `meta/gfx.lua`
@@ -723,7 +727,7 @@ dialog panels, and the camera example's minimap panel uses it.
 Tests: clipped vs unclipped raster probe; clamp at RT edge; nesting error;
 cleared across frames.
 
-### P2.11 `config.fixed_update` — engine diff (Engine, M)
+### P2.11 `config.fixed_update` — engine diff (Engine, M) — landed
 
 **Ships early in Phase 2** — 3rd in the rollout order from
 `0002-future-features.md` (after P2.3 `input.rumble` and P2.10 `gfx.clip`, before
@@ -883,6 +887,8 @@ Locked decisions:
 - **F5 does not replay it** (session lifetime, not VM lifetime).
 
 ## Phase 3 implementations
+
+All landed v2.5.0 (see the per-item "landed" marks).
 
 ### P3.1 `gfx.target_*` — render targets (Engine, L) — landed
 

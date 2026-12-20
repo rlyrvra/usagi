@@ -136,6 +136,14 @@ simpler than Love2D because the subsystem is already wired.
 
 ## Phase 1 — Foundation wins
 
+Status: **Semi-Active** (landed v2.5.0) — every Phase 1 item shipped: the
+auto-tick seam, `timer`, `tween`, `anim`, `spatial`, the draw queue,
+`preload`, `i18n`, `effect.transition`, and save slots, each with the full
+kit (meta stubs, shim entries, examples, probe rows, headless coverage,
+cheatsheet + guide). The per-item implementation records live in
+`0003-implementation-plan.md` (P1.1-P1.9, marked there); this doc keeps the
+verdicts. Read only when revisiting the plan's rationale.
+
 Zero or near-zero engine risk. One small engine seam, then five Pure-Lua
 subsystems and two small engine extensions. Everything here is shippable in
 independent patch series, each with the full kit.
@@ -411,6 +419,13 @@ steps — a broken migration should fail at the loading screen, not mid-run.
 Example: `examples/save_slots/` — three slots + a version-1→2 migration walk.
 
 ## Phase 2 — Engine-backed ergonomics
+
+Status: **Semi-Active** (landed v2.5.0) — every Phase 2 item shipped:
+`camera` (P2.1 flagship), `audio` buses (P2.2), `input.rumble` (P2.3),
+`console` (P2.4), `physics` (P2.5), `tile` (P2.6), `nav` (P2.7), `rng`
+(P2.8), the profiler overlay (P2.9), `gfx.clip_begin/end` (P2.10),
+`config.fixed_update` (P2.11), and the boot splash addition (P2.12). The
+per-item implementation records live in `0003-implementation-plan.md`.
 
 Each item here is its own patch series with the full gate set. One flagship
 (camera); the rest bounded. The Pure-Lua members (`tile`, `nav`) ride the
@@ -710,6 +725,10 @@ Example: `examples/nav/` — enemies pathing around obstacles, cost-field
 debug view.
 
 ## Phase 3 — GPU depth
+
+Status: **Semi-Active** (landed v2.5.0) — both items shipped: `gfx.target_*`
+render targets (P3.1) and the multi-pass shader chains (P3.2). Original
+sequencing note kept below for the record.
 
 Two items, both GPU: render targets and the shader chains that consume them.
 They depend on each other and on the internal RT groundwork from

@@ -23,14 +23,15 @@ should it be relevant or referenced by other files.
 | # | Doc | Status | Read it when |
 | --- | --- | --- | --- |
 | 0001 | Workflow Standards | Active | Starting any feature or engine change |
-| 0002 | Future Features | Active | Design Plan for Upcoming Subsystems |
-| 0003 | Implementation Plan | Active | Engine Implementation Plans for `0002-future-features.md` |
+| 0002 | Future Features | Semi-Active | Design Plan for Upcoming Subsystems — Phases 1-3 landed v2.5.0 |
+| 0003 | Implementation Plan | Semi-Active | Engine Implementation Plans for `0002-future-features.md` — P1.1-P3.2 landed v2.5.0 |
 | 0004 | Repository Health | Active | Repository Health, Maintenance, and Scaling |
 | 0005 | Documentation Map | Semi-Active | docs/ Organization, Naming, and Lifecycle |
 | 0010 | Glossary | Active | The fork's locked terminology; add new terms here on the commit that introduces them |
 | 0100 | GPU Improvements | Semi-Active | Touching gpu.rs, compute, or platform GPU work |
 | 0101 | GPU Additions | Finished | What To Add To Push The GPU (Verdicts) |
 | 0102 | WebGPU For Usagi | Finished | Feasibility, Evaluation, Phased Plan |
+| 0103 | Video Playback | Draft | Cutscenes, openings, and tutorial videos: libvlc vs the alternatives |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
