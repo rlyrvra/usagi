@@ -278,6 +278,7 @@ examples:
     just example systems/preload
     just example perf/bunnymark
     just example basics/pixel_perfect
+    just example basics/splash
     just example sprites/multiple_sprites
     just example sprites/anim
     just example perf/usagi_stress_test

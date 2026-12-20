@@ -691,6 +691,7 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # gif_length = <number>           // 5.0; rolling GIF buffer seconds (finite)
 # max_fps = <int>                 // 60; native frame cap (>= 1; web keeps browser pacing)
 # fixed_update = <seconds>        // unset; seconds per _update step ("1/60" or 0.0166) - opt-in fixed timestep
+# splash = <bool>                 // true; the animated boot splash before the first frame
 # show_touch_controls = <string>  // selection (see Touch); legacy true/false still parse
 # touch_buttons = <string>        // ""; comma-separated ACTION_NAMES for the overlay (e.g. "LEFT, BTN1, START")
 # touch_scale = <number>          // 1.0; overlay button scale multiplier
@@ -755,6 +756,8 @@ Key meanings, briefly:
 - `max_fps` — native frame cap; web keeps browser pacing.
 - `fixed_update` — opt-in fixed timestep; unset keeps today's variable-dt
   loop. See [Fixed timestep](#fixed-timestep-opt-in).
+- `splash` — the animated boot splash; `false` skips straight to the game.
+  See [Splash screen](#splash-screen).
 - Touch overlay keys — see [Touch](#touch) and [ANDROID.md](ANDROID.md).
 - `android_version_code` / `android_version_name` — APK identity; see
   [ANDROID.md](ANDROID.md).
@@ -803,6 +806,33 @@ game's window is gets maximized.
 
 If you want your game to launch fullscreen by default, set
 `initial_fullscreen = true` in your config.
+
+#### Splash screen
+
+Every game boots with a short animated "MADE WITH USAGI ENGINE" splash before
+its first frame — the branding gate. `splash = false` in `usagi.conf` or
+frontmatter skips it entirely.
+
+What it does while it plays:
+
+- **The game does not run yet.** No `_update`, no `_draw`, no tick seam (so no
+  `timer`/`tween`/`anim` movement), no pause menu, no GIF recording — captures
+  start with the game. `_init` has already run (that is the boot contract), so
+  games that play music there hear it under the splash; the clean opening
+  pattern is starting the jingle from the first `_update` (see
+  `examples/basics/splash.lua`).
+- **Any input skips it** — a key press, a gamepad button, a mouse click, a tap.
+  The skip lands on the fade-out, so the branding still finishes gracefully
+  instead of hard-cutting.
+- **The choreography is ~1.8 s**: the logo hops and lands with a squash, the
+  "MADE WITH USAGI ENGINE" text fades in, then everything fades out. Timing is
+  wall-clock — it plays at real speed even under `effect.slow_mo`.
+- **Colors are fixed engine colors**, not palette slots: a custom
+  `palette.png` cannot warp the splash. `usagi.elapsed` keeps ticking through
+  it (it is the wall-clock engine clock, as documented elsewhere).
+
+F5 does not replay the splash: it plays once per launch, and a hard reset
+re-runs `_init` behind a finished splash without re-branding.
 
 ### `gfx`
 

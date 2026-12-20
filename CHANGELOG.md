@@ -6,6 +6,25 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- Boot splash — the animated "MADE WITH USAGI ENGINE" gate before the game's
+  first frame (docs/0003 P2.12; default on, `splash = false` opts out). Pure
+  state machine (`core/splash.rs`: hop + landing squash + text fade + shared
+  fade-out, wall-clock timing like the transition, unit-tested phase math) +
+  a frame-loop gate: while it plays the game does not run (no pause, no
+  `_update`/`_draw`, no seam, no recorder, no readback; reload machinery
+  keeps running so saves during the splash apply), any input skips to the
+  fade via the new `InputState::any_pressed` edge signal (keys, actions,
+  mouse, touch — virtual presses ride actions), the logo is the embedded
+  default icon decoded lazily (zero cost when disabled, POINT filter,
+  decode failure = text-only splash), and the draw lands on the RT in game
+  pixels through the normal blit with fixed engine colors so custom
+  palettes cannot warp it. Config-only surface: no new Lua API, no meta
+  stub, no probe row. Ships with `examples/basics/splash.lua` (the
+  music-after-the-gate pattern + the gate timing on screen), the examples
+  index row + justfile line, the README splash section, and headless
+  coverage (`core/splash/tests.rs`: boundary-exact alphas, parabola peak and
+  landing windows, skip-to-fade semantics incl. no-op past the fade, huge-dt
+  deactivation, negative-dt clamp).
 - `camera.*` — world-to-screen view state, the Phase 2 flagship (docs/0003
   P2.1). One integer offset applied by the engine as a single modelview
   translation per frame (verified: rlgl bakes the modelview per-vertex at

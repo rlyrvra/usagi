@@ -770,6 +770,16 @@ Example: extends `examples/shader/` with a 3-pass chain scene.
 | `screen_to_world` (in camera) | Extension | 2 | A camera without input conversion forces every game to redo the math; verified absent. |
 | API-conformance expansion (F) | Process | all | `examples/android/main.lua` already pcall-probes every public API; each new subsystem adds a row, keeping device coverage mechanical. |
 | Fixed timestep (`config.fixed_update`) (10a) | Config | 2 | Promoted from "recipe in timer" once the analysis gap was noticed; config-value shape fits the loop-contract knob, not a subsystem. |
+| Boot splash (`splash`) | Config | 2 | The "MADE WITH USAGI ENGINE" gate (engine branding, the Unity-personal analog): one boolean, default on; a frame-loop gate before the pause menu so the game simply has not started yet; any input skips to the fade. No Lua API, no meta stub - config class, like 10a. |
+
+### 22. Boot splash (`splash`) — addition, landed
+
+Landed as docs/0003 P2.12: default-on animated "MADE WITH USAGI ENGINE" gate
+(logo hop + landing squash + text fade, wall-clock, ~1.8 s) before the game's
+first frame; `splash = false` opts out. Config-only surface. The full
+behavior contract (what does and does not run during the gate, the skip rule,
+the palette-independence, the F5 rule) lives in README "Splash screen"; the
+implementation record is the changelog entry and `core/splash/tests.rs`.
 
 ## Out of scope, with reasons
 

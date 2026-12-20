@@ -45,6 +45,7 @@ First hour: read top to bottom.
 | `operators/` | Compound assignment sugar and its line-start limits | `+=` preprocessor | starter |
 | `multifile/` | Splitting a project across files with `require` | `require` | starter |
 | `pixel_perfect.lua` | The `pixel_perfect` config and what changes visually | config | starter |
+| `splash.lua` | The boot splash: the gate before the first frame, what runs (and does not) during it, the music-after-the-gate pattern | config (`splash`), `_init` vs `_update` timing | starter |
 | `resolution/` | Nine `game_width`/`game_height` presets (c64, gameboy, p8, ...) | config | starter |
 | `custom_font/` | Baking and loading a custom `font.png` (`usagi font bake`) | config, `gfx.text` | easy |
 | `custom_sprite_size/` | Non-default `sprite_size` (32px grid) | config | easy |

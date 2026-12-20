@@ -839,6 +839,49 @@ Tests (headless, both flavors — see [Test strategy](#test-strategy)):
 - **Physics integration**: `physics.step` uses the game's fixed step — assert
   physics positions match a hand-computed fixed-step walk.
 
+### P2.12 Boot splash (`splash`) — engine diff (Engine, S) — landed
+
+**Ships after P3.2 in commit order (the Next Moves ask), numbered inside
+Phase 2 because it is a config-class addition.** Files: `src/core/splash.rs`
+(state machine), `src/session/frame.rs` (the gate + draw glue), `src/session/
+{mod,lifecycle}.rs` (fields), `src/core/config/{mod,parse,merge}.rs`
+(`splash` bool, default true), `src/core/input/state.rs`
+(`InputState::any_pressed`), README "Splash screen", CHANGELOG,
+`examples/basics/splash.lua`.
+
+Rust shape (state machine, unit-tested):
+
+```rust
+pub struct Splash { t: f32, active: bool }
+// choreography: hop 0..0.45 (parabola, 12 game-px) + landing squash
+// 0.45..0.60 (y-scale 0.85 dip); text 0.55..0.95; shared fade 1.30..1.80
+pub fn tick(&mut self, dt: f32);  // wall-clock; deactivates at TOTAL
+pub fn skip(&mut self);           // jump to FADE_START, no-op once fading
+```
+
+Locked decisions:
+
+- **Default on, one boolean** — `splash = false` opts out; no duration knob,
+  no text customization in v1 (recorded follow-up).
+- **The gate sits after the focus gate's elapsed mirror, before the pause
+  menu** — while active: no pause, no `_update`/`_draw`, no tick seam, no
+  recorder, no readback; reload machinery keeps running so a save during the
+  splash applies. `usagi.elapsed` keeps ticking (wall-clock as documented).
+- **Skip = any edge-based input** — `InputState::any_pressed()` (keys,
+  actions, mouse, touch; virtual overlay presses ride `actions_pressed`);
+  the skip jumps to the fade, never hard-cuts.
+- **Wall-clock timing** (raw clamped dt, never scaled) — the splash plays at
+  real speed under slow-mo, matching the transition rule.
+- **Draw on the RT in game pixels** through the normal blit — captures and
+  the post shader see it; fixed engine colors (not palette slots) so a
+  custom `palette.png` cannot warp the branding.
+- **Logo = the embedded default icon**, decoded lazily on the first splash
+  frame (zero cost when disabled; decode failure = text-only splash, never a
+  boot error); POINT filter; integer text sizes keep the pixel font crisp.
+- **`_init` runs at boot as today** — the splash gates the loop, not the VM;
+  the music-after-the-gate pattern is documented in the example.
+- **F5 does not replay it** (session lifetime, not VM lifetime).
+
 ## Phase 3 implementations
 
 ### P3.1 `gfx.target_*` — render targets (Engine, L)
