@@ -1,4 +1,4 @@
-//! core/assets/audio/sfx.rs (v1.2)
+//! core/assets/audio/sfx.rs (v1.3)
 //!
 //! 8-voice pools per sound: idle voice first, round-robin steal when all busy.
 //!
@@ -151,6 +151,7 @@ impl<'a> SfxLibrary<'a> {
             pools: HashMap::new(),
             manifest: HashMap::new(),
             volume: 1.0,
+            bus: 1.0,
         }
     }
 
@@ -171,6 +172,7 @@ impl<'a> SfxLibrary<'a> {
             pools,
             manifest: vfs.sfx_manifest(),
             volume: 1.0,
+            bus: 1.0,
         }
     }
 
@@ -187,15 +189,16 @@ impl<'a> SfxLibrary<'a> {
 
     pub fn play(&self, name: &str) {
         if let Some(pool) = self.pools.get(name) {
-            pool.play(self.volume, 1.0, 0.0);
+            pool.play(self.volume * self.bus, 1.0, 0.0);
         }
     }
 
-    /// Per-call volume multiplies the library level. Pitch is a raw
-    /// multiplier (1.0 = identity); pan is -1..1, matching raylib.
+    /// Per-call volume multiplies the library level and the bus (P2.2:
+    /// final = call x master x bus). Pitch is a raw multiplier (1.0 =
+    /// identity); pan is -1..1, matching raylib.
     pub fn play_with(&self, name: &str, volume: f32, pitch: f32, pan: f32) {
         if let Some(pool) = self.pools.get(name) {
-            let v = volume.clamp(0.0, 1.0) * self.volume;
+            let v = volume.clamp(0.0, 1.0) * self.volume * self.bus;
             pool.play(v, pitch.max(0.01), pan.clamp(-1.0, 1.0));
         }
     }
@@ -236,5 +239,18 @@ impl<'a> SfxLibrary<'a> {
         for pool in self.pools.values() {
             pool.set_volume(v);
         }
+    }
+
+    /// Pushes the bus level (P2.2). Stored only - the multiplication happens
+    /// at play time, so an in-flight duck does not need to re-touch every
+    /// voice pool each tick.
+    pub fn apply_bus(&mut self, v: f32) {
+        self.bus = v.clamp(0.0, 1.0);
+    }
+
+    /// The current bus level (tests).
+    #[cfg(test)]
+    pub(crate) fn bus(&self) -> f32 {
+        self.bus
     }
 }

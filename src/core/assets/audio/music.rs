@@ -1,4 +1,4 @@
-//! core/assets/audio/music.rs (v1.2)
+//! core/assets/audio/music.rs (v1.1)
 //!
 //! Streamed music. Bytes are intentionally leaked: raylib's decoders hold a raw
 //! pointer into the buffer and re-read it on every `update_stream`. `update`
@@ -21,6 +21,7 @@ impl<'a> MusicLibrary<'a> {
             current: None,
             volume: 1.0,
             game_volume: 1.0,
+            bus: 1.0,
             game_pitch: 1.0,
             game_pan: 0.0,
         }
@@ -57,6 +58,7 @@ impl<'a> MusicLibrary<'a> {
             current: None,
             volume: 1.0,
             game_volume: 1.0,
+            bus: 1.0,
             game_pitch: 1.0,
             game_pan: 0.0,
         }
@@ -109,7 +111,7 @@ impl<'a> MusicLibrary<'a> {
         let Some(track) = self.tracks.get_mut(name) else {
             return;
         };
-        track.set_volume(self.volume * self.game_volume);
+        track.set_volume(self.volume * self.game_volume * self.bus);
         track.set_pitch(self.game_pitch);
         track.set_pan(self.game_pan);
     }
@@ -197,14 +199,29 @@ impl<'a> MusicLibrary<'a> {
         let v = v.clamp(0.0, 1.0);
         self.volume = v;
         // Idle tracks get the bare user volume; the current one keeps its
-        // game modulator so ducking survives a pause-menu adjustment.
+        // game modulator so ducking survives a pause-menu adjustment. The
+        // bus (P2.2) multiplies into both.
         for (name, track) in self.tracks.iter() {
             let scale = if Some(name.as_str()) == self.current.as_deref() {
-                self.game_volume
+                self.game_volume * self.bus
             } else {
-                1.0
+                self.bus
             };
             track.set_volume(v * scale);
         }
+    }
+
+    /// Pushes the bus level (P2.2) and re-applies it to the live track: a
+    /// duck ramp must be audible while it moves, so unlike sfx (per-call
+    /// multiply) this lands on the stream immediately.
+    pub fn apply_bus(&mut self, v: f32) {
+        self.bus = v.clamp(0.0, 1.0);
+        self.apply_to_current();
+    }
+
+    /// The current bus level (tests).
+    #[cfg(test)]
+    pub(crate) fn bus(&self) -> f32 {
+        self.bus
     }
 }

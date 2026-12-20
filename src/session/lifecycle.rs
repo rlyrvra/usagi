@@ -96,6 +96,7 @@ fn install_game_apis(
     music: &Rc<std::cell::RefCell<MusicLibrary<'static>>>,
     shader: &Rc<std::cell::RefCell<ShaderManager>>,
     effects: &Rc<std::cell::RefCell<Effects>>,
+    buses: &Rc<std::cell::RefCell<crate::core::assets::Buses>>,
     fullscreen_state: &Rc<std::cell::Cell<bool>>,
     lua_quit_requested: &Rc<std::cell::Cell<bool>>,
     config: &Config,
@@ -116,6 +117,7 @@ fn install_game_apis(
     api::sfx::register_sfx_api(lua, sfx)?;
     api::music::register_music_api(lua, music)?;
     api::effect::register_effect_api(lua, effects)?;
+    api::audio::register_audio_api(lua, buses.clone(), sfx.clone(), music.clone())?;
     register_shader_api(lua, shader)?;
     let gfx_ctx = api::gfx::GfxCtx {
         sprites,
@@ -356,6 +358,9 @@ impl Session {
 
         let shader = Rc::new(std::cell::RefCell::new(ShaderManager::new()));
         let effects = Rc::new(std::cell::RefCell::new(Effects::new()));
+        // Bus levels (P2.2): the audio API and the frame-loop duck ramp
+        // share this cell; the libraries receive applied values.
+        let buses = Rc::new(std::cell::RefCell::new(crate::core::assets::Buses::new()));
         // v4.4: the overlay exists on this device when the policy lists its
         // platform OR asks for touch detection. Detect-only starts dormant:
         // hidden at boot, shown permanently on the first real touch (see
@@ -409,6 +414,7 @@ impl Session {
             &music,
             &shader,
             &effects,
+            &buses,
             &fullscreen_state,
             &lua_quit_requested,
             &config,
@@ -479,6 +485,7 @@ impl Session {
             config,
             elapsed,
             effects,
+            buses,
             last_clear: last_clear_rc,
             pause: PauseMenu::new(),
             input_bridge,
@@ -531,6 +538,7 @@ impl Session {
             &self.music,
             &self.shader,
             &self.effects,
+            &self.buses,
             &self.fullscreen_state,
             &self.lua_quit_requested,
             &self.config,

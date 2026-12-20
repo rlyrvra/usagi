@@ -1,4 +1,4 @@
-//! core/assets/mod.rs (v3.1)
+//! core/assets/mod.rs (v3.2)
 //!
 //! Asset-loading hub. Every loader reads through `VirtualFs`, so disk projects
 //! and fused bundles are indistinguishable downstream.
@@ -10,12 +10,12 @@
 
 pub mod font;
 
-mod audio;
+pub(crate) mod audio;
 mod script;
 mod sprite;
 mod threading;
 
-pub use audio::VoicePool;
+pub use audio::{Buses, VoicePool};
 pub use script::{clear_user_modules, compile_scripts, install_require, load_script};
 pub use sprite::{SpriteAsset, SpriteLibrary, SpriteSheet};
 
@@ -29,6 +29,9 @@ pub struct SfxLibrary<'a> {
     /// Library output level, re-applied across hot reloads so the player's
     /// pause-menu choice survives an SFX file edit.
     volume: f32,
+    /// Bus level (P2.2), multiplied at play time. The session pushes it via
+    /// `apply_bus`; voices are never touched for it (sfx sounds are short).
+    bus: f32,
 }
 
 pub struct MusicLibrary<'a> {
@@ -38,11 +41,14 @@ pub struct MusicLibrary<'a> {
     /// User-controlled level (pause-menu setting).
     volume: f32,
     /// Game-controlled modulators layered on top of `volume`. Effective
-    /// raylib volume = user * game; pitch and pan come straight from the game
-    /// side. Reset to identity by plain `play` / `loop_`.
+    /// raylib volume = user * game * bus; pitch and pan come straight from
+    /// the game side. Reset to identity by plain `play` / `loop_`.
     game_volume: f32,
     game_pitch: f32,
     game_pan: f32,
+    /// Bus level (P2.2). The session pushes it via `apply_bus`, which
+    /// re-applies to the live track (streams need the real-time ramp).
+    bus: f32,
 }
 
 #[cfg(test)]

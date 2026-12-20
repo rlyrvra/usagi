@@ -230,6 +230,16 @@ impl Session {
             self.run_draw(dt, fps);
         } else {
             self.effects.borrow_mut().tick(dt);
+            // Duck ramp (P2.2): wall-clock like the other real-time effects;
+            // re-apply into the libraries only when a level actually moved.
+            if self.buses.borrow_mut().tick(dt) {
+                let b = self.buses.borrow();
+                let sfx_level = b.level(crate::core::assets::audio::buses::Bus::Sfx);
+                let music_level = b.level(crate::core::assets::audio::buses::Bus::Music);
+                drop(b);
+                self.sfx.borrow_mut().apply_bus(sfx_level);
+                self.music.borrow_mut().apply_bus(music_level);
+            }
             let frozen = self.effects.borrow().frozen();
             let scaled_dt = dt * self.effects.borrow().time_scale();
             if !frozen {

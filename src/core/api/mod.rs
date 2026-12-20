@@ -23,6 +23,7 @@ use crate::core::input::{
 pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use mlua::prelude::*;
 
+pub mod audio;
 pub mod camera;
 pub mod data;
 pub mod effect;

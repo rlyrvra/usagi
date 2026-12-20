@@ -235,6 +235,10 @@ struct Session {
     /// from the update gate, dt scaler, blit, and post-draw overlay.
     effects: Rc<std::cell::RefCell<Effects>>,
 
+    /// Bus levels (P2.2): shared cell behind the `audio.*` Lua closures and
+    /// the frame-loop duck ramp. The sfx/music libraries receive applied
+    /// values (`apply_bus`), never a borrow of this cell.
+    buses: Rc<std::cell::RefCell<crate::core::assets::Buses>>,
     /// Most recent palette index passed to `gfx.clear`. Read by the
     /// blit when shake is active so the strips exposed at the edges
     /// of the shifted RT are filled with the game's bg color rather
