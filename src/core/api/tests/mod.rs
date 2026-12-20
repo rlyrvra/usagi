@@ -10,6 +10,7 @@
 //! (`api/data/tests.rs`, `api/shader/tests.rs`).
 
 mod anim;
+mod audio;
 mod batch;
 mod camera;
 mod clip;
