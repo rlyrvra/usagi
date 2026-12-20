@@ -571,6 +571,20 @@ camera.bounds(0, 0, 480, 300) / camera.bounds(nil) -- clamp the view rect
 camera.x / camera.y -- current offset (read-only mirrors)
 camera.screen_to_world(mx, my) -- mouse picking (two returns)
 camera.world_to_screen(wx, wy) -- inverse (two returns)
+local r = rng.new(1234)            -- fixed seed: identical run every time
+local roll = r:int(1, 6)           -- inclusive integer
+local loot = r:pick(State.drops)   -- random element of a dense array (nil if empty)
+r:shuffle(State.deck)              -- in-place Fisher-Yates, returns the table
+local x, y = r:next(), r:next()    -- floats in [0, 1)
+State.bookmark = r:state()         -- freeze the stream (opaque string)
+r:set_state(State.bookmark)        -- rewind: the same draws happen again
+
+local m = tile.new(16, 16, 20, 11)   -- tile px, grid cols x rows
+tile.from_grid(m, grid)              -- flat row-major array, cols*rows long
+tile.set_solid(m, 3, 2, false)       -- carve a door (default true)
+if tile.solid_at(m, player.x, player.y) then ... end
+for _, hit in ipairs(tile.query_rect(m, { x, y, w, h })) do ... end
+local wall = tile.raycast(m, x0, y0, x1, y1)  -- first solid { tx, ty } or nil
 
 -- Spatial -- uniform-grid broad phase (pull-based, no per-frame cost)
 
@@ -582,6 +596,17 @@ spatial.remove(grid, id) -- nil-safe
 spatial.query_rect(grid, { x = 0, y = 0, w = 64, h = 64 }) -- dense id array
 spatial.query_circle(grid, { x = 10, y = 10, r = 8 })
 spatial.count(grid)
+-- Nav -- A* pathfinding over a cost grid (pull-based, no per-frame cost)
+
+local g = nav.grid(20, 15) -- cols x rows; every tile starts at cost 1
+nav.set_cost(g, 5, 3, math.huge) -- wall (math.huge = blocked)
+nav.set_cost(g, 6, 3, 3.0) -- mud: walkable but expensive
+nav.cost(g, 5, 3) -- read-back; out of bounds = math.huge
+local path = nav.path(g, { x = 1, y = 1 }, { x = 10, y = 8 })
+-- dense array of { x, y } tiles, start to goal inclusive; nil = unreachable
+nav.path(g, a, b, { diagonal = false }) -- 4-dir instead of 8-dir
+nav.path(g, a, b, { reject_diagonal_corners = false }) -- allow corner cuts
+nav.path(g, a, b, { limit = 500 }) -- expansion budget (default 2000)
 
 -- Draw -- per-frame queue with layers, z, and the top-down y-sort
 
@@ -609,6 +634,19 @@ i18n.locale("es") -- nil returns the current code
 i18n.t("menu.start") -- dot path; missing keys render as [menu.start]
 i18n.t("hud.score", { points = 120 }) -- interpolates {{points}}
 i18n.locales() -- loaded codes in fallback order
+-- Physics -- arcade stepping on the engine's frame loop (auto-ticked)
+
+local world = physics.new({ gravity_y = 300, cell = 64 })
+local floor = physics.body(world, "rect", { x = 0, y = 200, w = 320, h = 20 },
+                           { static = true, layer = "world" })
+local ball = physics.body(world, "circle", { x = 40, y = 20, r = 6 },
+                          { bounciness = 0.8, layer = "ball" })
+ball.vx = 120 -- mutate x/y/vx/vy freely between steps
+physics.collisions(world, ball) -- this step's { other = body, nx, ny } hits
+physics.step(world) -- manual pump; the seam steps unpaused worlds itself
+world.paused = true -- freeze one world (the seam skips it)
+physics.destroy(world) -- drop from the tick; empty the spatial grid
+
 
 -- Util -- math
 
@@ -2091,6 +2129,76 @@ Key behaviors:
 | --- | --- | --- | --- | --- | --- |
 | `camera.*` | yes | yes | yes | yes | yes |
 
+### Rng: Seeded Streams for Reproducible Runs
+
+`rng.*` is the reproducibility layer over randomness: `math.random` stays the
+engine's auto-seeded global (untouched), and each `rng.new(seed)` is its own
+xoshiro128** stream you can pin to a seed, save, and replay — same seed, same
+sequence, on every platform and both Lua flavors.
+
+```lua
+local r = rng.new(1234)            -- fixed seed: identical run every time
+local roll = r:int(1, 6)           -- inclusive integer
+local loot = r:pick(State.drops)   -- random element of a dense array (nil if empty)
+r:shuffle(State.deck)              -- in-place Fisher-Yates, returns the table
+local x, y = r:next(), r:next()    -- floats in [0, 1)
+State.bookmark = r:state()         -- freeze the stream (opaque string)
+r:set_state(State.bookmark)        -- rewind: the same draws happen again
+```
+
+- **`rng.new(seed?)`** returns a stream. `seed` is a 32-bit integer; nil
+  seeds from `os.time()`. One seed expands through splitmix32 into the
+  four state words, so neighboring seeds give unrelated streams.
+- **`r:state()` / `r:set_state(s)`** is the replay seam — save at a run's
+  start (or a boss room's) and restore for bit-identical replays. A
+  malformed string is a catchable error naming the rule; the all-zero
+  state is refused (it is the one stuck state of the generator).
+- **Streams are plain data** (four numeric fields, no closures): keep them
+  in game state, they survive live reload and dump/save cleanly.
+- **`math.random` is never touched**: the stream never reseeds or draws
+  from it, so your seeded gameplay and the engine's unseeded FX stay
+  independent.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `rng.*` | yes | yes | yes | yes | yes |
+
+### Tile: Boolean Solidity Grids
+
+`tile.*` is the flat-map collision layer: a grid of boolean-solid tiles with
+tile-space and pixel-space queries plus a DDA raycast for line of sight.
+Pull-based — a map costs nothing per frame unless you call into it — and it
+renders nothing (draw your own debug view).
+
+```lua
+local m = tile.new(16, 16, 20, 11)   -- tile px, grid cols x rows
+tile.from_grid(m, grid)              -- flat row-major array, cols*rows long
+tile.set_solid(m, 3, 2, false)       -- carve a door (default true)
+if tile.solid_at(m, player.x, player.y) then ... end
+for _, hit in ipairs(tile.query_rect(m, { x, y, w, h })) do ... end
+local wall = tile.raycast(m, x0, y0, x1, y1)  -- first solid { tx, ty } or nil
+```
+
+- **Out of bounds reads as solid** — walls at the edges by default, so a
+  movement bug stops at the map rim instead of falling into the void. A
+  map with a deliberate open rim sets its border tiles false explicitly.
+- **Half-open tiles**: tile (tx, ty) owns `[tx*w, (tx+1)*w)` — a point
+  exactly on a gridline belongs to the tile on its positive side, and
+  `query_rect` / `raycast` agree with `solid_at` on that rule.
+- **`tile.raycast`** is Amanatides & Woo voxel traversal: the first solid
+  tile `{ tx, ty }`, or nil. A start inside a solid tile returns
+  immediately; an exact corner crossing checks both adjacent tiles
+  (x-side first), so a diagonal squeeze between two solid corners reads
+  as blocked.
+- **Maps are plain data** (numbers + one flat boolean array, no
+  closures): keep them in game state, they survive live reload. No
+  coupling to `SPRITE_SIZE` — tile size is whatever the map says. Per-tile
+  cost and one-way platforms are recorded follow-ups, not in v1.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `tile.*` | yes | yes | yes | yes | yes |
+
 ### Spatial: Uniform-Grid Broad Phase
 
 `spatial.*` is the broad phase games with hundreds of movers need before
@@ -2123,6 +2231,114 @@ end
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `spatial.*` | yes | yes | yes | yes | yes |
+
+### Nav: A* Pathfinding over a Cost Grid
+
+`nav.*` is the other half of the enemy-AI pair: `spatial` answers "what is
+near me", `nav` answers "how do I get there". A* over a small cost grid
+with a binary-heap open set — pull-based like `spatial`: it costs nothing
+per frame until you call it, and calling it per decision tick is affordable
+(pixel-art grids are small; the recorded v1 decision is static costs plus
+re-pathing, not a dynamic-cost update API).
+
+```lua
+local g = nav.grid(20, 15)                 -- cols x rows, every tile cost 1
+nav.set_cost(g, 5, 3, math.huge)           -- wall
+nav.set_cost(g, 6, 3, 3.0)                 -- mud: walkable, expensive
+local path = nav.path(g, { x = 1, y = 1 }, { x = 10, y = 8 })
+for i, tile in ipairs(path or {}) do       -- { x, y } tiles, start to goal
+  -- steer the actor toward tile centers; smooth the polyline if you like
+end
+```
+
+- **Tile coords are 1-based** `{ x = col, y = row }` (fractional values
+  floor). Costs default to 1; `math.huge` blocks a tile; any finite number
+  > 0 is legal — keep costs >= 1 for provable optimality (the octile
+  heuristic assumes it; cheaper tiles still path, just near-optimally).
+- **`nav.path(g, from, to, opts?)`** returns the dense array of tiles from
+  start to goal inclusive, or `nil` when unreachable (walled off, or a
+  blocked / out-of-bounds endpoint). Entering a tile costs 1 straight /
+  sqrt(2) diagonal times the tile's cost. A self-path short-circuits to
+  the one-tile array.
+- **8-dir by default, no corner cutting.** `opts.diagonal = false` for
+  4-dir; `opts.reject_diagonal_corners = false` lets a diagonal squeeze
+  between two walls (both orthogonal neighbors open by default — walls
+  stay walls, never hole-punched by a diagonal).
+- **The budget guard.** `opts.limit` (default 2000) caps node expansions;
+  exceeding it raises an error naming the limit instead of stalling the
+  frame — a bad call (goal in a sealed vault, typo'd coords) fails loudly
+  and immediately.
+- **Path smoothing is left to games**: the returned tile polyline is the
+  honest A* result; string-pull or line-of-sight shortcuts are a game-side
+  pass over it.
+- Grids are plain data you own: keep them in game state (they survive
+  live reload), recreate per map, `nav.cost` reads back for debug views.
+  A* scratch state lives on the grid and resets per call — repeated
+  `nav.path` calls do not grow memory.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `nav.*` | yes | yes | yes | yes | yes |
+
+### Physics: Arcade Stepping on the Frame Loop
+
+`physics.*` generalizes the hand-rolled solver every mover demo ends up
+writing (see `examples/input/mouse_physics/`): gravity, positional
+push-out on the minimum-translation axis, and bounce/friction response —
+auto-ticked on the engine's seam right after `anim`, with the same scaled
+dt your game receives. Slow-mo slows bodies, hitstop and the pause menu
+freeze them. No rigid-body kitchen sink: no joints, no sleeping, no CCD,
+no mass — arcade rules.
+
+```lua
+local world = physics.new({ gravity_y = 300 })
+local floor = physics.body(world, "rect", { x = 0, y = 200, w = 320, h = 20 },
+                           { static = true, layer = "world" })
+local ball = physics.body(world, "circle", { x = 40, y = 20, r = 6 },
+                          { bounciness = 0.8, layer = "ball" })
+ball.vx = 120                       -- plain data; integration reads it as-is
+-- each frame, after the seam has stepped:
+for _, hit in ipairs(physics.collisions(world, ball)) do
+  if hit.ny < 0 then on_ground = true end
+end
+```
+
+- **Shapes follow the util/spatial dialect exactly**: rects are
+  `{ x, y, w, h }` (top-left + size), circles `{ x, y, r }` (center +
+  radius). Body tables double as spatial queries and util overlap args.
+- **Fixed step.** Each world accumulates scaled dt and simulates in
+  world.fixed (default 1/60) slices, so behavior is frame-rate
+  independent. When the project sets `fixed_update`, the seam passes the
+  fixed step directly and the accumulator becomes a pass-through — one
+  accumulator, not two (see "Fixed timestep").
+- **Resolution.** Broad phase through the world's own `spatial` grid
+  (query per dynamic body), `util.*_overlap` as the narrow-phase gate,
+  then positional push-out (minimum-translation axis; two dynamic bodies
+  split the push half/half and each responds off the other — no mass, no
+  momentum) plus velocity response: the normal component reflects times
+  `bounciness`, the tangential component scales by `1 - friction`.
+  Positional passes repeat up to 8 iterations, then best-effort rest — a
+  pathological wedge may rest slightly overlapping; that is the documented
+  cap, not a bug.
+- **Layers and masks.** Strings; contact allowed iff `other.layer` is in
+  `body.mask` when mask is an array of names, and `nil` mask = all layers.
+  The rule reads the SELF body's mask only — mask both ways to isolate a
+  pair. Only dynamic bodies initiate contacts, so only they accumulate
+  reports.
+- **`physics.collisions(world, body)`** returns this step's contacts as a
+  dense array of `{ other = body, nx = .., ny = .. }` (the push direction
+  on that body), copied out, cleared at the start of the next step —
+  read it after the tick, never cache it.
+- **Plain data, explicit teardown.** Worlds live in a plain array (not a
+  weak table: determinism beats GC elegance — worlds are few) and
+  `physics.destroy(world)` removes its bodies from the spatial grid and
+  the world from the tick. `world.paused = true` freezes one world at the
+  seam; a manual `physics.step(world)` is an explicit request and runs
+  even while paused. Worlds survive live reload; F5 resets everything.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `physics.*` | yes | yes | yes | yes | yes |
 
 ### Draw Queue: Layers, Z, and Y-Sort
 

@@ -23,6 +23,10 @@ The API is split one file per domain:
 | `tween.lua`   | v1.0    | `tween` value animation on the engine frame loop       |
 | `anim.lua`    | v1.0    | `anim` sprite-clip machines on the engine frame loop   |
 | `spatial.lua` | v1.0    | `spatial` uniform-grid broad phase (pull-based)        |
+| `rng.lua`     | v1.0    | `rng` seeded PRNG streams with save/restore (pull)     |
+| `tile.lua`    | v1.0    | `tile` boolean-solidity grids + DDA raycast (pull)     |
+| `nav.lua`     | v1.0    | `nav` A* pathfinding over a cost grid (pull)           |
+| `physics.lua` | v1.0    | `physics` arcade bodies auto-ticked on the seam        |
 | `draw.lua`    | v1.0    | `draw` per-frame queue: layers, z, y-sort              |
 | `preload.lua` | v1.0    | `preload` frame-spread data loading                    |
 | `i18n.lua`    | v1.0    | `i18n` locale tables with fallback + interpolation     |

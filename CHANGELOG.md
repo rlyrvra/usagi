@@ -6,6 +6,103 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `rng.*` — seeded PRNG streams separate from `math.random` (which stays
+  untouched, engine FX included; the two never fight over one sequence).
+  `rng.new(seed?)` returns a xoshiro128** stream: four 32-bit state words,
+  scrambler `rotl(s * 5, 7) * 9`; one 32-bit seed expands through
+  splitmix32 (near seeds give unrelated streams) and the all-zero stuck
+  state is refused at seed and restore time. `r:next()` floats in [0, 1),
+  `r:int(a, b)` inclusive integers, `r:pick(t)` (nil for empty) /
+  `r:shuffle(t)` (in-place Fisher-Yates) on dense arrays, `r:state()` /
+  `r:set_state(s)` for bit-identical replays (malformed state is a
+  catchable error naming the rule). Same seed = same sequence across
+  platforms and both Lua flavors. Pull-based, no tick registration;
+  streams are plain data (four numeric fields, no closures) that sit in
+  game state and survive live reload. Ships with `meta/rng.lua`, a
+  loveify shim stub (a real port routes through LuaJIT's `bit` library —
+  recorded follow-up), `examples/systems/rng/` (supersedes the loose
+  `examples/systems/rng.lua`), an android probe row, and headless
+  coverage (`core/api/tests/rng.rs`: seed reproducibility, state
+  round-trip, int bounds + integrality, pick/shuffle multiset
+  preservation, malformed-state errors, math.random isolation).
+- `tile.*` — boolean-solidity tile grids for collision and line of sight.
+  `tile.new(tile_w, tile_h, cols, rows)` builds the map;
+  `tile.set_solid(m, tx, ty, solid?)` (default true) / `tile.set_row(m, ty,
+  solids)` / `tile.from_grid(m, grid)` (one shape: flat row-major array,
+  length cols*rows) fill it; `tile.is_solid(m, tx, ty)` reads tile coords
+  with out-of-bounds = SOLID (walls at the edges by default — the
+  documented anti-void default); `tile.solid_at(m, x, y)` converts world
+  px through the half-open tile rule; `tile.query_rect(m, rect)` returns
+  the dense deduped array of overlapped solid tiles (`{ tx, ty }`, OOB
+  walls included); `tile.raycast(m, x0, y0, x1, y1)` is Amanatides & Woo
+  DDA — first solid tile or nil, start-inside-solid returns immediately,
+  exact corner crossings check both adjacent tiles (x-side first). No
+  coupling to SPRITE_SIZE; renders nothing; pull-based (no tick
+  registration). Per-tile cost/one-way tiles are recorded follow-ups.
+  Maps are plain data (numbers + one flat boolean array) that sit in
+  game state and survive live reload. Ships with `meta/tile.lua`, a
+  loveify shim port (pure Lua, no engine dependency),
+  `examples/systems/tile_collision/`, an android probe row, and headless
+  coverage (`core/api/tests/tile.rs`: bounds solidity, from_grid/set_row
+  shapes, solid_at conversions, query_rect across tile borders incl.
+  edge overhang, raycast corner cases incl. diagonal crossing, shape
+  errors).
+- `nav.*` — A* pathfinding over a small cost grid, pull-based like spatial
+  (no tick registration, no per-frame cost unless called).
+  `nav.grid(cols, rows)` builds a 1-based tile grid at cost 1;
+  `nav.set_cost(g, tx, ty, cost)` sets per-tile cost (finite > 0 or
+  math.huge = blocked, out-of-bounds sets error);
+  `nav.cost(g, tx, ty)` reads back (out of bounds = math.huge);
+  `nav.path(g, from, to, opts?)` runs A* over a binary-heap open set —
+  entering a tile costs 1 straight / sqrt(2) diagonal times the tile cost,
+  octile heuristic (admissible for costs >= 1), 8-dir by default with the
+  corner-cut guard (a diagonal needs BOTH orthogonal neighbors open;
+  `opts.reject_diagonal_corners = false` lifts it; `opts.diagonal = false`
+  for 4-dir), returns the dense array of `{ x, y }` tiles start -> goal
+  inclusive or nil when unreachable (walled off / blocked / out-of-bounds
+  endpoint; a self-path short-circuits to one tile). `opts.limit` (default
+  2000) caps node expansions and exceeding it ERRORS naming the limit so a
+  bad call cannot stall a frame. Static costs v1 (recorded decision:
+  re-pathing per decision tick is affordable); path smoothing left to
+  games; A* scratch lives on the grid (`g._scratch`), generation-stamped
+  per call so repeated path calls reuse the same arrays. Ships with
+  `meta/nav.lua`, a loveify shim stub, `examples/systems/nav/` (enemies
+  pathing around obstacles + a cost-field debug view), an android probe
+  row, and headless coverage (`core/api/tests/nav.rs`: provable optima on
+  known grids (5x5 open = 5 tiles, walled = 7, 4-dir = 9), corner-cut
+  guard both ways, unreachable/blocked/OOB -> nil, budget guard naming the
+  limit, mud-cost routing, shape errors, scratch reset + reload survival).
+- `physics.*` — arcade rigid-body stepping on the subsystem seam (self-
+  registers after anim: timer -> tween -> anim -> physics), with the same
+  scaled dt the game receives so slow-mo slows bodies and hitstop and the
+  pause menu freeze them. `physics.new(opts?)` builds a plain-data world
+  (`gravity`, `accumulator`, `fixed` = 1/60, `paused`, `broad` spatial
+  grid; opts = `{ gravity_y = 300, cell = 64 }`); `physics.body(world,
+  kind, shape, opts?)` registers rect (`{x, y, w, h}` top-left + size) or
+  circle (`{x, y, r}` center) bodies with vx/vy, bounciness, friction,
+  layer, static, mask (nil = all layers), and a module-stamped id;
+  `physics.step(world, dt?)` accumulates dt and simulates in fixed slices
+  — integrate gravity, refresh the broad phase, discover contacts
+  (spatial query per dynamic body, `util.*_overlap` gates, minimum-
+  translation push-out generalized from the mouse_physics solver), then
+  up to 8 positional passes with best-effort rest; velocity response
+  reflects the normal component times bounciness and scales the
+  tangential by (1 - friction); two dynamic bodies split the push half/
+  half (arcade rules, no mass). `physics.collisions(world, body)` reports
+  this step's contacts (`{ other, nx, ny }`, cleared next step);
+  `physics.destroy(world)` empties the spatial grid and removes the world
+  from the tick (plain-array registry, not weak keys: determinism beats
+  GC elegance — documented). When config.fixed_update is set the seam
+  passes the fixed step and the accumulator is a pass-through (one
+  accumulator, not two). Ships with `meta/physics.lua`, a loveify shim
+  stub, `examples/systems/physics/` (platformer controller + bouncy
+  bullet pool + pushable crates under fixed_update = 1/60), an android
+  probe row, and headless coverage (`core/api/tests/physics.rs`: gravity
+  landing with no tunneling, exact 0.8 restitution on one axis, layer
+  masking both directions, static immobility, report shape + clearing,
+  bit-exact fixed-step determinism across boots, accumulator pass-through
+  exactness, destroy removing the world from the seam and grid).
+
 - `audio.*` — bus levels between the game's call volume and the voices
   (docs/0003 P2.2): `final = call x master x bus`, two buses (`sfx`,
   `music`), everything clamped to 0..1. `audio.bus_volume(bus, v)` sets
