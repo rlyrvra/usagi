@@ -1,9 +1,21 @@
-//! core/draw_context.rs (v2.1)
+//! core/draw_context.rs (v3.0)
 //!
 //! Per-frame draw-handle handoff between `run_draw` and the persistent `gfx.*`
 //! Lua closures. The closures register once at session init and cannot capture
 //! the stack-borrowed `RaylibTextureMode`, so `DrawScope::set` stashes its
 //! pointer in a thread-local and `with_draw` retrieves it.
+//!
+//! The scope also owns two pieces of frame-scoped render state, applied on
+//! entry and cleared on drop so nothing leaks past the Lua draw into the
+//! engine's own overlay draws:
+//! - `gfx.clip_begin` scissor state (stack depth 1).
+//! - the camera (P2.1): the world-to-screen offset enters the RT as an rlgl
+//!   modelview translation. rlgl bakes the modelview per-vertex at batch
+//!   submission (`rlVertex2f` transforms by the live state), so every 2D emit
+//!   site - sprites, shapes, text, the `vb` fast path (which fetches the live
+//!   modelview for its own MVP) and the gpu custom draws - picks the offset up
+//!   from one choke point with no per-site math. The overlay draws after the
+//!   drop (flash, transition, fps) must NOT translate, hence the reset.
 //!
 //! Invariants:
 //! - Never nest a `DrawScope`. The guard's `Drop` clears the cell, including on
@@ -14,7 +26,7 @@
 //!   `with_draw`, synchronously during the current `_draw` call.
 
 use sola_raylib::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 thread_local! {
@@ -24,6 +36,57 @@ thread_local! {
     static CLIP_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// The main RT bounds for the clamp, seeded at API registration.
     static CLIP_BOUNDS: Cell<(f32, f32)> = const { Cell::new((320.0, 180.0)) };
+    /// Camera stack (P2.1). Lives here rather than on the session so the
+    /// Lua closures reach it through the same thread-local path as the draw
+    /// handle; `camera_reset` clears it on F5. Offsets are integers by
+    /// contract: runtime/camera.lua floors before pushing, so the modelview
+    /// translation can never smear the pixel grid.
+    static CAM_STACK: RefCell<CameraStack> = RefCell::new(CameraStack::default());
+}
+
+/// World-to-screen offset in game pixels (P2.1). Integer type is the
+/// pixel-grid contract, not an optimization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Camera {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// The camera push/pop stack plus the live offset. `current` starts at the
+/// identity (no camera), which is the historical bit-for-bit draw path.
+#[derive(Debug, Default)]
+pub struct CameraStack {
+    stack: Vec<Camera>,
+    current: Camera,
+}
+
+impl CameraStack {
+    /// Enter a nested view starting from the current offset; `camera.set`
+    /// then moves only the nested view.
+    fn push(&mut self) {
+        self.stack.push(self.current);
+    }
+
+    /// Exit the nested view. Underflow is a catchable error text, not a panic.
+    fn pop(&mut self) -> Result<(), &'static str> {
+        self.stack
+            .pop()
+            .map(|previous| self.current = previous)
+            .ok_or("camera.pop: nothing to pop (push/pop are unbalanced)")
+    }
+
+    fn set(&mut self, x: i32, y: i32) {
+        self.current = Camera { x, y };
+    }
+
+    fn offset(&self) -> Camera {
+        self.current
+    }
+
+    fn reset(&mut self) {
+        self.stack.clear();
+        self.current = Camera::default();
+    }
 }
 
 /// RAII guard: keeps `FRAME_DRAW` set for the duration of the draw. Created in
@@ -43,6 +106,10 @@ impl DrawScope {
             );
             c.set(Some(raw));
         });
+        // The camera rides the modelview for this texture mode (see the
+        // module header). Identity offset = identity matrix, the historical
+        // path bit-for-bit.
+        cam_apply();
         Self { ptr: raw }
     }
 }
@@ -57,6 +124,9 @@ impl Drop for DrawScope {
         // texture mode (the blit draws in the default framebuffer, where a
         // leaked scissor would clip the whole game view).
         clip_force_end();
+        // Same leak rule for the camera: the overlay draws that follow the
+        // drop (flash, transition, fps) speak RT pixels, not world pixels.
+        cam_clear_matrix();
     }
 }
 
@@ -150,4 +220,101 @@ pub fn with_draw<R>(
     // before the guard drops.
     let draw = unsafe { &mut *(raw as *mut RaylibTextureMode<'static, RaylibHandle>) };
     Ok(f(draw))
+}
+
+// ---------------------------------------------------------------------------
+// Camera (P2.1)
+//
+// The Lua side (runtime/camera.lua) owns the follow/deadzone/bounds math and
+// pushes the resolved integer offset here; the engine applies it as one rlgl
+// modelview translation per texture mode. rlgl bakes the modelview per-vertex
+// at batch submission, so the offset reaches every emit site (sprites, shapes,
+// text, the vb fast path's live-MVP fetch, the gpu custom draws) with no
+// per-site rounding - and an integer offset keeps the pixel grid intact.
+// ---------------------------------------------------------------------------
+
+unsafe extern "C" {
+    fn rlSetMatrixModelview(view: ffi::Matrix);
+}
+
+/// Identity matrix (column-major, rlgl layout) - mirrors `MatrixIdentity()`
+/// without pulling the FFI symbol into the tests.
+fn matrix_identity() -> ffi::Matrix {
+    ffi::Matrix {
+        m0: 1.0,
+        m1: 0.0,
+        m2: 0.0,
+        m3: 0.0,
+        m4: 0.0,
+        m5: 1.0,
+        m6: 0.0,
+        m7: 0.0,
+        m8: 0.0,
+        m9: 0.0,
+        m10: 1.0,
+        m11: 0.0,
+        m12: 0.0,
+        m13: 0.0,
+        m14: 0.0,
+        m15: 1.0,
+    }
+}
+
+/// Pure translation matrix for `(x, y)` in RT pixel space. Exposed for the
+/// unit tests that lock the layout against rlgl's column-major convention.
+pub fn matrix_translation(x: f32, y: f32) -> ffi::Matrix {
+    ffi::Matrix {
+        m12: x,
+        m13: y,
+        ..matrix_identity()
+    }
+}
+
+/// Binds the current camera offset into rlgl's modelview. Called from
+/// `DrawScope::set` (inside texture mode, after raylib reset it to identity).
+pub fn cam_apply() {
+    let cam = CAM_STACK.with(|s| s.borrow().offset());
+    let m = if cam == Camera::default() {
+        matrix_identity()
+    } else {
+        matrix_translation(cam.x as f32, cam.y as f32)
+    };
+    unsafe { rlSetMatrixModelview(m) };
+}
+
+/// Restores the identity modelview. Called from the `DrawScope` drop so the
+/// engine's own overlay draws (flash, transition, fps) stay in RT pixels.
+pub fn cam_clear_matrix() {
+    unsafe { rlSetMatrixModelview(matrix_identity()) };
+}
+
+/// `camera.set(x, y)` entry: replaces the current offset (floored - the Lua
+/// side usually passes integers already, this is the belt to the contract's
+/// braces).
+pub fn cam_set(x: f32, y: f32) {
+    let (x, y) = (x.floor() as i32, y.floor() as i32);
+    CAM_STACK.with(|s| s.borrow_mut().set(x, y));
+}
+
+/// `camera.push()` entry: enter a nested view starting from the current offset.
+pub fn cam_push() {
+    CAM_STACK.with(|s| s.borrow_mut().push());
+}
+
+/// `camera.pop()` entry: exit the nested view. Underflow errors (catchable).
+pub fn cam_pop() -> Result<(), mlua::Error> {
+    CAM_STACK
+        .with(|s| s.borrow_mut().pop())
+        .map_err(mlua::Error::external)
+}
+
+/// The live offset, for read-back and the `camera.x` / `camera.y` mirrors.
+pub fn cam_offset() -> Camera {
+    CAM_STACK.with(|s| s.borrow().offset())
+}
+
+/// F5/reset hook: clears the stack and the offset, so a hard reset never
+/// inherits the previous run's view. Mirrors `Effects::reset`.
+pub fn camera_reset() {
+    CAM_STACK.with(|s| s.borrow_mut().reset());
 }

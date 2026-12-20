@@ -1,4 +1,4 @@
-//! core/api/mod.rs (v3.5)
+//! core/api/mod.rs (v3.6)
 //!
 //! Static Lua API: installs the `gfx`, `input`, `sfx`, `music`, `usagi`, and
 //! `util` tables with their constants. Persistent registrations live in the
@@ -23,6 +23,7 @@ use crate::core::input::{
 pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use mlua::prelude::*;
 
+pub mod camera;
 pub mod data;
 pub mod effect;
 pub mod gfx;
@@ -180,6 +181,18 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/anim.lua")
         .eval()?;
     lua.globals().set("anim", anim_table)?;
+
+    // Camera (P2.1, hybrid): runtime/camera.lua defines the public surface
+    // (follow/bounds/deadzone, tick seam registration); the engine half
+    // (api/camera.rs) hangs the native_* closures off the same table. Eval
+    // must precede the registration; both run inside setup_api so headless
+    // callers and the F5 rebuild see the identical surface.
+    let camera_table: LuaTable = lua
+        .load(include_str!("../../../runtime/camera.lua"))
+        .set_name("usagi/camera.lua")
+        .eval()?;
+    lua.globals().set("camera", camera_table.clone())?;
+    camera::register(lua, &camera_table)?;
 
     // Pull-based subsystems (no tick registration): plain data structures
     // and helpers games call on demand.

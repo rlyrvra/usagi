@@ -17,6 +17,7 @@ The API is split one file per domain:
 | `sfx.lua`     | v1.0    | `sfx` sound-effect playback                           |
 | `music.lua`   | v1.0    | `music` track playback and modulation                 |
 | `effect.lua`  | v1.0    | `effect` juice (hitstop, shake, flash, slow-mo)        |
+| `camera.lua`  | v1.0    | `camera` world-to-screen view state (P2.1 flagship)    |
 | `timer.lua`   | v1.0    | `timer` scheduled callbacks on the engine frame loop   |
 | `tween.lua`   | v1.0    | `tween` value animation on the engine frame loop       |
 | `anim.lua`    | v1.0    | `anim` sprite-clip machines on the engine frame loop   |

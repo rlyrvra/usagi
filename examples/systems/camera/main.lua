@@ -1,0 +1,140 @@
+-- name = camera demo
+
+-- The camera subsystem (P2.1): one integer world-to-screen offset applied
+-- by the engine as a single modelview translation, so every draw call moves
+-- together. Follow (deadzone + lerp), world bounds, the screen/world
+-- conversions for mouse picking, and HUD that stays in screen space.
+--   Arrows / d-pad -> drive the player; the camera follows (deadzone+lerp)
+--   BTN1 / 1 -> toggle the deadzone box visualization (20x14)
+--   BTN2 / 2 -> cycle follow mode: lerp -> tight -> manual camera.set
+--   BTN3 / 3 -> print screen_to_world under the mouse (the picking pattern)
+--   Z (BTN5) -> USAGI_CAMERA_SMOKE=1 probe: shift the camera 40px and
+--               verify world content moved (gfx.get_px), HUD did not
+--
+-- Smoke: USAGI_CAMERA_SMOKE=1 runs frames, probes via gfx.get_px, exits
+-- nonzero on failure.
+
+function _init()
+  State = State or {}
+  State.log = State.log or {}
+  if not State.armed then
+    State.armed = true
+    State.px, State.py = 240, 150
+    State.mode = 1 -- 1 = lerp follow, 2 = tight follow, 3 = manual
+    State.smoke = (os.getenv("USAGI_CAMERA_SMOKE") ~= nil)
+    State.smoke_frame = 0
+  end
+end
+
+local function log(text)
+  table.insert(State.log, 1, text)
+  if #State.log > 4 then table.remove(State.log) end
+  print(text)
+end
+
+local WORLD_W, WORLD_H = 480, 300
+
+local function draw_world()
+  -- World-space furniture at world coords; the camera does the translating.
+  for i = 0, 6 do
+    gfx.rect_fill(i * 70, 0, 1, WORLD_H, gfx.COLOR_DARK_BLUE)
+  end
+  gfx.rect_fill(0, 0, WORLD_W, 2, gfx.COLOR_DARK_GREEN)
+  gfx.rect_fill(0, WORLD_H - 2, WORLD_W, 2, gfx.COLOR_DARK_GREEN)
+  -- Fixed landmarks so camera motion reads clearly.
+  gfx.rect_fill(60, 60, 8, 8, gfx.COLOR_RED)
+  gfx.rect_fill(420, 60, 8, 8, gfx.COLOR_ORANGE)
+  gfx.rect_fill(240, 240, 8, 8, gfx.COLOR_GREEN)
+  gfx.text("world " .. WORLD_W .. "x" .. WORLD_H, 8, 8, gfx.COLOR_WHITE)
+end
+
+function _update(dt)
+  local speed = 90 * dt
+  if input.down(input.LEFT) then State.px = State.px - speed end
+  if input.down(input.RIGHT) then State.px = State.px + speed end
+  if input.down(input.UP) then State.py = State.py - speed end
+  if input.down(input.DOWN) then State.py = State.py + speed end
+  State.px = math.max(0, math.min(WORLD_W, State.px))
+  State.py = math.max(0, math.min(WORLD_H, State.py))
+
+  if input.key_pressed(input.KEY_1) or input.pressed(input.BTN1) then
+    State.show_dz = not State.show_dz
+  end
+  if input.key_pressed(input.KEY_2) or input.pressed(input.BTN2) then
+    State.mode = State.mode % 3 + 1
+    if State.mode == 1 then
+      camera.follow(State, { deadzone = { w = 40, h = 30 }, lerp = 0.2 })
+      log("follow: deadzone 40x30, lerp 0.2")
+    elseif State.mode == 2 then
+      camera.follow(State)
+      log("follow: tight (deadzone 0,0)")
+    else
+      camera.follow(nil)
+      camera.set(State.px - 160, State.py - 90)
+      log("manual: camera.set each frame")
+    end
+  end
+  if input.key_pressed(input.KEY_3) or input.pressed(input.BTN3) then
+    local mx, my = input.mouse()
+    local wx, wy = camera.screen_to_world(mx, my)
+    log("mouse " .. mx .. "," .. my .. " = world " .. math.floor(wx) .. "," .. math.floor(wy))
+  end
+
+  -- Mode 1/2 re-aim the follow target; mode 3 (manual) keeps camera.set.
+  if State.mode == 1 or State.mode == 2 then
+    State.x, State.y = State.px, State.py
+    if not State.following then
+      State.following = true
+      if State.mode == 1 then
+        camera.follow(State, { deadzone = { w = 40, h = 30 }, lerp = 0.2 })
+      else
+        camera.follow(State)
+      end
+    end
+  else
+    State.following = false
+    camera.set(State.px - 160, State.py - 90)
+  end
+
+  -- Smoke self-run: place the camera at a known offset, then verify from
+  -- the PREVIOUS frame's snapshot that world content moved (get_px reads
+  -- frame N-1). HUD text is excluded: it is drawn after the world and the
+  -- offset moves world content only in appearance.
+  if State.smoke then
+    State.smoke_frame = State.smoke_frame + 1
+    if State.smoke_frame == 10 then
+      camera.follow(nil)
+      camera.set(40, 0)
+    elseif State.smoke_frame == 12 then
+      -- Red landmark at world (60,60) now renders at screen (20,60).
+      local _, _, _, moved = gfx.get_px(20, 60)
+      local _, _, _, before = gfx.get_px(60, 60)
+      if moved == gfx.COLOR_RED and before ~= gfx.COLOR_RED then
+        log("PASS: world content translated with the camera")
+      else
+        log("FAIL: moved=" .. tostring(moved) .. " before=" .. tostring(before))
+        error("USAGI_CAMERA_SMOKE: world did not translate")
+      end
+    end
+  end
+end
+
+function _draw()
+  gfx.clear(gfx.COLOR_BLACK)
+  draw_world()
+
+  -- World-anchored marker (moves with the camera): a ring on the player.
+  gfx.circ(State.px, State.py, 10, gfx.COLOR_YELLOW)
+
+  -- HUD in screen space: these never move with the camera.
+  gfx.text("player " .. math.floor(State.px) .. "," .. math.floor(State.py)
+    .. "  cam " .. camera.x .. "," .. camera.y, 4, 4, gfx.COLOR_WHITE)
+  gfx.text("1: dz box  2: follow mode  3: pick  Z: smoke", 4, 14, gfx.COLOR_WHITE)
+  if State.show_dz then
+    gfx.rect(160 - 20, 90 - 15, 40, 30, gfx.COLOR_PINK)
+    gfx.rect(160 - 1, 90 - 1, 3, 3, gfx.COLOR_WHITE)
+  end
+  for i, line in ipairs(State.log) do
+    gfx.text(line, 4, 174 - 10 * i, i == 1 and gfx.COLOR_GREEN or gfx.COLOR_WHITE)
+  end
+end

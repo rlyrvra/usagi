@@ -110,6 +110,7 @@ First hour: read top to bottom.
 | `spatial/` | The spatial subsystem: uniform-grid broad phase, movers vs a cursor query, candidates vs refined overlap | `spatial.new`, `spatial.query_rect` | medium |
 | `clip/` | The clip subsystem: scissor panels (minimap, ticker), the nesting error, a pixel-probe smoke | `gfx.clip_begin`, `gfx.clip_end` | easy |
 | `draw_sort/` | The draw subsystem: layer/z/y-sorted descriptors, custom keys, layer debug view | `draw.layers`, `draw.queue`, `draw.flush` | medium |
+| `camera/` | The camera subsystem: follow with deadzone + lerp, tight vs manual, world bounds via the demo world, mouse picking through `screen_to_world`, HUD that stays in screen space | `camera.follow`, `camera.set`, `camera.screen_to_world` | easy |
 
 ## gpu
 

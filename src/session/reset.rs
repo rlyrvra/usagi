@@ -29,6 +29,9 @@ impl Session {
         // Fresh run: the fixed-step accumulator never crosses a reset.
         self.stepper.reset();
         self.draw_alpha = None;
+        // Fresh run: the camera returns to the identity view (offset + stack).
+        // A hard reset must not inherit the previous run's scroll position.
+        crate::core::draw_context::camera_reset();
         crate::features::menu_items::drain_into_lua(&self.menu_items, &self.lua);
         let lua = new_lua();
         if let Err(e) = self.install_apis(&lua) {

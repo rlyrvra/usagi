@@ -702,6 +702,22 @@ local function run_update_probes()
     if tween.count(t) ~= 0 then return false, "stop_all left tweens" end
     return true
   end)
+
+  -- camera subsystem (P2.1): engine offset + mirrors + transforms.
+  probe("upd", "camera.set/push/pop + transforms", function()
+    camera.set(40, 0)
+    if camera.x ~= 40 or camera.y ~= 0 then return false, "mirrors off: " .. camera.x .. "," .. camera.y end
+    local sx, sy = camera.world_to_screen(100, 50)
+    if sx ~= 60 or sy ~= 50 then return false, "world_to_screen " .. sx .. "," .. sy end
+    local wx, wy = camera.screen_to_world(60, 50)
+    if wx ~= 100 or wy ~= 50 then return false, "screen_to_world " .. wx .. "," .. wy end
+    camera.push()
+    camera.set(10, 10)
+    camera.pop()
+    if camera.x ~= 40 then return false, "pop restored " .. camera.x end
+    camera.set(0, 0)
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------

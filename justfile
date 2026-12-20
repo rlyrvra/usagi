@@ -274,6 +274,7 @@ examples:
     just example systems/spatial
     just example systems/clip
     just example systems/draw_sort
+    just example systems/camera
     just example systems/preload
     just example perf/bunnymark
     just example basics/pixel_perfect
