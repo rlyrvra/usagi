@@ -63,6 +63,10 @@ end
 -- anim ................... (see "anim (stub)" section)
 -- camera ................. (see "camera (stub)" section)
 -- audio .................. (see "audio (stub)" section)
+-- rng .................... (see "rng (stub)" section)
+-- tile ................... (see "tile (ported)" section)
+-- nav .................... (see "nav (stub)" section)
+-- physics ................ (see "physics (stub)" section)
 -- spatial ................ (see "spatial" section)
 -- draw ................... (see "draw (ported)" section)
 -- preload ................ (see "preload (ported)" section)
@@ -3082,6 +3086,280 @@ function audio.mute(bus) end
 function audio.unmute(bus) end
 function audio.buses() return { sfx = 1.0, music = 1.0 } end
 
+-- === rng (stub) ===
+
+-- rng module (STUB) -------------------------------------------------------
+-- Engine-side subsystem shipped in runtime/rng.lua. Pure Lua, but it uses
+-- the 5.2+ bitwise operator syntax (`<<`, `>>`, `&`, `~`), which the shim's
+-- LuaJIT target only exposes as the bit.* library (no operator syntax
+-- without the 52compat build), so a verbatim port is not free. Per the
+-- documented no-op policy this entry exists so `usagi loveify` output
+-- runs; porting the stream through bit.* (same xoshiro128** semantics)
+-- is the recorded follow-up.
+
+local rng = {}
+function rng.new(seed) return { s1 = seed or 0, s2 = 0, s3 = 0, s4 = 0 } end
+function rng.next(r) return 0 end
+function rng.int(r, a, b) return a end
+function rng.pick(r, t) return t and t[1] end
+function rng.shuffle(r, t) return t end
+function rng.state(r) return "" end
+function rng.set_state(r, s) end
+
+-- === tile (ported) ===
+
+-- tile module (PORTED) -----------------------------------------------------
+-- Boolean-solidity tile grid with DDA raycasts, ported verbatim from
+-- runtime/tile.lua: it is pure Lua with no engine dependency, so Love2D
+-- games get the real thing, not a stub. Contract highlights: out of
+-- bounds reads as SOLID (walls at the edges by default); tiles are
+-- half-open and every query agrees on the rule; renders nothing.
+
+local tile = {}
+local function tile_err(fn_name, arg, expected, got)
+  error(string.format("tile.%s: arg %s must be %s, got %s", fn_name,
+    tostring(arg), expected, got), 3)
+end
+local function tile_num(fn_name, arg, v)
+  if type(v) ~= "number" then tile_err(fn_name, arg, "a number", type(v)) end
+  if v ~= v or v == math.huge or v == -math.huge then
+    tile_err(fn_name, arg, "a finite number", tostring(v))
+  end
+end
+local function tile_int(fn_name, arg, v)
+  tile_num(fn_name, arg, v)
+  if v % 1 ~= 0 then tile_err(fn_name, arg, "an integer", tostring(v)) end
+end
+local function tile_rect(fn_name, arg_idx, rect)
+  if type(rect) ~= "table" then
+    tile_err(fn_name, arg_idx, "a rect table {x, y, w, h}", type(rect))
+  end
+  for _, f in ipairs({ "x", "y", "w", "h" }) do
+    if type(rect[f]) ~= "number" then
+      tile_err(fn_name, arg_idx, "a rect table with numeric '" .. f .. "'",
+        type(rect[f]))
+    end
+  end
+  for _, f in ipairs({ "x", "y", "w", "h" }) do tile_num(fn_name, arg_idx, rect[f]) end
+end
+local function tile_map(fn_name, arg_idx, m)
+  if
+    type(m) ~= "table"
+    or type(m.solid) ~= "table"
+    or type(m.tile_w) ~= "number"
+    or type(m.tile_h) ~= "number"
+    or type(m.cols) ~= "number"
+    or type(m.rows) ~= "number"
+  then
+    tile_err(fn_name, arg_idx, "a map (tile.new)", type(m))
+  end
+end
+local function tile_tx(fn_name, arg_idx, m, tx)
+  tile_int(fn_name, arg_idx, tx)
+  if tx < 0 or tx >= m.cols then
+    error(string.format("tile.%s: tx %s outside 0..%d (cols - 1)",
+      fn_name, tostring(tx), m.cols - 1), 3)
+  end
+end
+local function tile_ty(fn_name, arg_idx, m, ty)
+  tile_int(fn_name, arg_idx, ty)
+  if ty < 0 or ty >= m.rows then
+    error(string.format("tile.%s: ty %s outside 0..%d (rows - 1)",
+      fn_name, tostring(ty), m.rows - 1), 3)
+  end
+end
+
+function tile.new(tile_w, tile_h, cols, rows)
+  tile_num("new", 1, tile_w)
+  tile_num("new", 2, tile_h)
+  tile_int("new", 3, cols)
+  tile_int("new", 4, rows)
+  if tile_w <= 0 or tile_h <= 0 or cols <= 0 or rows <= 0 then
+    error("tile.new: tile size, cols and rows must be > 0", 3)
+  end
+  local m = { tile_w = tile_w, tile_h = tile_h, cols = cols, rows = rows,
+              solid = {} }
+  for i = 1, cols * rows do m.solid[i] = false end
+  return m
+end
+
+function tile.set_solid(m, tx, ty, solid)
+  tile_map("set_solid", 1, m)
+  tile_tx("set_solid", 2, m, tx)
+  tile_ty("set_solid", 3, m, ty)
+  if solid == nil then solid = true end
+  if type(solid) ~= "boolean" then
+    tile_err("set_solid", 4, "a boolean or nil", type(solid))
+  end
+  m.solid[ty * m.cols + tx + 1] = solid
+end
+
+function tile.set_row(m, ty, solids)
+  tile_map("set_row", 1, m)
+  tile_ty("set_row", 2, m, ty)
+  if type(solids) ~= "table" then tile_err("set_row", 3, "a table", type(solids)) end
+  if #solids ~= m.cols then
+    error("tile.set_row: row must have cols (" .. m.cols .. ") entries, got " ..
+      #solids, 3)
+  end
+  for tx = 1, m.cols do
+    local v = solids[tx]
+    if type(v) ~= "boolean" then
+      tile_err("set_row", 3, "a dense array of booleans",
+        "non-boolean at index " .. tx)
+    end
+    m.solid[ty * m.cols + tx] = v
+  end
+end
+
+function tile.from_grid(m, grid)
+  tile_map("from_grid", 1, m)
+  if type(grid) ~= "table" then tile_err("from_grid", 2, "a table", type(grid)) end
+  local want = m.cols * m.rows
+  if #grid ~= want then
+    error("tile.from_grid: grid must be cols*rows (" .. want ..
+      ") entries, got " .. #grid, 3)
+  end
+  for i = 1, want do
+    local v = grid[i]
+    if type(v) ~= "boolean" then
+      tile_err("from_grid", 2, "a flat array of booleans",
+        "non-boolean at index " .. i)
+    end
+    m.solid[i] = v
+  end
+end
+
+function tile.is_solid(m, tx, ty)
+  tile_map("is_solid", 1, m)
+  tile_int("is_solid", 2, tx)
+  tile_int("is_solid", 3, ty)
+  if tx < 0 or tx >= m.cols or ty < 0 or ty >= m.rows then return true end
+  return m.solid[ty * m.cols + tx + 1] == true
+end
+
+function tile.solid_at(m, x, y)
+  tile_map("solid_at", 1, m)
+  tile_num("solid_at", 2, x)
+  tile_num("solid_at", 3, y)
+  return tile.is_solid(m, math.floor(x / m.tile_w), math.floor(y / m.tile_h))
+end
+
+function tile.query_rect(m, rect)
+  tile_map("query_rect", 1, m)
+  tile_rect("query_rect", 2, rect)
+  if rect.w <= 0 or rect.h <= 0 then
+    error("tile.query_rect: w and h must be > 0", 3)
+  end
+  local tx0 = math.floor(rect.x / m.tile_w)
+  local ty0 = math.floor(rect.y / m.tile_h)
+  local tx1 = math.ceil((rect.x + rect.w) / m.tile_w) - 1
+  local ty1 = math.ceil((rect.y + rect.h) / m.tile_h) - 1
+  local out, n = {}, 0
+  for ty = ty0, ty1 do
+    for tx = tx0, tx1 do
+      if tile.is_solid(m, tx, ty) then
+        n = n + 1
+        out[n] = { tx = tx, ty = ty }
+      end
+    end
+  end
+  return out
+end
+
+function tile.raycast(m, x0, y0, x1, y1)
+  tile_map("raycast", 1, m)
+  tile_num("raycast", 2, x0)
+  tile_num("raycast", 3, y0)
+  tile_num("raycast", 4, x1)
+  tile_num("raycast", 5, y1)
+  local tw, th = m.tile_w, m.tile_h
+  local tx, ty = math.floor(x0 / tw), math.floor(y0 / th)
+  if tile.is_solid(m, tx, ty) then return { tx = tx, ty = ty } end
+  local tx1, ty1 = math.floor(x1 / tw), math.floor(y1 / th)
+  if tx == tx1 and ty == ty1 then return nil end
+  local dx, dy = x1 - x0, y1 - y0
+  local stepx, stepy, tdx, tdy, tmx, tmy = 0, 0, math.huge, math.huge,
+                                          math.huge, math.huge
+  if dx > 0 then
+    stepx, tdx = 1, tw / dx
+    tmx = ((tx + 1) * tw - x0) / dx
+  elseif dx < 0 then
+    stepx, tdx = -1, -tw / dx
+    tmx = (tx * tw - x0) / dx
+  end
+  if dy > 0 then
+    stepy, tdy = 1, th / dy
+    tmy = ((ty + 1) * th - y0) / dy
+  elseif dy < 0 then
+    stepy, tdy = -1, -th / dy
+    tmy = (ty * th - y0) / dy
+  end
+  local steps = math.abs(tx1 - tx) + math.abs(ty1 - ty) + 2
+  for _ = 1, steps do
+    if tmx <= tmy then
+      tx = tx + stepx
+      tmx = tmx + tdx
+    else
+      ty = ty + stepy
+      tmy = tmy + tdy
+    end
+    if tile.is_solid(m, tx, ty) then return { tx = tx, ty = ty } end
+    if tx == tx1 and ty == ty1 then return nil end
+  end
+  return nil
+end
+
+-- === nav (stub) ===
+
+-- nav module (STUB) -------------------------------------------------------
+-- Engine-side subsystem shipped in runtime/nav.lua. It is pure Lua like
+-- spatial, but per the locked file list it lands as a documented stub:
+-- games using `nav.*` parse and load here, grids are inert tables, and
+-- nav.path returns nil (unreachable) so chase logic no-ops instead of
+-- crashing. Porting it for real (spatial-style PORT - no engine
+-- dependency, verbatim from runtime/nav.lua) is the recorded follow-up.
+
+local nav = {}
+function nav.grid(cols, rows) return { cols = cols, rows = rows } end
+function nav.set_cost(g, tx, ty, cost) end
+function nav.cost(g, tx, ty) return 1 end
+function nav.path(g, from, to, opts) return nil end
+
+-- === physics (stub) ===
+
+-- physics module (STUB) ----------------------------------------------------
+-- Engine-side subsystem shipped in runtime/physics.lua and pumped by the
+-- engine's internal tick seam; there is no seam in the Love2D shim yet,
+-- so games using `physics.*` parse and load here but bodies never move.
+-- Per the documented no-op policy this entry exists so `usagi loveify`
+-- output runs: worlds and bodies are inert tables that hold their shapes
+-- (so rendering code works) while the solver itself no-ops. Porting the
+-- solver for real (it is pure Lua - pump physics.tick(dt) from
+-- love.update) is the recorded follow-up.
+
+local physics = {}
+function physics.new(opts)
+  return { bodies = {}, gravity = { x = 0, y = 300 }, accumulator = 0,
+           fixed = 1 / 60, paused = false }
+end
+function physics.body(world, kind, shape, opts)
+  local body = {}
+  for k, v in pairs(shape or {}) do body[k] = v end
+  body.kind = kind
+  body.vx, body.vy = 0, 0
+  body.bounciness = (opts and opts.bounciness) or 0
+  body.friction = (opts and opts.friction) or 0
+  body.layer = (opts and opts.layer) or "default"
+  body.static = (opts and opts.static == true) or false
+  body.mask = opts and opts.mask or nil
+  world.bodies[#world.bodies + 1] = body
+  return body
+end
+function physics.step(world, dt) end
+function physics.collisions(world, body) return {} end
+function physics.destroy(world) end
+
 -- === spatial ===
 
 -- spatial module (PORTED) --------------------------------------------------
@@ -3851,6 +4129,10 @@ _G.tween = tween
 _G.anim = anim
 _G.camera = camera
 _G.audio = audio
+_G.rng = rng
+_G.tile = tile
+_G.nav = nav
+_G.physics = physics
 _G.spatial = spatial
 _G.draw = draw
 _G.preload = preload

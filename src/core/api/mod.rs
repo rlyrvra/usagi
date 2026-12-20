@@ -183,11 +183,23 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .eval()?;
     lua.globals().set("anim", anim_table)?;
 
+    // Physics (docs/0003 P2.5) auto-ticks on the seam and registers right
+    // after anim: the seam order is timer -> tween -> anim -> physics ->
+    // camera, so the camera follows the freshly moved bodies. It only
+    // touches the spatial global when the game calls physics.new, by which
+    // point setup_api finished.
+    let physics_table: LuaTable = lua
+        .load(include_str!("../../../runtime/physics.lua"))
+        .set_name("usagi/physics.lua")
+        .eval()?;
+    lua.globals().set("physics", physics_table)?;
+
     // Camera (P2.1, hybrid): runtime/camera.lua defines the public surface
     // (follow/bounds/deadzone, tick seam registration); the engine half
     // (api/camera.rs) hangs the native_* closures off the same table. Eval
     // must precede the registration; both run inside setup_api so headless
-    // callers and the F5 rebuild see the identical surface.
+    // callers and the F5 rebuild see the identical surface. Ticks after
+    // physics: follow reads the bodies' new positions.
     let camera_table: LuaTable = lua
         .load(include_str!("../../../runtime/camera.lua"))
         .set_name("usagi/camera.lua")
@@ -196,12 +208,28 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     camera::register(lua, &camera_table)?;
 
     // Pull-based subsystems (no tick registration): plain data structures
-    // and helpers games call on demand.
+    // and helpers games call on demand. rng and tile sit next to spatial
+    // (docs/0003 P2.8 / P2.6).
     let spatial_table: LuaTable = lua
         .load(include_str!("../../../runtime/spatial.lua"))
         .set_name("usagi/spatial.lua")
         .eval()?;
     lua.globals().set("spatial", spatial_table)?;
+    let rng_table: LuaTable = lua
+        .load(include_str!("../../../runtime/rng.lua"))
+        .set_name("usagi/rng.lua")
+        .eval()?;
+    lua.globals().set("rng", rng_table)?;
+    let tile_table: LuaTable = lua
+        .load(include_str!("../../../runtime/tile.lua"))
+        .set_name("usagi/tile.lua")
+        .eval()?;
+    lua.globals().set("tile", tile_table)?;
+    let nav_table: LuaTable = lua
+        .load(include_str!("../../../runtime/nav.lua"))
+        .set_name("usagi/nav.lua")
+        .eval()?;
+    lua.globals().set("nav", nav_table)?;
     let draw_table: LuaTable = lua
         .load(include_str!("../../../runtime/draw.lua"))
         .set_name("usagi/draw.lua")

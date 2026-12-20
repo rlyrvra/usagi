@@ -735,6 +735,110 @@ local function run_update_probes()
     audio.bus_volume("music", 1.0)
     return true
   end)
+
+  -- rng subsystem (seeded streams + state round-trip)
+  probe("upd", "rng.new/next/int/pick/shuffle", function()
+    local r = rng.new(1234)
+    local x = r:next()
+    if type(x) ~= "number" or x < 0 or x >= 1 then
+      return false, "next() gave " .. tostring(x)
+    end
+    local a = r:int(3, 7)
+    if a ~= math.floor(a) or a < 3 or a > 7 then
+      return false, "int(3,7) gave " .. tostring(a)
+    end
+    local v = r:pick({ 1, 2, 3 })
+    if v ~= 1 and v ~= 2 and v ~= 3 then return false, "pick() escaped" end
+    local t = { 1, 2, 3, 4 }
+    r:shuffle(t)
+    if #t ~= 4 then return false, "shuffle changed length" end
+    return true
+  end)
+  probe("upd", "rng.state/set_state round-trip", function()
+    local r = rng.new(99)
+    local s0 = r:state()
+    if type(s0) ~= "string" or #s0 ~= 32 then
+      return false, "state() gave " .. tostring(s0)
+    end
+    for _ = 1, 100 do r:next() end
+    local ahead = r:next()
+    r:set_state(s0)
+    for _ = 1, 100 do r:next() end
+    if r:next() ~= ahead then return false, "set_state did not rewind" end
+    if pcall(rng.set_state, r, "nope") then
+      return false, "malformed state accepted"
+    end
+    return true
+  end)
+
+  -- tile subsystem (solidity grid + queries + raycast)
+  probe("upd", "tile.new/is_solid/solid_at", function()
+    local m = tile.new(8, 8, 4, 4)
+    if tile.is_solid(m, 0, 0) then return false, "fresh map not open" end
+    if not tile.is_solid(m, -1, 0) then return false, "OOB not solid" end
+    tile.set_solid(m, 1, 1)
+    if not tile.solid_at(m, 8, 8) then return false, "solid_at missed (1,1)" end
+    if tile.solid_at(m, 7, 8) then return false, "solid_at wrong tile" end
+    if not tile.solid_at(m, -1, 8) then return false, "OOB px not solid" end
+    return true
+  end)
+  probe("upd", "tile.query_rect/raycast", function()
+    local m = tile.new(8, 8, 4, 4)
+    tile.set_solid(m, 2, 2)
+    local hits = tile.query_rect(m, { x = 0, y = 0, w = 32, h = 32 })
+    if #hits ~= 1 or hits[1].tx ~= 2 or hits[1].ty ~= 2 then
+      return false, "query_rect found " .. #hits
+    end
+    local hit = tile.raycast(m, 4, 4, 20, 20)
+    if not hit or hit.tx ~= 2 or hit.ty ~= 2 then
+      return false, "ray into (2,2) gave " .. tostring(hit and hit.tx)
+    end
+    if tile.raycast(m, 4, 4, 4, 4) ~= nil then
+      return false, "zero-length ray hit open space"
+    end
+    if not tile.raycast(m, 8, 8, -8, 8) then
+      return false, "ray off the west edge found no wall"
+    end
+    return true
+  end)
+
+  -- nav subsystem (grid + A* path)
+  probe("upd", "nav.grid/set_cost/path", function()
+    local g = nav.grid(8, 8)
+    nav.set_cost(g, 4, 4, math.huge)
+    nav.set_cost(g, 5, 4, 3.0)
+    if nav.cost(g, 4, 4) ~= math.huge then return false, "wall not read back" end
+    if nav.cost(g, 0, 1) ~= math.huge then return false, "OOB not math.huge" end
+    local p = nav.path(g, { x = 1, y = 1 }, { x = 8, y = 8 })
+    if not p or #p < 8 then return false, "path missing/short" end
+    if p[1].x ~= 1 or p[#p].x ~= 8 then return false, "path endpoints wrong" end
+    if nav.path(g, { x = 1, y = 1 }, { x = 4, y = 4 }) ~= nil then
+      return false, "blocked goal returned a path"
+    end
+    return true
+  end)
+
+  -- physics subsystem (world + body + stepping)
+  probe("upd", "physics.new/body/step/destroy", function()
+    local w = physics.new({ gravity_y = 100 })
+    local floor = physics.body(w, "rect", { x = -40, y = 200, w = 400, h = 20 },
+                              { static = true, layer = "world" })
+    local ball = physics.body(w, "circle", { x = 20, y = 0, r = 4 })
+    for _ = 1, 120 do
+      physics.step(w, 1 / 60)
+    end
+    if ball.y < 195 or ball.y > 197 then
+      return false, "ball never settled (y=" .. ball.y .. ")"
+    end
+    if floor.y ~= 200 or floor.vx ~= 0 then return false, "static body moved" end
+    local hits = physics.collisions(w, ball)
+    if #hits < 1 or hits[1].other ~= floor or hits[1].ny ~= -1 then
+      return false, "contact report wrong"
+    end
+    physics.destroy(w)
+    if spatial.count(w.broad) ~= 0 then return false, "destroy left grid bodies" end
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------
