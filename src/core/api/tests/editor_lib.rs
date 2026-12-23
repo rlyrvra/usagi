@@ -309,3 +309,79 @@ fn editor_lib_inspector_fields_contract() {
     .exec()
     .unwrap();
 }
+
+#[test]
+fn editor_lib_ergonomics_contract() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload(&lua, "editor_lib", impact_src("editor_lib"));
+    lua.load(
+        r##"
+        local lib = require("editor_lib")
+
+        -- resize_level: the overlap preserves (top-left anchored), new
+        -- cells zero, every layer resizes, entities clamp into bounds.
+        local lvl = lib.new_level(4, 3, 8, nil)
+        lib.tile_set(lvl.layers[1], 3, 2, 7)   -- bottom-right cell
+        lib.tile_set(lvl.layers[2], 0, 0, 1)   -- collision top-left
+        lib.add_entity(lvl, "Player", 30, 22)  -- inside 32x24
+        lib.add_entity(lvl, "Coin", 100, 100)  -- outside, must clamp
+        assert(lib.resize_level(lvl, 6, 5), "resize works")
+        for _, layer in ipairs(lvl.layers) do
+          assert(layer.width == 6 and layer.height == 5, "layer dims grow")
+          assert(#layer.tiles == 30, "w*h tiles")
+        end
+        assert(lib.tile_get(lvl.layers[1], 3, 2) == 7, "overlap preserved")
+        assert(lib.tile_get(lvl.layers[1], 5, 4) == 0, "new cells zero")
+        assert(lib.tile_get(lvl.layers[2], 0, 0) == 1, "collision overlap preserved")
+        local player = lvl.entities[1]
+        assert(player.x == 30 and player.y == 22, "in-bounds entity untouched")
+        local coin = lvl.entities[2]
+        assert(coin.x <= 6 * 8 and coin.y <= 5 * 8, "outside entity clamped into bounds")
+
+        -- Shrinking drops the outside cells and keeps the rest.
+        assert(lib.resize_level(lvl, 3, 3), "shrink works")
+        assert(lib.tile_get(lvl.layers[1], 3, 2) == nil, "dropped cells are out of bounds")
+        assert(lib.tile_get(lvl.layers[2], 0, 0) == 1, "kept cells survive")
+
+        -- Refusals: degenerate and huge sizes, non-numbers.
+        assert(lib.resize_level(lvl, 0, 5) == false, "zero width refuses")
+        assert(lib.resize_level(lvl, 5, 300) == false, "huge height refuses")
+        assert(lib.resize_level(lvl, "x", 5) == false, "non-number refuses")
+        assert(lvl.layers[1].width == 3, "a refused resize changes nothing")
+
+        -- fill_rect: any corner order, bounds-clamped, counts the writes.
+        local layer = lvl.layers[1]
+        assert(lib.fill_rect(layer, 0, 0, 2, 1, 4) == 6, "2x3 rect writes 6")
+        assert(lib.tile_get(layer, 2, 1) == 4, "corner cell filled")
+        assert(lib.fill_rect(layer, 2, 1, 0, 0, 9) == 6, "reversed corners work")
+        assert(lib.tile_get(layer, 0, 0) == 9, "overwrite wins")
+        assert(lib.fill_rect(layer, 0, 0, 99, 99, 1) == 9, "clamped to the layer")
+        assert(lib.fill_rect(layer, 0, 0, 1, 0, 0) == 2, "id 0 erases")
+
+        -- collision_edges: the open-edge bitmask with the world edge open.
+        local col = lib.new_level(4, 4, 8, nil).layers[2]
+        -- A 2x2 solid block at (1,1)-(2,2) inside a 4x4 layer.
+        for y = 1, 2 do
+          for x = 1, 2 do
+            lib.tile_set(col, x, y, 1)
+          end
+        end
+        -- Interior corner of the block (1,1): open north + west.
+        assert(lib.collision_edges(col, 1, 1) == 1 + 8, "N+W open")
+        -- (2,1): open north + east.
+        assert(lib.collision_edges(col, 2, 1) == 1 + 2, "N+E open")
+        -- Interior cell (nothing around it in the block? none exists) -
+        -- a fully surrounded cell would be 0.
+        lib.tile_set(col, 1, 2, 0) -- carve (1,2) empty
+        assert(lib.collision_edges(col, 1, 1) == 1 + 4 + 8, "south opens under the carve")
+        assert(lib.collision_edges(col, 1, 2) == nil, "empty cell has no edges")
+        -- A cell at the layer boundary: outside counts open (all four here:
+        -- N/S/W from the world edge, E from the empty neighbor).
+        lib.tile_set(col, 0, 0, 1)
+        assert(lib.collision_edges(col, 0, 0) == 1 + 2 + 4 + 8, "world edges count open")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}
