@@ -214,3 +214,6 @@ fn hex_strings(pal: &Palette) -> Vec<String> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
