@@ -53,11 +53,11 @@ just examples                  # the full sweep
 
 | # | Commit | What |
 | --- | --- | --- |
-| 1 | d8168c0 | examples: category index, reference sweep, drop the root sprites.png |
-| 2 | 311ae4e | docs: status headers, kebab-case 0100, and a cross-link sweep |
-| 3 | d8c7563 | docs: glossary (0010) and the first decision records (9000-9002) |
-| 4 | 632bd53 | docs: CHANGELOG label discipline (0004 section 4) |
-| 5 | 5c09458 | chore: satisfy clippy::manual_range_contains |
+| 1 | 6754dcb | examples: category index, reference sweep, drop the root sprites.png |
+| 2 | fbead49 | docs: status headers, kebab-case 0100, and a cross-link sweep |
+| 3 | 1566f17 | docs: glossary (0010) and the first decision records (9000-9002) |
+| 4 | ceaf668 | docs: CHANGELOG label discipline (0004 section 4) |
+| 5 | 8dc8be1 | chore: satisfy clippy::manual_range_contains |
 
 Checklist:
 
@@ -81,9 +81,9 @@ Cite: `0002-future-features.md`, section "Phase 1 — Foundation wins"
 
 | # | Commit | What |
 | --- | --- | --- |
-| 6 | 8471895 | feat: runtime subsystem tick seam + timer |
-| 7 | b36823d | test: timer headless coverage + example + probe rows |
-| 8 | de99946 | docs: timer cheatsheet, guide, and changelog |
+| 6 | 1d785b2 | feat: runtime subsystem tick seam + timer |
+| 7 | b3af370 | test: timer headless coverage + example + probe rows |
+| 8 | 3e837d9 | docs: timer cheatsheet, guide, and changelog |
 
 Manual (`just example systems/timer`):
 
@@ -99,11 +99,11 @@ pending timers.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 9 | e9140ae | feat: tween subsystem |
-| 10 | 8206fcb | style: cargo fmt for the new seam tests |
-| 11 | 99ef394 | test: tween headless coverage + example + probe row |
-| 12 | 769ed5b | docs: tween cheatsheet, guide, and changelog |
-| 13 | 4ae5e61 | style: bool_assert_comparison in the tween test |
+| 9 | 9e101aa | feat: tween subsystem |
+| 10 | f6abf31 | style: cargo fmt for the new seam tests |
+| 11 | bf8ef4b | test: tween headless coverage + example + probe row |
+| 12 | 30a2aa6 | docs: tween cheatsheet, guide, and changelog |
+| 13 | 3532117 | style: bool_assert_comparison in the tween test |
 
 Manual (`just example systems/tween`):
 
@@ -120,9 +120,9 @@ Pass: gates green; example matches; F5 clears tweens.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 14 | 04d36d1 | feat: anim subsystem |
-| 15 | e9f0cee | test: anim headless coverage + example + probe row |
-| 16 | bd4f8e1 | docs: anim cheatsheet, guide, and changelog |
+| 14 | 09d8222 | feat: anim subsystem |
+| 15 | 925f56e | test: anim headless coverage + example + probe row |
+| 16 | 8e609bc | docs: anim cheatsheet, guide, and changelog |
 
 Manual (`just example sprites/anim`):
 
@@ -136,9 +136,9 @@ Pass: gates green; example matches; F5 resets anims.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 17 | d61c5cf | feat: spatial subsystem |
-| 18 | bca8721 | test: spatial headless coverage + example + probe row |
-| 19 | 144425a | docs: spatial cheatsheet, guide, and changelog |
+| 17 | 302d215 | feat: spatial subsystem |
+| 18 | bdd5464 | test: spatial headless coverage + example + probe row |
+| 19 | 46d0d63 | docs: spatial cheatsheet, guide, and changelog |
 
 Manual (`just example systems/spatial`):
 
@@ -153,8 +153,8 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 20 | 6dcd2d2 | feat: draw subsystem - per-frame queue with layers, z, y-sort |
-| 21 | d9c3cff | test: draw headless coverage + example + probe row |
+| 20 | 770bcfc | feat: draw subsystem - per-frame queue with layers, z, y-sort |
+| 21 | 2d7491e | test: draw headless coverage + example + probe row |
 
 Manual (`just example systems/draw_sort`):
 
@@ -170,8 +170,8 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 22 | 4bb9cb0 | feat: preload subsystem |
-| 23 | e8ce5bc | test: preload headless coverage + example |
+| 22 | e73d4bd | feat: preload subsystem |
+| 23 | f8ca575 | test: preload headless coverage + example |
 
 Manual (`just example systems/preload`):
 
@@ -185,8 +185,8 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 24 | 8d67536 | feat: i18n subsystem |
-| 25 | ad9c0c4 | test: i18n headless coverage + example |
+| 24 | 6f2ee10 | feat: i18n subsystem |
+| 25 | 0d40a72 | test: i18n headless coverage + example |
 
 Manual (`just example ui/i18n`):
 
@@ -201,9 +201,9 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 26 | c7bfed4 | feat: save slots |
-| 27 | bfabc56 | feat: save slots surface - meta stub, shim, example, probe rows |
-| 28 | 7a0e52d | docs: save slots cheatsheet, guide, and changelog |
+| 26 | 81523c4 | feat: save slots |
+| 27 | b820a57 | feat: save slots surface - meta stub, shim, example, probe rows |
+| 28 | 8125d53 | docs: save slots cheatsheet, guide, and changelog |
 
 Manual (`just example systems/save_slots`):
 
@@ -220,9 +220,9 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 29 | 7bbbf90 | feat: effect.transition - scene switch cover |
-| 30 | db617de | feat: effect.transition surface - meta stub, shim, example, probe row |
-| 31 | b758910 | docs: effect.transition cheatsheet, guide, and changelog |
+| 29 | a344999 | feat: effect.transition - scene switch cover |
+| 30 | 94567f4 | feat: effect.transition surface - meta stub, shim, example, probe row |
+| 31 | 13e5dbe | docs: effect.transition cheatsheet, guide, and changelog |
 
 Manual (`just example games/transition`):
 
@@ -242,7 +242,7 @@ ergonomics" (implementation records: 0003 P2.1-P2.12).
 
 | # | Commit | What |
 | --- | --- | --- |
-| 32 | bd9c12f | feat: input.rumble + input.rumble_stop |
+| 32 | 92e8d06 | feat: input.rumble + input.rumble_stop |
 
 Manual (`just example input/rumble`, gamepad plugged):
 
@@ -256,7 +256,7 @@ Pass: gates green; no-op contract holds without a pad.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 33 | b9343b9 | feat: gfx.clip_begin / gfx.clip_end |
+| 33 | f023502 | feat: gfx.clip_begin / gfx.clip_end |
 
 Manual (`just example systems/clip`):
 
@@ -272,7 +272,7 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 34 | c8c5ea4 | refactor: complete the restructure follow-through |
+| 34 | e44a380 | refactor: complete the restructure follow-through |
 
 Checklist:
 
@@ -285,7 +285,7 @@ Pass: gates green; no dangling references.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 35 | e6c1794 | feat: config.fixed_update - opt-in fixed timestep |
+| 35 | b1cc7b9 | feat: config.fixed_update - opt-in fixed timestep |
 
 Manual (`just example systems/fixed_step`):
 
@@ -304,9 +304,9 @@ Pass: gates green; default unchanged; opt-in deterministic.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 36 | 49a8db0 | feat: camera - world-to-screen view state |
-| 37 | a773a61 | test: camera headless coverage |
-| 38 | 56cb7ea | docs: camera cheatsheet, guide, and changelog |
+| 36 | ef304f9 | feat: camera - world-to-screen view state |
+| 37 | f07fcbb | test: camera headless coverage |
+| 38 | 3ac84f3 | docs: camera cheatsheet, guide, and changelog |
 
 Manual (`just example systems/camera`):
 
@@ -323,8 +323,8 @@ Pass: gates green (21 camera tests + full suite); example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 39 | 138d836 | feat: splash screen - animated made-with gate at boot |
-| 40 | c52d176 | docs: splash screen - user section, example, and plan entries |
+| 39 | 266ad8f | feat: splash screen - animated made-with gate at boot |
+| 40 | b6344d7 | docs: splash screen - user section, example, and plan entries |
 
 Manual (`just example basics/splash`, plus any example at boot):
 
@@ -343,9 +343,9 @@ Pass: gates green; gate shows, skips, and disables cleanly.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 41 | 52e60f0 | feat: audio buses - sfx/music levels with duck ramps |
-| 42 | 340ee8b | test: audio buses headless coverage |
-| 43 | e6cbd2c | docs: audio buses - cheatsheet, guide, example, and kit |
+| 41 | 8067829 | feat: audio buses - sfx/music levels with duck ramps |
+| 42 | 803fd9b | test: audio buses headless coverage |
+| 43 | f420148 | docs: audio buses - cheatsheet, guide, example, and kit |
 
 Manual (`just example audio/buses`):
 
@@ -361,9 +361,9 @@ Pass: gates green; example matches (tolerance-checked in tests).
 
 | # | Commit | What |
 | --- | --- | --- |
-| 44 | 184ed52 | feat: rng, tile, nav, and physics - the pull-based quartet |
-| 45 | 1c3ad1f | test: rng, tile, nav, and physics headless coverage |
-| 46 | 80f6e78 | docs: rng, tile, nav, and physics - cheatsheets, guides, and changelog |
+| 44 | 0d1c5d1 | feat: rng, tile, nav, and physics - the pull-based quartet |
+| 45 | 9322584 | test: rng, tile, nav, and physics headless coverage |
+| 46 | cf8cc05 | docs: rng, tile, nav, and physics - cheatsheets, guides, and changelog |
 
 Manual (one example each):
 
@@ -388,8 +388,8 @@ each example matches its bullets.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 47 | c70245a | feat: console REPL + profiler overlay |
-| 48 | 5e9618b | test + docs: console and profiler - headless coverage, example, and guide |
+| 47 | 6b81d4d | feat: console REPL + profiler overlay |
+| 48 | 1efe71d | test + docs: console and profiler - headless coverage, example, and guide |
 
 Manual (`just example perf/console`, backtick toggles the console):
 
@@ -414,7 +414,7 @@ desktop/GL-4.3-first — verify on your weakest supported GPU too.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 49 | f63eb04 | feat: gfx.target_* - named render targets |
+| 49 | 9531492 | feat: gfx.target_* - named render targets |
 
 Manual (`just example gpu/render_target`):
 
@@ -429,7 +429,7 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 50 | 36fbea1 | feat: gfx.shader_chain - ordered multi-pass post |
+| 50 | fee7719 | feat: gfx.shader_chain - ordered multi-pass post |
 
 Manual (`just example gpu/shader`):
 
@@ -445,8 +445,8 @@ Pass: gates green; example matches.
 
 | # | Commit | What |
 | --- | --- | --- |
-| 51 | 2966f66 | docs: mark Phases 1-3 landed - Semi-Active verdicts |
-| 52 | a4cdc55 | docs: video playback plan (0103) |
+| 51 | 3423107 | docs: mark Phases 1-3 landed - Semi-Active verdicts |
+| 52 | ca7d7e6 | docs: video playback plan (0103) |
 
 Checklist:
 
