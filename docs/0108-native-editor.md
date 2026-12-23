@@ -42,8 +42,9 @@ the tools (console, profiler, pause menu) already are:
 | --- | --- | --- |
 | Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, brush strip | **Landed (attempt)** |
 | Multiple layers + the collision layer | the LAYER tool: `[ ]`/buttons switch, ADD/DEL (collision protected, last-layer protected), UP/DN reorder, V / click-VIS visibility (`visible` field, editor-view-only) | **Landed (E2.4)** |
-| Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)**; the settings inspector is E2.5 |
-| Entity move/resize | grab-and-drag move | **Landed (attempt)**; resize is E2.5 (fragment editing) |
+| Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)** |
+| Entity settings form (Weltmeister's per-class fields) | the INSP tool: `editor_lib.ENTITY_FIELDS` registry (jump/accelGround/value/w-h for the demo), click-to-select, name-click reset (un-override), < > steppers; each edit commits to the ring | **Landed (E2.5)** |
+| Entity move/resize | grab-and-drag move; resize = settings w/h steppers, honored in-editor by `entity_box` and at spawn by the shim (a real size write through the facade proxy) | **Landed (E2.5)** |
 | Level save/export (Weltmeister writes level JS) | `usagi.write_json` writes `data/level_test.json` directly (P2.14, dev-only by construction); refused targets fall back to the save slot + stdout export | **Landed** |
 | Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
 | Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) + integer zoom 1..4 (`+`/`-`/wheel, view re-clamps, `img_sspr_ex` scaled cells, tint 0 = palette-independent white) | **Landed (E2.4)** |
@@ -99,7 +100,7 @@ level-model helpers, headless-tested in `src/core/api/tests/editor_lib.rs`):
 - **Composition**: the demo's `main.lua` loads the same JSON through
   `ig.load_level_json` — edit, save, run, no conversion step.
 
-Known gaps (honest list): no entity settings form yet; the
+Known gaps (honest list): the
 collision overlay is per-tile pink, not a separate render layer.
 
 ## The roadmap
@@ -134,10 +135,19 @@ collision overlay is per-tile pink, not a separate render layer.
   sampling past the demo sheet's 6 tiles). The shim loads every layer
   (collision by name, the rest as background maps), so extra layers are
   game-safe; visibility stays editor-view-only by design.
-- **E2.5 — the entity inspector.** The settings form per entity type;
-  under the 0107 ECS, the inspector edits FRAGMENTS (the editor reads
-  `ig.fragments`-style registries the game publishes), which is the piece
-  Weltmeister never had.
+- **E2.5 — the entity inspector (DONE).** `editor_lib.ENTITY_FIELDS` is
+  the fragment registry the form edits (a project extends it by mutating
+  the table after require — the `ig.fragments`-style publish, editor
+  side): Player exposes jump/accelGround (the demo's real physics
+  scalars), Coin exposes value (the demo's check scores it), both expose
+  w/h. `fields_for/field_value/field_step/field_reset` are pure and
+  headless-tested; the INSP tool (hotkey 6) renders the form with name-"
+  click reset (un-override) and < > steppers, each step committed. Resize
+  survives the run: the shim's loadLevel translates settings w/h into a
+  real size write through the facade's size proxy (settings merge onto
+  the spawn = the 0107 fragment translation), class prototype as the
+  fallback. The demo's Player check reads the coin's value fragment — the
+  editor-to-game seam runs end to end.
 - **E2.6 — ergonomics.** Map resize, autotile rules for the collision
   layer, rectangle-fill paint tool.
 - **E2.7 — Slab adoption (on trigger).** If the widget vocabulary grows
