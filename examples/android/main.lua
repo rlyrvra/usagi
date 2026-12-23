@@ -25,6 +25,14 @@
 -- argument (the fixed path adds the interpolation alpha as a second arg).
 -- _draw now captures its own arity at entry for that row.
 --
+-- v1.6 fixes the two rows the v3.0.0 cycle regressed on device:
+-- gfx.clip_begin/clip_end moves upd -> draw (the draw_context.rs guard
+-- refuses gfx.* outside _draw, so the state row was failing on BOTH
+-- flavors), and the shader_uniform rows pass again on luajit after the
+-- engine's wrap helper stopped rejecting short calls against `any` tags
+-- (the lua55 generated chunk never had that bug; the flavor-parity is
+-- now locked by wrap_any_trailing_tags_accept_short_calls).
+--
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
 -- 1. The result state is built at TOP LEVEL, before _init can fail. _draw
@@ -637,16 +645,6 @@ local function run_update_probes()
     return true
   end)
 
-  -- gfx clip (state contract; the scissor itself draws in _draw)
-  probe("upd", "gfx.clip_begin/clip_end", function()
-    gfx.clip_begin(0, 0, 8, 8)
-    local ok, err = pcall(function() gfx.clip_begin(4, 4, 4, 4) end)
-    if ok then return false, "nesting was allowed" end
-    gfx.clip_end()
-    gfx.clip_end() -- no-op without an active clip
-    return true
-  end)
-
   -- save slots (round-trip through a slot; base save untouched)
   probe("upd", "usagi.save(t, slot)/load(slot)", function()
     local marker = { probe_slot_ok = true, n = 42 }
@@ -892,6 +890,19 @@ local function run_draw_probes()
     if type(d) ~= "number" or not (d > 0 and d < math.huge) then
       return false, "update dt " .. tostring(d)
     end
+    return true
+  end)
+  -- gfx clip (state contract): clip_begin is a draw-context op — the
+  -- draw_context.rs guard refuses gfx.* outside _draw, so the state row
+  -- (nesting refusal, no-op end) runs HERE, in the draw phase. It used to
+  -- sit in the upd section and fail on both flavors once the guard landed
+  -- (v1.6: moved to draw; same contract, legal phase).
+  probe("draw", "gfx.clip_begin/clip_end", function()
+    gfx.clip_begin(0, 0, 8, 8)
+    local ok, err = pcall(function() gfx.clip_begin(4, 4, 4, 4) end)
+    if ok then return false, "nesting was allowed" end
+    gfx.clip_end()
+    gfx.clip_end() -- no-op without an active clip
     return true
   end)
   probe("draw", "gfx.clear", function()
