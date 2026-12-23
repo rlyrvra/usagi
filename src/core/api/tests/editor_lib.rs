@@ -98,3 +98,83 @@ fn editor_lib_model_contract() {
     .exec()
     .unwrap();
 }
+
+#[test]
+fn editor_lib_undo_ring_contract() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload(&lua, "editor_lib", impact_src("editor_lib"));
+    lua.load(
+        r##"
+        local lib = require("editor_lib")
+        local lvl = lib.new_level(4, 3, 8, "tileset.png")
+        local ring = lib.ring_new(40)
+
+        -- Push records a COPY: mutating the live level after a push must
+        -- not leak into the committed state.
+        lib.ring_push(ring, lvl)
+        lib.tile_set(lvl.layers[1], 0, 0, 7)
+        lib.ring_push(ring, lvl)
+        assert(lvl.layers[1].tiles[1] == 7, "live level mutated")
+        lib.tile_set(lvl.layers[1], 1, 0, 9)
+        lib.ring_push(ring, lvl)
+
+        -- Undo walks back: two steps land on the empty boot state, and the
+        -- restore is a fresh copy (mutating it must not corrupt the ring).
+        local s2 = lib.ring_undo(ring)
+        assert(s2.layers[1].tiles[1] == 7 and s2.layers[1].tiles[2] == 0, "undo to state 2")
+        s2.layers[1].tiles[1] = 99
+        local s1 = lib.ring_undo(ring)
+        assert(s1.layers[1].tiles[1] == 0, "undo to the boot state")
+
+        -- The floor: undo at the first committed state is nil.
+        assert(lib.ring_undo(ring) == nil, "no undo past the floor")
+
+        -- Redo walks forward again; the restored copies re-apply exactly.
+        local r2 = lib.ring_redo(ring)
+        assert(r2.layers[1].tiles[1] == 7 and r2.layers[1].tiles[2] == 0, "redo to state 2")
+        local r3 = lib.ring_redo(ring)
+        assert(r3.layers[1].tiles[1] == 7 and r3.layers[1].tiles[2] == 9, "redo to state 3")
+        assert(lib.ring_redo(ring) == nil, "no redo past the head")
+
+        -- A push after undo drops the redo tail: branch, don't replay.
+        assert(lib.ring_undo(ring), "step back once")
+        lib.tile_set(lvl.layers[2], 2, 1, 4) -- paint the collision layer
+        lib.ring_push(ring, lvl)
+        assert(lib.ring_redo(ring) == nil, "redo tail dropped by the new branch")
+        local back = lib.ring_undo(ring)
+        assert(back.layers[2].tiles[lib.tile_index(back.layers[2], 2, 1)] == 0,
+          "undo returns to the pre-branch collision layer")
+        local fwd = lib.ring_redo(ring)
+        assert(fwd.layers[2].tiles[lib.tile_index(fwd.layers[2], 2, 1)] == 4,
+          "redo re-applies the branch")
+
+        -- Entities and settings snapshot too (plain data all the way down).
+        -- The editor commits AFTER each action, so the mutation-then-commit
+        -- order here mirrors a real stroke.
+        local ent = lib.add_entity(lvl, "Player", 16, 24, { health = 3 })
+        lib.ring_push(ring, lvl) -- commit: entity exists, health 3
+        ent.settings.health = 5  -- mutate after the commit...
+        ent.x = 99
+        lib.ring_push(ring, lvl) -- ...then commit the mutation
+        local restored = lib.ring_undo(ring) -- undo the mutation
+        assert(#restored.entities == 1, "entity survived the snapshot")
+        assert(restored.entities[1].settings.health == 3, "nested settings copied")
+        assert(restored.entities[1].x == 16, "entity position copied")
+
+        -- The cap evicts the oldest state, not the newest.
+        local tiny = lib.ring_new(2)
+        local l2 = lib.new_level(2, 2, 8, "t.png")
+        lib.ring_push(tiny, l2) -- floor: empty
+        lib.tile_set(l2.layers[1], 0, 0, 1)
+        lib.ring_push(tiny, l2) -- floor + 1
+        lib.tile_set(l2.layers[1], 1, 0, 2)
+        lib.ring_push(tiny, l2) -- cap=2 exceeded: the floor evicts
+        assert(#tiny.items == 2, "cap bounds the ring")
+        assert(lib.ring_undo(tiny) ~= nil, "one step back exists")
+        assert(lib.ring_undo(tiny) == nil, "the evicted floor is gone")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}
