@@ -551,6 +551,38 @@ Features:
   fraction, reset; `core/config/tests.rs`: fraction/decimal parsing,
   invalid values, frontmatter, merge precedence).
 
+Fixes:
+- The luajit flavor rejected every 2-arg `gfx.shader_uniform(name, value)` /
+  `gfx.sprite_shader_uniform(name, value)` call at the validator ("bad
+  argument #3 ... any expected, got nil"): the luajit wrap helper checked
+  the argument count BEFORE skipping `any` tags, so the legal short form
+  against the 3-arity `[any any any]` wrap died before the binding ran.
+  lua55's generated chunk never validates an `any` position and passed —
+  the flavors disagreed on exactly the shape every uniform call makes (the
+  android probe's shader rows failed on device while cargo test stayed
+  green, because the headless suite only covered the pure value parser).
+  An `any` tag now skips everything for its position, including the
+  short-arg check; typed positions keep the missing-index rejection from
+  the other order. Locked three ways: the wrap-shape contract on both
+  flavors (guards), the real wrapped post-chain registration (queue
+  read-back), and the sprite-shader error identity.
+- The android probe's `gfx.clip_begin/clip_end` row ran in the update
+  phase and failed on both flavors ("gfx.* called outside _draw") once the
+  draw-context guard landed: the state row (nesting refusal, no-op end)
+  moved into the draw section — same contract, legal phase (probe v1.6).
+- The dev session reload-stormed: notify-debouncer-mini collapses every
+  raw inotify event — reads, opens and closes included — into one
+  kind-less `Any` per path, so the engine's own access re-fired the lua
+  reload forever: each reload reads main.lua, the read hits the watcher,
+  the watcher reloads (~10/s on Linux; 324 reloads in one 25 s probe run,
+  drowning any project that writes `data/` from `_init`). The lua/data
+  reloads now gate on a manifest diff — the libraries' "notify is the
+  gate, the manifest decides" discipline applied to the entry chunk: a
+  ReloadSnapshot of every `.lua` under the project root plus the whole
+  `data/` tree, captured after `_init` and refreshed per applied reload;
+  a reload applies only when a watched mtime actually moved. Real edits
+  diff on every platform; the probe run now completes with 0 reloads.
+
 ## v2.4.1 - December 19, 2026
 
 Fixes:

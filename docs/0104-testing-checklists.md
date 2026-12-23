@@ -631,6 +631,30 @@ Editor (82-92, run `just example impactjs/editor`):
 
 Pass: gates green on both flavors; editor walk above.
 
+## The device-fix series — wrap short calls + probe phase + reload storm (patches 95-97)
+
+Three regressions the on-device probe sweep surfaced, all fixed and locked.
+Numbers are the patch numbers in the export.
+
+| # | Commit | What |
+| --- | --- | --- |
+| 95 | c3c2055 | fix: the luajit wrap helper accepts short calls against any tags |
+| 96 | 4167808 | fix: the android probe clip row runs in the draw phase |
+| 97 | 100c7da | fix: the lua/data reload gates on a manifest diff (the reload storm) |
+| 98 | (this commit) | docs: 0104 series rows + changelog Fixes |
+
+Manual:
+
+- [ ] The shader rows pass on both flavors: `gfx.shader_uniform("u_time", 0.5)`
+      (2-arg) and the deferred `gfx.sprite_shader_set/uniform` sequence.
+- [ ] `gfx.clip_begin/clip_end` reports PASS from the draw section.
+- [ ] A full probe run logs 0 `reloaded` lines (was: hundreds on Linux).
+- [ ] A real edit still reloads: change a value in main.lua, watch the one
+      reload line, behavior follows. Save a syntax error: the reload skips
+      (compile gate), fix it: the reload applies.
+
+Pass: gates green on both flavors; probe 123 pass / 0 fail / 0 reload.
+
 ## Android probe sweep
 
 `examples/android/main.lua` gained probe rows across the series (the
