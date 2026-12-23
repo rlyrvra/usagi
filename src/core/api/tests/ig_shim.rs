@@ -1,0 +1,200 @@
+//! core/api/tests/ig_shim.rs
+//!
+//! The ImpactJS shim on the ECS (docs/0105 + docs/0107): the shim compiles
+//! as one chunk through the engine's own Lua on BOTH flavors, and the sim
+//! drives the real contract headlessly — facade/fragment binding, the
+//! integrator + tile trace, the check()/kill()/sweep round trip, deferred
+//! mid-iteration spawns, and level load from a Weltmeister-shaped table.
+//! Window-only bits (gfx draws, input bindings, sfx) stay out of the sim.
+
+use crate::core::api::setup_api;
+use mlua::prelude::*;
+
+const SHIM_PATH: &str = "examples/impactjs/ig_shim.lua";
+
+fn shim_src() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/impactjs/ig_shim.lua"
+    ))
+    .expect("ig_shim.lua is in the repo")
+}
+
+/// Loads the shim chunk and registers it on `package.preload`, so the sim
+/// chunk's `require("ig_shim")` resolves the same way the engine's session
+/// `require` resolves it in a real project.
+fn preload_shim(lua: &Lua) {
+    let src = shim_src();
+    let ig: LuaTable = lua
+        .load(src)
+        .set_name(SHIM_PATH)
+        .eval()
+        .expect("the shim compiles and evaluates as one chunk");
+    let package: LuaTable = lua.globals().get("package").unwrap();
+    let preload: LuaTable = package.get("preload").unwrap();
+    preload
+        .set(
+            "ig_shim",
+            lua.create_function(move |_, ()| Ok(ig.clone())).unwrap(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn ig_shim_compiles_as_one_chunk_on_setup_api() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload_shim(&lua);
+    let ig: LuaTable = lua
+        .load(r#"return require("ig_shim")"#)
+        .eval()
+        .expect("require resolves the shim");
+    let fragments: LuaTable = ig
+        .get("fragments")
+        .expect("the shim published its fragment registry");
+    let pos_x: LuaValue = fragments.get("pos_x").expect("pos_x fragment id");
+    assert!(!pos_x.is_nil(), "the registry carries real evolved ids");
+}
+
+#[test]
+fn ig_shim_sim_facade_fragments_and_game_round_trip() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload_shim(&lua);
+    lua.load(
+        r##"
+        local ig = require("ig_shim")
+
+        -- Fragment registry sanity: the shim published its ids.
+        assert(ig.fragments and ig.fragments.pos_x, "fragment registry published")
+
+        -- A walker on a floor: pure class surface, ECS underneath.
+        Walker = ig.Entity.extend({
+          size = { x = 12, y = 14 },
+          maxVel = { x = 100, y = 200 },
+          friction = { x = 400, y = 0 },
+          type = ig.Entity.TYPE.A,
+          checkAgainst = ig.Entity.TYPE.B,
+          collides = ig.Entity.COLLIDES.LITE,
+          update = function(self)
+            if self.standing then
+              self.vel.y = 0
+            end
+            self.parent()
+          end,
+        })
+
+        Coin = ig.Entity.extend({
+          size = { x = 8, y = 8 },
+          type = ig.Entity.TYPE.B,
+          gravityFactor = 0,
+          init = function(self, x, y, settings)
+            self.parent(x, y, settings)
+            self.coin = true
+          end,
+        })
+
+        Game = ig.Game.extend({
+          init = function(self)
+            self.gravity = 400
+            self.score = 0
+            self.spawn_queued = false
+            -- One solid floor row at tile row 20 (tilesize 8 -> y 160),
+            -- walls at the map edges (outside = solid).
+            local w, h = 40, 24
+            local floor = {}
+            for i = 1, w do floor[i] = 1 end
+            self:loadLevel({
+              layers = {
+                { name = "collision", tilesize = 8, width = w, height = h,
+                  tiles = floor },
+              },
+              entities = {
+                { type = "Walker", x = 40, y = 100, settings = {} },
+                { type = "Coin", x = 90, y = 100, settings = {} },
+              },
+            })
+          end,
+          update = function(self)
+            self.parent()
+            -- Queue one mid-iteration spawn on the first step: the demo's
+            -- reset flow (spawnEntity from inside update).
+            if not self.spawn_queued then
+              self.spawn_queued = true
+              self:spawnEntity("Coin", 200, 100, {})
+            end
+          end,
+        })
+
+        ig.main("#canvas", Game, 60, 320, 180, 1)
+        local game = ig.boot()
+        local walker = game:getEntitiesByType("Walker")[1]
+        local coin = game:getEntitiesByType("Coin")[1]
+        assert(walker and coin, "level spawned both entities")
+
+        local E = evolved
+        local F = ig.fragments
+        local ev = ig.entity_id(walker)
+        assert(ev ~= nil and E.alive(ev), "the facade binds a living evolved entity")
+        -- loadLevel treats level x/y as CENTER coords (the Weltmeister
+        -- convention), so spawn x = 40 - size.x/2 = 34.
+        assert(E.get(ev, F.pos_x) == 34, "pos_x fragment carries the centered spawn x")
+        assert(E.get(ev, F.size_x) == 12, "size_x fragment carries the class default")
+        assert(E.get(ev, F.health) == 10, "scalar default landed in a fragment")
+
+        -- The facade proxy reads THROUGH the ECS: mutate the fragment, read
+        -- the facade; mutate the facade, read the fragment.
+        E.set(ev, F.pos_x, 55)
+        assert(walker.pos.x == 55, "facade reads the fragment")
+        walker.pos.x = 60
+        assert(E.get(ev, F.pos_x) == 60, "facade writes the fragment")
+        walker.vel.y = -150
+        assert(E.get(ev, F.vel_y) == -150, "vel proxy writes the fragment")
+
+        -- Step the sim: gravity pulls, the trace lands the walker on the
+        -- floor (standing), velocity resolves to 0.
+        for i = 1, 120 do
+          ig.step(1 / 60)
+        end
+        assert(walker.standing == true, "the trace stood the walker on the floor")
+        assert(math.abs(walker.vel.y) < 0.001, "standing resolves vel.y")
+        assert(walker.pos.y > 100, "the walker fell to the floor row, at " .. walker.pos.y)
+        assert(walker.pos.x == 60, "no input means no horizontal drift")
+
+        -- check() contract: the walker's checkAgainst is TYPE.B; give it a
+        -- check that kills the coin and scores.
+        local check_ran = false
+        walker.score = 0
+        walker.check = function(self, other)
+          check_ran = true
+          if other.coin then
+            self.score = self.score + 1
+            other:kill()
+          end
+        end
+        -- Move the coin onto the walker (fragment write, facade read).
+        local coin_ev = ig.entity_id(coin)
+        E.set(coin_ev, F.pos_x, walker.pos.x + 1)
+        E.set(coin_ev, F.pos_y, walker.pos.y + 1)
+        ig.step(1 / 60)
+        assert(check_ran, "check() ran on the overlap")
+        assert(walker.score == 1, "the check scored")
+        assert(not E.alive(coin_ev), "the killed coin's evolved entity is destroyed")
+
+        -- The game's first update queued a Coin from INSIDE the ECS
+        -- iteration (the demo's reset flow); the step-end flush made it a
+        -- real, queryable entity while the killed one dropped out.
+        local remaining = game:getEntitiesByType("Coin")
+        assert(#remaining == 1, "killed coin dropped; the mid-iteration spawn remains")
+        assert(E.alive(ig.entity_id(remaining[1])), "the deferred coin has a living evolved entity")
+
+        -- removeEntity destroys the world row too.
+        local doomed = remaining[1]
+        game:removeEntity(doomed)
+        assert(not E.alive(ig.entity_id(doomed)), "removeEntity destroyed the row")
+        assert(#game:getEntitiesByType("Coin") == 0, "the mirror list dropped the removed coin")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}

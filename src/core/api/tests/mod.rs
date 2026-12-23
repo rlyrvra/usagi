@@ -20,6 +20,7 @@ mod errors;
 mod evolved;
 mod guards;
 mod i18n;
+mod ig_shim;
 mod nav;
 mod particles;
 mod physics;
