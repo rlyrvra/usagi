@@ -44,16 +44,21 @@ end
 --   gfx LuaJIT FFI draw buffers
 --   gfx pixel readback
 --   gfx shaders
+--   gfx shader chain (last-pass approximation)
+--   gfx render targets (Love canvases)
+--   gpu / compute (no-op on Love, noted)
 -- input .................. (see "input" section)
 --   input actions
 --   input direct keys
 --   input mouse
 --   input source / mapping
+--   input rumble (Love joystick vibration)
 -- usagi .................. (see "usagi" section)
 --   usagi info + quit + fullscreen
 --   usagi JSON codec
 --   usagi save / load / read
 --   usagi dump
+--   usagi console (registry only on Love)
 -- util ................... (see "util" section)
 -- sfx .................... (see "sfx" section)
 -- music .................. (see "music" section)
@@ -1314,6 +1319,268 @@ function gfx.get_img_px(name, x, y)
   return r8, g8, b8, palette_slot_for(r8, g8, b8)
 end
 
+-- --- gfx shader chain ---
+
+-- gfx.shader_chain(names | nil) queues the engine's ordered multi-pass
+-- post chain (docs/0003 P3.2, cap 4). Love's setShader is single-pass per
+-- blit, so the shim runs the chain as its LAST pass - the closest honest
+-- approximation without a hand-rolled ping-pong over canvases (v1 note).
+-- nil returns to the shader_set semantics, mirroring the engine.
+local chain_note_shown = false
+
+function gfx.shader_chain(names)
+  if not names then
+    active_shader = nil
+    return
+  end
+  if type(names) ~= "table" or #names == 0 then
+    error("gfx.shader_chain: the list is empty - pass shader names or nil", 2)
+  end
+  if not chain_note_shown then
+    chain_note_shown = true
+    print("[SHIM] gfx.shader_chain: Love's setShader is single-pass; the chain "
+      .. "runs as its last pass ('" .. tostring(names[#names]) .. "')")
+  end
+  -- Compile every pass through the shader_set machinery (same registry,
+  -- same lazy load), then post the last pass.
+  for i = 1, #names do
+    gfx.shader_set(names[i])
+  end
+end
+
+-- --- gfx render targets ---
+
+-- gfx.target_* (docs/0003 P3.1) on Love canvases. target_new creates the
+-- Canvas eagerly (Love allows it from any callback; the engine defers to
+-- the frame loop - here nothing defers). target_begin/end keep the shim's
+-- own canvas stack: Love's setCanvas() restores the screen, so the pop
+-- re-binds the pushed parent explicitly (getCanvas + setCanvas, the same
+-- round-trip the engine does through EndTextureMode). The clip force-end
+-- rule matches the engine: an open scissor cannot survive the switch.
+-- target_px is a per-call GPU->CPU copy, exactly like the engine, via
+-- Canvas:newImageData (expensive - do not use per-pixel in hot loops).
+local target_registry = {}
+local target_stack = {}
+
+function gfx.target_new(name, w, h, opts)
+  if type(name) ~= "string" or name == "" then
+    error("gfx.target_new: name must be non-empty", 2)
+  end
+  w = math.floor(w or 0)
+  h = math.floor(h or 0)
+  if w <= 0 or h <= 0 then
+    error("gfx.target_new: width and height must be > 0, got " .. w .. "x" .. h, 2)
+  end
+  local linear = false
+  if type(opts) == "table" then
+    for k, v in pairs(opts) do
+      if k == "filter" then
+        if v == "point" then linear = false
+        elseif v == "linear" then linear = true
+        else error("gfx.target_new: opts.filter must be \"point\" or \"linear\"", 2) end
+      else
+        error("gfx.target_new: unknown opt '" .. tostring(k) .. "' (v1 accepts filter only)", 2)
+      end
+    end
+  end
+  local ok, canvas = pcall(love.graphics.newCanvas, w, h, { filter = linear and "linear" or "nearest" })
+  if not ok then
+    error("gfx.target_new: canvas creation failed: " .. tostring(canvas), 2)
+  end
+  target_registry[name] = canvas
+  return true
+end
+
+function gfx.target_begin(name)
+  local canvas = target_registry[name]
+  if not canvas then
+    error("gfx.target_begin: no target '" .. tostring(name) .. "'", 2)
+  end
+  if #target_stack > 0 then
+    error("gfx.target_begin: a target is already open (stack depth 1) - call gfx.target_end first", 2)
+  end
+  -- Engine rule: an open clip cannot survive the switch (scissor rects are
+  -- in the switched-away target's pixels).
+  if gfx._clip_active then
+    love.graphics.setScissor()
+    gfx._clip_active = false
+  end
+  local ok, current = pcall(love.graphics.getCanvas)
+  target_stack[#target_stack + 1] = ok and current or nil
+  love.graphics.setCanvas(canvas)
+  return true
+end
+
+function gfx.target_end()
+  local parent = table.remove(target_stack)
+  if not parent then
+    error("gfx.target_end: no target is open", 2)
+  end
+  if parent then
+    love.graphics.setCanvas(parent)
+  else
+    love.graphics.setCanvas()
+  end
+  return true
+end
+
+function gfx.target_draw(name, x, y, alpha)
+  local canvas = target_registry[name]
+  if not canvas then
+    error("gfx.target_draw: no target '" .. tostring(name) .. "'", 2)
+  end
+  love.graphics.setColor(1, 1, 1, alpha or 1)
+  love.graphics.draw(canvas, snap(x), snap(y))
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function gfx.target_size(name)
+  local canvas = target_registry[name]
+  if not canvas then return nil, nil end
+  return canvas:getWidth(), canvas:getHeight()
+end
+
+function gfx.target_px(name, x, y)
+  local canvas = target_registry[name]
+  if not canvas then return nil, nil, nil, nil end
+  local w, h = canvas:getWidth(), canvas:getHeight()
+  local xi, yi = snap(x), snap(y)
+  if xi < 0 or yi < 0 or xi >= w or yi >= h then return nil, nil, nil, nil end
+  local data = canvas:newImageData(xi, yi, 1, 1)
+  local r, g, b, a = data:getPixel(0, 0)
+  return math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
+    math.floor(b * 255 + 0.5), math.floor(a * 255 + 0.5)
+end
+
+-- --- gpu / compute (no-op on Love) ---
+
+-- The desktop-GL family (compute, SSBOs, the GPU batch draws and the
+-- particle pool) has no Love equivalent: Love never exposes compute
+-- shaders or SSBOs. Ported code keeps RUNNING through placeholder
+-- tokens - compute_load / ssbo_create return lightweight tables the
+-- other calls accept and ignore - and gfx.gpu_caps().compute stays
+-- false, which is the documented probe-and-fallback signal (the same
+-- contract engine code uses on the GL-3.3 stub targets).
+local gpu_note_shown = false
+local function gpu_note(fn_name)
+  if not gpu_note_shown then
+    gpu_note_shown = true
+    print("[SHIM] " .. fn_name .. ": compute/SSBO has no Love equivalent; "
+      .. "calls are accepted no-ops (probe gfx.gpu_caps().compute first)")
+  end
+end
+
+function gfx.gpu_caps()
+  local gl_version
+  local ok, _, _, version = pcall(love.graphics.getRendererInfo)
+  if ok then gl_version = version end
+  return {
+    backend = "love",
+    gl = gl_version,
+    compute = false,
+    particles = false,
+  }
+end
+
+function gfx.compute_load(source)
+  gpu_note("gfx.compute_load")
+  return {}
+end
+
+function gfx.compute_unload(program) end
+
+function gfx.compute_uniform(program, name, value) end
+
+function gfx.compute_dispatch(program, gx, gy, gz, buffers)
+  gpu_note("gfx.compute_dispatch")
+end
+
+function gfx.ssbo_create(size_bytes, init, usage)
+  gpu_note("gfx.ssbo_create")
+  return { size = math.floor(size_bytes or 0) }
+end
+
+function gfx.ssbo_write(ssbo, offset_bytes, data)
+  gpu_note("gfx.ssbo_write")
+end
+
+function gfx.ssbo_read(ssbo, count_bytes, offset_bytes)
+  gpu_note("gfx.ssbo_read")
+  return nil
+end
+
+function gfx.ssbo_copy(src, dst, count_bytes, src_offset, dst_offset)
+  gpu_note("gfx.ssbo_copy")
+end
+
+function gfx.ssbo_size(ssbo)
+  return (type(ssbo) == "table" and ssbo.size) or 0
+end
+
+function gfx.ssbo_unload(ssbo)
+  gpu_note("gfx.ssbo_unload")
+end
+
+function gfx.gpu_points_draw(ssbo, count, size, mode)
+  gpu_note("gfx.gpu_points_draw")
+end
+
+function gfx.gpu_pxs_draw(src, count)
+  gpu_note("gfx.gpu_pxs_draw")
+end
+
+function gfx.gpu_lines_draw(src, count)
+  gpu_note("gfx.gpu_lines_draw")
+end
+
+function gfx.gpu_rects_fill_draw(src, count)
+  gpu_note("gfx.gpu_rects_fill_draw")
+end
+
+function gfx.gpu_circs_fill_draw(src, count)
+  gpu_note("gfx.gpu_circs_fill_draw")
+end
+
+function gfx.gpu_tris_fill_draw(src, count)
+  gpu_note("gfx.gpu_tris_fill_draw")
+end
+
+function gfx.gpu_sspr_draw(ssbo, count, sx, sy, sw, sh, dw, dh, flip_x, flip_y, tint, alpha)
+  gpu_note("gfx.gpu_sspr_draw")
+end
+
+function gfx.sheet_bind(unit, access, format)
+  gpu_note("gfx.sheet_bind")
+end
+
+function gfx.image_bind(name, unit, access, format)
+  gpu_note("gfx.image_bind")
+end
+
+function gfx.image_unbind(unit)
+  gpu_note("gfx.image_unbind")
+end
+
+function gfx.gpu_part_init(cap)
+  gpu_note("gfx.gpu_part_init")
+end
+
+function gfx.gpu_part_spawn(specs)
+  gpu_note("gfx.gpu_part_spawn")
+end
+
+function gfx.gpu_part_count()
+  return 0
+end
+
+function gfx.gpu_part_clear() end
+
+function gfx.gpu_part_draw() end
+
+function gfx.gpu_part_attractor(x, y, strength, radius) end
+
+function gfx.gpu_part_attractor_clear() end
+
 -- --- gfx pixel readback ---
 
 -- Pixel readback -----------------------------------------------------------
@@ -1937,6 +2204,35 @@ function input.mapping_for(action)
   return nil
 end
 
+-- --- input rumble ---
+
+-- input.rumble(strength, duration) (docs/0003 P2.3) on Love's joystick
+-- vibration (Joystick:setVibration, LOVE 11+). The engine clamps to
+-- 0..1 and takes no-op paths on platforms without motors; the shim
+-- mirrors that: clamped, first connected joystick, silent no-op (false)
+-- when there is no pad or Love does not expose the API.
+function input.rumble(strength, duration)
+  strength = math.max(0, math.min(1, strength or 0))
+  if not duration or duration <= 0 then return false end
+  local ok, pads = pcall(love.joystick.getJoysticks)
+  if not ok or not pads or #pads == 0 then return false end
+  local pad = pads[1]
+  if not pad or not pad.setVibration then return false end
+  -- Love splits left/right motors; the engine's single strength maps to
+  -- both motors equally.
+  local ok2 = pcall(pad.setVibration, pad, strength, strength, duration)
+  return ok2 or false
+end
+
+function input.rumble_stop()
+  local ok, pads = pcall(love.joystick.getJoysticks)
+  if not ok or not pads then return false end
+  for _, pad in ipairs(pads) do
+    if pad.setVibration then pcall(pad.setVibration, pad, 0, 0) end
+  end
+  return true
+end
+
 -- === usagi ===
 
 -- usagi module --------------------------------------------------------------
@@ -2542,6 +2838,27 @@ end
 
 function usagi.dump(v)
   return dump_value(v, "", {})
+end
+
+-- --- usagi console (registry only on Love) ---
+
+-- usagi.console_cmd(name, state_key) registers a console command in the
+-- engine's REPL (docs/0003 P2.4). Love has no console UI, so the shim
+-- keeps the registry (same validation: non-empty, space-free, letter-led
+-- name; string state keys) so ported code runs, and the commands simply
+-- never fire. usagi.dump stays the debug path on Love.
+local console_commands = {}
+
+function usagi.console_cmd(name, state_key)
+  if type(name) ~= "string" or name == ""
+    or not name:match("^%a[%w]*$") or name:find(" ") then
+    error("usagi.console_cmd: name must be non-empty, space-free, letter-led", 2)
+  end
+  if type(state_key) ~= "string" then
+    error("usagi.console_cmd: state_key must be a string", 2)
+  end
+  console_commands[name] = state_key
+  return true
 end
 
 -- === util ===

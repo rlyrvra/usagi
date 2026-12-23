@@ -6,6 +6,22 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- loveify shim sync to the landed v2.5.0 surface: the shim now covers every
+  public name in `meta/*.lua` (audited; was 38 short). Real ports where Love
+  can follow: `gfx.target_*` (Love canvases; `target_new` eager, the shim's
+  own canvas stack, the engine's clip force-end rule, `target_px` per-call
+  GPU->CPU readback) and `input.rumble`/`input.rumble_stop` (Joystick
+  `:setVibration`, clamped, silent false without a pad). Documented
+  approximations: `gfx.shader_chain` runs as its last pass (Love's setShader
+  is single-pass) and `usagi.console_cmd` keeps the engine's validation
+  registry (Love has no console UI). Accepted no-ops with a one-time
+  `[SHIM]` note: the desktop-GL family (compute, SSBOs, the GPU batch
+  draws, the particle pool, image/sheet binding) behind placeholder tokens
+  that keep ported code running, with `gfx.gpu_caps().compute` staying
+  false - the same probe-and-fallback signal the GL-3.3 stub targets use.
+  Plus a regression test that compiles the shim through the engine's own
+  Lua (load-only), so a broken chunk can no longer reach a loveified
+  project.
 - `gfx.shader_chain` — ordered multi-pass post (docs/0003 P3.2): up to 4
   named passes applied in order at blit time over ping-ponged intermediates
   at the game resolution (created lazily, reused across frames; the pool
