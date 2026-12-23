@@ -16,6 +16,7 @@ mod camera;
 mod clip;
 mod console;
 mod draw;
+mod editor_lib;
 mod errors;
 mod evolved;
 mod guards;
