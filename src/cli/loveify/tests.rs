@@ -148,3 +148,18 @@ fn copies_nested_assets() {
         b"{\"hi\":1}"
     );
 }
+
+#[test]
+fn shim_source_compiles_as_one_chunk() {
+    // The shim ships as a single require-able chunk: a syntax error
+    // anywhere breaks every loveified project at boot. Compile the real
+    // file through the engine's own Lua - load-only, never executed (the
+    // shim body expects love.* globals it does not have here).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/shims/loveify/usagi_shim.lua");
+    let source = fs::read_to_string(&path).unwrap();
+    let lua = mlua::Lua::new();
+    lua.load(source)
+        .into_function()
+        .expect("usagi_shim.lua must compile as one chunk");
+}
