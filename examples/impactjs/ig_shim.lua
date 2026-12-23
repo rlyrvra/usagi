@@ -1,23 +1,33 @@
--- ig_shim.lua (v1.0)
+-- ig_shim.lua (v2.0 - the ECS re-home, docs/0105 + docs/0107)
 --
--- The ImpactJS compatibility layer on Usagi Engine (docs/0105-impactjs-shim.md).
--- Keeps Impact's API NAMES and SEMANTICS, not JS syntax: games port by
--- translating method bodies to Lua while the ig.* surface stays put.
+-- The ImpactJS compatibility layer on Usagi Engine. Keeps Impact's API
+-- NAMES and SEMANTICS, not JS syntax: games port by translating method
+-- bodies to Lua while the ig.* surface stays put.
 --
--- Real ports: ig.Class (per-method parent binding, the Impact mechanism,
--- plus the deep-copy of object defaults at construction - the same job
--- Impact's constructor does), ig.Game (entities, spawn/remove, level
--- load), ig.Entity (the integrator + tile trace), ig.CollisionMap,
--- ig.BackgroundMap, ig.AnimationSheet + ig.Animation, ig.Input (Impact
--- action strings over usagi input), ig.Timer, ig.Image, ig.Sound/ig.Music,
--- ig.Font (approximate; see the doc's gap list). Accepted no-ops:
--- ig.module/ig.requires/ig.defines module headers so pasted heads from
--- ported files never crash.
+-- v2.0: entity STATE and MEMBERSHIP live in the engine-shipped ECS
+-- (the `evolved` global, docs/0107). Every ig.Entity instance is a FACADE
+-- over a real evolved entity: pos/vel/accel/maxVel/friction/size/offset/
+-- last/flip are fragment-backed (self.pos.x reads and writes the
+-- pos_x/pos_y fragments), scalars (health, gravityFactor, bounciness,
+-- type, checkAgainst, collides, standing) are fragments too, and the
+-- facade links to the world through a table component. ig.Game iterates
+-- the world through evolved.execute on an include query; spawn/remove
+-- defer to the end of the step (structural changes never happen mid-
+-- iteration). Ported classes stay OOP-shaped (extend, per-method parent,
+-- per-instance update methods) - the 0107 translation keeps the Impact
+-- ergonomics and swaps the storage under them.
+--
+-- Still real ports: ig.Class (per-method parent binding + the deep-copy
+-- of object defaults), ig.Game (spawn/remove, level load), ig.Entity
+-- (the integrator + tile trace), ig.CollisionMap, ig.BackgroundMap,
+-- ig.AnimationSheet + ig.Animation, ig.Input (Impact action strings over
+-- usagi input), ig.Timer, ig.Image, ig.Sound/ig.Music, ig.Font
+-- (approximate; the bitmap-metrics loader ships separately). Accepted
+-- no-ops: ig.module/ig.requires/ig.defines module headers.
 --
 -- Layering: this file touches ONLY the usagi Lua surface (gfx, input, sfx,
--- music, camera, usagi) - no engine internals - so it stays a pure-Lua
--- shim that also runs under the loveify shim (usagi surface -> love)
--- unchanged.
+-- music, camera, usagi) plus the engine-shipped `evolved` global - no
+-- engine internals - so it stays a pure-Lua shim.
 
 local ig = {}
 
@@ -97,15 +107,31 @@ local function clone_object_defaults(proto, obj)
 end
 
 -- The shared subclass factory: `super` is the class being extended.
+-- Entity classes (extending ig.Entity, flagged on their prototype) get the
+-- FACADE construction path: the instance binds to a fresh evolved entity
+-- before init runs, so fragment-backed state is writable from the first
+-- line of init. Everything else keeps the plain construction path.
 local function extend_from(super, def)
   local proto = build_prototype(def, super.prototype)
+  local is_entity = (super == ig.Entity)
+    or (super.prototype and super.prototype._ig_is_entity == true)
+    or (def and def._ig_is_entity == true)
+  if is_entity then
+    proto._ig_is_entity = true
+  end
   local cls
   cls = setmetatable({}, {
     __call = function(_, ...)
       if ig.initializing then
         return setmetatable({}, { __index = proto })
       end
-      local obj = setmetatable({}, { __index = proto })
+      local obj
+      if is_entity then
+        obj = ig.make_entity_facade(proto)
+      else
+        obj = setmetatable({}, { __index = proto })
+        rawset(obj, "_proto", proto)
+      end
       if obj.staticInstantiate then
         local s = obj:staticInstantiate(...)
         if s then return s end
@@ -594,11 +620,148 @@ ig.BackgroundMap = ig.Map.extend({
   end,
 })
 
--- === ig.Entity ===
+-- === ig.Entity (the ECS facade) ===
 --
--- The integrator + collision contract, ported for the common case
--- (docs/0105 gap list: no slopes, no def units, entity-vs-entity beyond
--- the overlap checks is out).
+-- The Impact entity contract, re-homed on the engine-shipped ECS
+-- (docs/0107): every instance is a FACADE over a real evolved entity.
+-- State fragments (pos/vel/size/... as scalars, the 0107 translation) live
+-- in the world; `self.pos.x` and friends read/write them through bound
+-- proxy tables, so ported method bodies are unchanged line for line.
+-- Behavior stays per-instance (Impact semantics); membership, queries, and
+-- the data behind them are the ECS's.
+
+local E = evolved
+
+-- The shim's fragment registry, one set per VM load (ig_shim is required
+-- once per VM; F5 rebuilds both the world and these ids together).
+local F = {}
+do
+  local names = {
+    "pos_x", "pos_y", "vel_x", "vel_y",
+    "accel_x", "accel_y", "max_vel_x", "max_vel_y",
+    "friction_x", "friction_y", "size_x", "size_y",
+    "offset_x", "offset_y", "last_x", "last_y",
+    "flip_x", "flip_y",
+    "health", "gravity_factor", "bounciness", "standing",
+    "type", "check_against", "collides",
+    "living", "facade",
+  }
+  local ids = { E.id(#names) }
+  for i, name in ipairs(names) do
+    F[name] = ids[i]
+  end
+end
+ig.fragments = F
+
+-- Facade-facing state maps: Lua keys -> fragment pairs / scalar fragments.
+local AXIS_FRAGS = {
+  pos = { x = F.pos_x, y = F.pos_y },
+  vel = { x = F.vel_x, y = F.vel_y },
+  accel = { x = F.accel_x, y = F.accel_y },
+  maxVel = { x = F.max_vel_x, y = F.max_vel_y },
+  friction = { x = F.friction_x, y = F.friction_y },
+  size = { x = F.size_x, y = F.size_y },
+  offset = { x = F.offset_x, y = F.offset_y },
+  last = { x = F.last_x, y = F.last_y },
+  flip = { x = F.flip_x, y = F.flip_y },
+}
+local SCALAR_FRAGS = {
+  health = F.health,
+  gravityFactor = F.gravity_factor,
+  bounciness = F.bounciness,
+  standing = F.standing,
+  type = F.type,
+  checkAgainst = F.check_against,
+  collides = F.collides,
+}
+-- Prototype-chain defaults for the scalars, so every read hits the ECS.
+local SCALAR_DEFAULTS = {
+  health = 10, gravityFactor = 1, bounciness = 0,
+  standing = false, type = 0, checkAgainst = 0, collides = 0,
+}
+
+-- One axis proxy per (facade, key): `self.pos.x` becomes an evolved
+-- get/set on the pair's fragments. Cached on the facade, so a hot loop
+-- holds one proxy table and crosses into the world per access.
+local proxy_mt = {
+  __index = function(t, k)
+    if k == "x" then return E.get(t._ev, t._fx) end
+    if k == "y" then return E.get(t._ev, t._fy) end
+    return nil
+  end,
+  __newindex = function(t, k, v)
+    if k == "x" then E.set(t._ev, t._fx, v) return end
+    if k == "y" then E.set(t._ev, t._fy, v) return end
+  end,
+}
+
+local entity_facade_mt
+
+function ig.make_entity_facade(proto)
+  local ev = E.spawn()
+  local obj = setmetatable({}, entity_facade_mt)
+  rawset(obj, "_proto", proto)
+  rawset(obj, "_ev", ev)
+  rawset(obj, "_proxies", {})
+  -- Write the full default set once: reads never see a missing fragment.
+  for k, frag in pairs(SCALAR_FRAGS) do
+    local d = proto[k]
+    if d == nil then d = SCALAR_DEFAULTS[k] end
+    E.set(ev, frag, d)
+  end
+  for k, pair in pairs(AXIS_FRAGS) do
+    local d = proto[k]
+    E.set(ev, pair.x, (d and d.x) or 0)
+    E.set(ev, pair.y, (d and d.y) or 0)
+  end
+  return obj
+end
+
+entity_facade_mt = {
+  __index = function(self, k)
+    local v = rawget(self, k)
+    if v ~= nil then return v end
+    local pair = AXIS_FRAGS[k]
+    if pair then
+      local proxies = rawget(self, "_proxies")
+      local px = proxies[k]
+      if not px then
+        px = setmetatable({ _ev = rawget(self, "_ev"), _fx = pair.x, _fy = pair.y }, proxy_mt)
+        proxies[k] = px
+      end
+      return px
+    end
+    local frag = SCALAR_FRAGS[k]
+    if frag then
+      return E.get(rawget(self, "_ev"), frag)
+    end
+    return rawget(self, "_proto")[k]
+  end,
+  __newindex = function(self, k, v)
+    local pair = AXIS_FRAGS[k]
+    if pair then
+      local ev = rawget(self, "_ev")
+      if type(v) == "table" then
+        E.set(ev, pair.x, v.x or 0)
+        E.set(ev, pair.y, v.y or 0)
+      end
+      return
+    end
+    local frag = SCALAR_FRAGS[k]
+    if frag then
+      local ev = rawget(self, "_ev")
+      if v == nil then E.remove(ev, frag) else E.set(ev, frag, v) end
+      return
+    end
+    rawset(self, k, v)
+  end,
+}
+
+-- The evolved entity id behind a facade (the editor and debugging tools
+-- read this; games should not need it).
+function ig.entity_id(facade)
+  return rawget(facade, "_ev")
+end
 
 ig.Entity = Class.extend({
   COLLIDES = { NEVER = 0, LITE = 1, ACTIVE = 2, FIXED = 3 },
@@ -636,7 +799,8 @@ ig.Entity = Class.extend({
   update = function(self)
     self.last.x, self.last.y = self.pos.x, self.pos.y
     -- Impact's integrator: accelerate, clamp, friction (when standing),
-    -- gravity, move + trace.
+    -- gravity, move + trace. Every read/write crosses into the ECS
+    -- fragments; the method body is Impact's verbatim.
     local game = ig.game
     local gravity = (game and game.gravity) or 400
     local dt = (ig.system and ig.system.tick) or (1 / 60)
@@ -747,6 +911,11 @@ ig.Entity.COLLIDES = ig.Entity.prototype.COLLIDES
 ig.Entity.TYPE = ig.Entity.prototype.TYPE
 
 -- === ig.Game ===
+--
+-- The world: entity membership and iteration live in the ECS (one include
+-- query over the `living` fragment; facade components come back per
+-- chunk). spawn/remove defer to the end of the update step - structural
+-- changes never happen inside an evolved iteration (the 0107 contract).
 
 ig.Game = Class.extend({
   gravity = 400,
@@ -759,6 +928,8 @@ ig.Game = Class.extend({
     self.collisionMap = nil
     self.screen_offset_x = 0
     self.screen_offset_y = 0
+    self._spawn_queue = {}
+    self._remove_queue = {}
   end,
 
   loadLevel = function(self, level)
@@ -766,6 +937,8 @@ ig.Game = Class.extend({
     self.namedEntities = {}
     self.backgroundMaps = {}
     self.collisionMap = nil
+    self._spawn_queue = {}
+    self._remove_queue = {}
     -- Tile layers (Weltmeister shape: layers = [{name, width, height,
     -- tilesize, tiles, tilesetName}], tiles are 1-based ids, 0 = empty).
     for _, layer in ipairs(level.layers or {}) do
@@ -819,8 +992,20 @@ ig.Game = Class.extend({
     if not cls or not cls.prototype then
       error("ig.Game.spawnEntity: no entity class '" .. tostring(class_name) .. "'")
     end
+    -- Mid-iteration spawns defer to the end of the step (structural
+    -- changes are forbidden inside an evolved.execute loop).
+    if ig._in_iteration then
+      self._spawn_queue[#self._spawn_queue + 1] =
+        { class_name = class_name, x = x, y = y, settings = settings }
+      return nil
+    end
     local ent = cls(x, y, settings)
     ent._igName = class_name
+    -- Bind the facade to the world: the facade component (systems and
+    -- queries read it back) + the living membership tag.
+    local ev = rawget(ent, "_ev")
+    E.set(ev, F.facade, ent)
+    E.set(ev, F.living, true)
     self.entities[#self.entities + 1] = ent
     if ent.name then
       self.namedEntities[ent.name] = ent
@@ -829,6 +1014,11 @@ ig.Game = Class.extend({
   end,
 
   removeEntity = function(self, ent)
+    if ig._in_iteration then
+      self._remove_queue[#self._remove_queue + 1] = ent
+      return
+    end
+    E.destroy(rawget(ent, "_ev"))
     for i, e in ipairs(self.entities) do
       if e == ent then
         table.remove(self.entities, i)
@@ -837,6 +1027,22 @@ ig.Game = Class.extend({
     end
     if ent.name then
       self.namedEntities[ent.name] = nil
+    end
+  end,
+
+  _flush_spawns = function(self)
+    local queue = self._spawn_queue
+    self._spawn_queue = {}
+    for _, req in ipairs(queue) do
+      self:spawnEntity(req.class_name, req.x, req.y, req.settings)
+    end
+  end,
+
+  _flush_removes = function(self)
+    local queue = self._remove_queue
+    self._remove_queue = {}
+    for _, ent in ipairs(queue) do
+      self:removeEntity(ent)
     end
   end,
 
@@ -853,14 +1059,33 @@ ig.Game = Class.extend({
   end,
 
   update = function(self)
-    for _, ent in ipairs(self.entities) do
-      ent:update()
+    -- 1. The per-entity update pass: ONE evolved query over living
+    --    entities, facades from the chunk components, Impact's update()
+    --    contract per instance. The roster (this step's ECS view) doubles
+    --    as the pairwise-check set.
+    ig._in_iteration = true
+    local roster = {}
+    for chunk, _entities, count in E.execute(ig._query_living) do
+      local facades = chunk:components(F.facade)
+      for i = 1, count do
+        local f = facades[i]
+        roster[#roster + 1] = f
+        f:update()
+      end
     end
-    -- check()/collideWith: pairwise, respect type + checkAgainst.
-    for i = 1, #self.entities do
-      local a = self.entities[i]
-      for j = i + 1, #self.entities do
-        local b = self.entities[j]
+    ig._in_iteration = false
+
+    -- 2. Deferred spawns join now (same-frame membership; their first
+    --    update runs next step, matching the old append-during-iteration
+    --    behavior closely enough for the swept checks below).
+    self:_flush_spawns()
+
+    -- 3. check()/collideWith: pairwise over the roster, respect type +
+    --    checkAgainst (the same contract as Impact, on ECS-derived data).
+    for i = 1, #roster do
+      local a = roster[i]
+      for j = i + 1, #roster do
+        local b = roster[j]
         if a.checkAgainst ~= 0 and a.checkAgainst == b.type and a:touches(b) then
           a:check(b)
         end
@@ -873,11 +1098,21 @@ ig.Game = Class.extend({
         end
       end
     end
+
+    -- 4. The killed sweep: destroy the evolved entity (the world drops the
+    --    row) and the mirror list entry together.
     for i = #self.entities, 1, -1 do
-      if self.entities[i]._killed then
-        self:removeEntity(self.entities[i])
+      local e = self.entities[i]
+      if e._killed then
+        E.destroy(rawget(e, "_ev"))
+        if e.name then
+          self.namedEntities[e.name] = nil
+        end
+        table.remove(self.entities, i)
       end
     end
+    self:_flush_removes()
+
     -- Camera follow: the proxy reads the entity's center each frame and
     -- the engine's camera.tick (P2.1) does the actual view math.
     if self.follow_entity then
@@ -918,6 +1153,11 @@ ig.Game = Class.extend({
     camera.follow(self.follow_proxy, opts)
   end,
 })
+
+-- The living-membership query, built once per VM (F5 rebuilds it with the
+-- world - ig_shim is required fresh on every script load).
+ig._query_living = E.builder():include(F.living, F.facade):build()
+ig._in_iteration = false
 
 -- === ig.main + ig.system + boot ===
 --
