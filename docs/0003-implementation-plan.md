@@ -1107,6 +1107,28 @@ starts, charset order from ASCII 32), widths come from marker distances
 LEFT/RIGHT/CENTER align. Headless: the metrics scan (synthetic marker
 row, both flavors); windowed: the demo's HUD run.
 
+### P4.3 The native editor attempt — Weltmeister, folded in — landed
+
+**The 0107/0108 authoring story, attempt one.** Files:
+`examples/impactjs/editor.lua` (the tool), `examples/impactjs/editor_lib.lua`
+(the pure level-model helpers), `src/core/api/tests/editor_lib.rs`, and the
+plan/research doc `docs/0108-native-editor.md`.
+
+Surface: `usagi.read_json` loads the demo's level (or `editor_lib.new_level`
+builds a blank one); PAINT/ERASE/ENT/MOVE tools (hotkeys 1-4 + toolbar)
+over the Weltmeister JSON shape; the entity palette places center-coord
+entities with sizes from `editor_lib.ENTITY_SIZES`; the collision layer
+paints like tiles and draws as an overlay (TAB); camera pan with clamping;
+ENTER/SAVE persists through `usagi.save("editor_level", ...)` + prints the
+`usagi.to_json` export for `data/level_test.json`. The demo's main.lua
+loads the same JSON — edit, save, run, no conversion.
+
+Coverage: the editor compiles as one chunk; the model contract
+(new_level's dense zeroed tiles, tile bounds, entity add/move/remove with
+center coords, `entity_at` point tests, unknown-type box nil, layer
+lookup) runs headlessly on both flavors. Window bits (mouse tooling, pans,
+draws) ride `just example impactjs/editor` per the targets-test precedent.
+
 ## Test strategy
 
 The engine already has the right seams; the plan formalizes them so every

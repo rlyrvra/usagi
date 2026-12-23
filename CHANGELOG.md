@@ -16,6 +16,16 @@ Features:
   Rust core never learns about entities. Headless coverage: the entity
   round trip, system stepping, hooks, and the builder surface. The ImpactJS
   shim's ECS re-home and the native editor (docs/0108) build on this.
+- The native level editor attempt (docs/0108, the Weltmeister feature set
+  folded into Usagi): `examples/impactjs/editor.lua` + the pure
+  `editor_lib.lua` model helpers — tile paint/erase with a brush strip,
+  entity place/grab/move/delete in center coords (Player/Coin), the
+  collision layer as a paintable + overlayable layer, camera pan, grid +
+  cell highlight, and level persistence through `usagi.save` slots plus a
+  `usagi.to_json` export that pastes straight into the game demo's
+  `data/level_test.json`. Library research (hand-rolled immediate UI vs
+  Slab vs Tiled vs Rust GUIs) and the E2.1-E2.7 roadmap live in 0108. The
+  model contract is headless-tested on both flavors.
 - `ig.Font` real bitmap metrics (docs/0106 P3, the font parity row): the
   shim loads Impact's actual font format - marker row 0, per-glyph widths
   from marker distances, height = image height - 1 - scanned via

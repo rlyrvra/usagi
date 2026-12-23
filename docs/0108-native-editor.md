@@ -1,0 +1,138 @@
+# The Native Editor — Weltmeister, Folded Into Usagi
+
+Status: Active — Maintainers. Written: v2.5.0
+Builds on: `0105-impactjs-shim.md` (the shim + the level format),
+`0106-impactjs-parity.md` (the porting plan; the P2 authoring story), and
+`0107-ecs-evolved.md` (the entity vocabulary the editor edits). Attempt:
+`examples/impactjs/editor.lua` + `editor_lib.lua` (run: `just example
+impactjs/editor`).
+
+## Contents
+
+- [The decision](#the-decision)
+- [What Weltmeister is, feature by feature](#what-weltmeister-is-feature-by-feature)
+- [Research: how a native editor gets built here](#research-how-a-native-editor-gets-built-here)
+- [The attempt (what landed)](#the-attempt-what-landed)
+- [The roadmap](#the-roadmap)
+- [What would change our mind](#what-would-change-our-mind)
+
+## The decision
+
+ImpactJS shipped Weltmeister, a browser-based level editor — the piece of
+the Impact story no engine swap replaces, because it is an AUTHORING tool,
+not a runtime. The 0106 plan first proposed a web tile painter; that
+decision is superseded. The editor goes NATIVE, inside the engine, the way
+the tools (console, profiler, pause menu) already are:
+
+- **Zero web dependency.** Authoring happens in the same window the game
+  runs in, on every target the engine runs on.
+- **The engine IS the toolkit.** The editor draws with `gfx`, reads the
+  mouse through `input`, persists through the save-slot system, and prints
+  exports through the console. No external app, no GUI framework port, no
+  new platform story.
+- **One vocabulary end to end.** The level format is the Weltmeister JSON
+  the shim loads (docs/0105); the entities the editor places are the same
+  names the 0107 ECS world spawns; `usagi.read_json` feeds both editor and
+  game. The friction the mission targets — "creating games" — is exactly
+  the editor-to-game seam.
+
+## What Weltmeister is, feature by feature
+
+| Weltmeister (Impact's editor) | The native counterpart | Status |
+| --- | --- | --- |
+| Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, brush strip | **Landed (attempt)** |
+| Multiple layers + the collision layer | layer index (tiles / collision), collision drawn as an overlay | **Landed (attempt)**; a full layer-picker UI is E2.4 |
+| Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)**; the settings inspector is E2.5 |
+| Entity move/resize | grab-and-drag move | **Landed (attempt)**; resize is E2.5 (fragment editing) |
+| Level save/export (Weltmeister writes level JS) | `usagi.save` slot + `usagi.to_json` export printed to the console | **Landed (attempt)**; the direct `usagi.write_json` path is E2.2 |
+| Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
+| Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) | **Landed (attempt)**; zoom is E2.4 |
+| Undo/redo | — | E2.3 (the level model is plain data, so snapshots are cheap) |
+| Layer visibility toggles | TAB toggles the collision overlay | **Landed (attempt)** |
+| Grid rendering | the 8px grid overlay | **Landed (attempt)** |
+
+The goal is not a byte-for-byte Weltmeister clone — it is the feature set
+that made Impact small-games-friendly, running natively and composing with
+the engine's own (better) pieces: the engine's camera, save slots, console,
+and the ECS entity model all do work Weltmeister hand-rolled.
+
+## Research: how a native editor gets built here
+
+The constraint set: pure Lua or pure Rust (no `.dll`/native-only features —
+the standing rule), must run on every engine target (desktop, web, Android),
+and must render INSIDE the game view (the editor shares the frame with the
+game, like the console and profiler overlays do).
+
+| Option | Verdict |
+| --- | --- |
+| **Hand-rolled immediate-mode UI on `gfx` + `input`** | **Chosen for the attempt.** The widget vocabulary an editor needs at v1 is tiny: buttons, strips, a canvas, a highlight — every one is a `rect_fill` + `text` + a point test. The console and profiler overlays prove the engine renders this cleanly at 60fps. No dependency, no adaptation layer, works everywhere today. |
+| **Slab** (love2d immediate-mode GUI, MIT, pure Lua — on awesome-love2d) | **The upgrade candidate.** Slab draws through LOVE's graphics calls; on usagi it would need its backend pointed at `gfx` (the loveify shim's drawing mappings cover most of what Slab touches). If the editor's widget needs grow beyond hand-rolling (trees, docks, text inputs for the settings inspector), porting Slab's backend is the move — it is pure Lua, so no `.dll` concern. |
+| **Tiled** (the external map editor) | **Format-compat path, not the product.** Tiled's JSON differs from Weltmeister's shape (but both are flat tile arrays + object lists; a converter is a one-file Lua script). Documented as an interop route for people who already author in Tiled; the native editor remains the built-in story. |
+| **egui / iced / a Rust GUI** | **Rejected for now.** A Rust-side GUI renders in a separate pass/window and splits the platform story (web has no egui); the engine's UI convention is in-frame Lua-drawn, and the editor follows it. |
+| **A web tile painter** (the old 0106 P2) | **Superseded** by this decision — the whole point is not needing the browser. |
+
+Library access note: the sandbox/awesome-love2d surface gives us Slab's
+source under MIT whenever the E2.7 trigger fires. Nothing in this doc
+requires a native-only dependency, honoring the no-`.dll` rule.
+
+## The attempt (what landed)
+
+`examples/impactjs/editor.lua` (the tool) + `editor_lib.lua` (the pure
+level-model helpers, headless-tested in `src/core/api/tests/editor_lib.rs`):
+
+- **Load**: `usagi.read_json("level_test.json")` — the demo's level, as-is.
+  Missing file → a fresh blank 40x22 level (`editor_lib.new_level`).
+- **Tools**: PAINT (drag tiles from the brush strip), ERASE, ENT (place /
+  grab entities; the palette is Player/Coin with center coords and sizes
+  from `ENTITY_SIZES`), MOVE (grab-and-drag, right-click deletes). Hotkeys
+  1-4, plus toolbar buttons.
+- **Layers**: the tiles layer paints through the tileset (`tileset.png`,
+  the demo's own); the collision layer paints the same way and ALSO draws
+  as a pink overlay (TAB toggles).
+- **View**: camera pan with clamping, the 8px grid overlay, the mouse cell
+  highlight, the world-coords readout.
+- **Persist**: ENTER (or SAVE) → `usagi.save("editor_level", level)` (the
+  engine's own slots) + the full JSON via `usagi.to_json` printed to
+  stdout, ready to paste into `data/level_test.json`. N → new blank level.
+- **Composition**: the demo's `main.lua` loads the same JSON through
+  `ig.load_level_json` — edit, save, run, no conversion step.
+
+Known gaps (honest list): no undo yet; single-window tileset strip (8
+brushes, the demo tileset's used ids); no entity settings form yet; the
+collision overlay is per-tile pink, not a separate render layer; exports
+print to stdout rather than writing files (E2.2).
+
+## The roadmap
+
+- **E2.1 — the attempt (DONE, this series).** The feature set above,
+  headless model coverage, 0108.
+- **E2.2 — direct file export.** `usagi.write_json(path, table)` /
+  `usagi.write_text(path, s)`: dev-only writes into the project's `data/`
+  subtree (the vfs is read-only today; the diff is a `write_data` on the
+  FS-backed backend only, erroring on web/bundle). The editor's SAVE then
+  writes `data/level_test.json` directly. The one engine diff in the plan.
+- **E2.3 — undo/redo.** Snapshot the level table per committed action
+  (plain data, cheap); the editor keeps a ring of N snapshots.
+- **E2.4 — layers + zoom.** A layer picker (add/reorder/visibility), a
+  taller brush strip with sheet navigation, and integer zoom.
+- **E2.5 — the entity inspector.** The settings form per entity type;
+  under the 0107 ECS, the inspector edits FRAGMENTS (the editor reads
+  `ig.fragments`-style registries the game publishes), which is the piece
+  Weltmeister never had.
+- **E2.6 — ergonomics.** Map resize, autotile rules for the collision
+  layer, rectangle-fill paint tool.
+- **E2.7 — Slab adoption (on trigger).** If the widget vocabulary grows
+  past hand-rolling, port Slab's backend to `gfx` (pure Lua, MIT, no
+  native deps).
+
+## What would change our mind
+
+- If `usagi.write_json`'s sandbox review shows the FS-backed write path is
+  unsound on any target, E2.2 falls back to the save-slot + console export
+  story permanently (the attempt's current behavior), and the editor keeps
+  full utility without file writes.
+- If a real port brings its own editor workflow (Tiled-native teams), the
+  format-conversion route may graduate to a supported `usagi tileconvert`
+  CLI subcommand instead of editor features.
+- If hand-rolled UI starts leaking editor logic into draw code (the
+  console/profiler boundary), E2.7's Slab trigger fires early.

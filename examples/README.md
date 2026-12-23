@@ -160,6 +160,7 @@ category rule bends to the documented path).
 | Example | What it teaches | Key APIs | Level |
 | --- | --- | --- | --- |
 | `impactjs/` | A playable Impact-shaped game on the ECS underlay (docs/0107): `ig.Class` extend/parent over evolved entities (fragment-backed state), entity integrator + tile trace, Weltmeister-JSON level load, input bindings over the fixed action mask, camera via `camera.follow` | `ig.main`, `ig.Game`, `ig.Entity`, `ig.input.bind` | medium |
+| `impactjs/editor` | The native level editor attempt (docs/0108): tile paint/erase, entity place/move/delete, layers, camera pan, save slots + JSON export — the Weltmeister feature set inside the engine | `editor_lib`, `usagi.read_json`, `usagi.save`, `usagi.to_json` | medium |
 
 ## shims
 
