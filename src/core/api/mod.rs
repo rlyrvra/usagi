@@ -152,6 +152,19 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     let util_table: LuaTable = lua.load(util_src).set_name("usagi/util.lua").eval()?;
     lua.globals().set("util", util_table)?;
 
+    // The engine-shipped ECS (docs/0107, supersedes the 0002 boundary that
+    // kept entity frameworks out of the engine): evolved.lua v1.13.0
+    // (upstream file, unmodified — its embedded __LICENSE is the MIT text)
+    // as the sanctioned `evolved` global. Pull-based: games spawn entities,
+    // attach fragments, and run systems via evolved.execute; the engine does
+    // not tick it (no __usagi_tick registration — the ECS world belongs to
+    // the game loop, like timer/tween callbacks belong to the game's code).
+    let evolved_table: LuaTable = lua
+        .load(include_str!("../../../runtime/evolved.lua"))
+        .set_name("usagi/evolved.lua")
+        .eval()?;
+    lua.globals().set("evolved", evolved_table)?;
+
     // Subsystem tick seam (runtime/tick.lua): the engine-owned dispatcher
     // that runs engine-shipped Lua subsystems' tickers before `_update`.
     // Internal, not game-facing — documented in README_DEV, absent from the
