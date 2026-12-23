@@ -57,6 +57,42 @@ fn ig_shim_compiles_as_one_chunk_on_setup_api() {
 }
 
 #[test]
+fn ig_font_metrics_scan_matches_the_impact_format() {
+    // The pure metrics scan (docs/0106 P3): markers in row 0, glyph widths
+    // from marker distances, height = image height - 1. The demo's
+    // font_default.png bake feeds the same function in the windowed run.
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload_shim(&lua);
+    lua.load(
+        r##"
+        local ig = require("ig_shim")
+        -- 4 glyphs: marker at 0 (w 5), 6 (w 1), 8 (w 3), 12 (runs to edge w 3).
+        local row0 = {}
+        for x = 0, 14 do row0[x + 1] = 0 end
+        row0[1] = 255   -- marker at x=0
+        row0[7] = 255   -- marker at x=6
+        row0[9] = 255   -- marker at x=8
+        row0[13] = 255  -- marker at x=12
+        local m = ig.font_metrics(15, 13, row0)
+        assert(#m.widthMap == 4, "four markers -> four glyphs, got " .. #m.widthMap)
+        assert(m.widthMap[1] == 5, "first glyph spans to the next marker")
+        assert(m.widthMap[2] == 1, "single-column glyph")
+        assert(m.widthMap[3] == 3, "third glyph width")
+        assert(m.widthMap[4] == 2, "last glyph runs to the image edge (14 - 12)")
+        assert(m.markerX[1] == 0 and m.markerX[2] == 6 and m.markerX[3] == 8
+          and m.markerX[4] == 12, "marker x positions read back")
+        assert(m.height == 12, "height excludes the marker row")
+        -- No markers: empty metrics, no crash.
+        local empty = ig.font_metrics(8, 9, { 0, 0, 0, 0, 0, 0, 0, 0 })
+        assert(#empty.widthMap == 0 and #empty.markerX == 0, "no markers, no glyphs")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
 fn ig_shim_sim_facade_fragments_and_game_round_trip() {
     let lua = Lua::new();
     setup_api(&lua, false).unwrap();
