@@ -33,6 +33,8 @@ should it be relevant or referenced by other files.
 | 0102 | WebGPU For Usagi | Finished | Feasibility, Evaluation, Phased Plan |
 | 0103 | Video Playback | Draft | Cutscenes, openings, and tutorial videos: libvlc vs the alternatives |
 | 0104 | Testing Checklists | Active | Guarding every local v2.5.0 commit: per-series gates, manual steps, sign-off log |
+| 0105 | ImpactJS Shim | Draft | The Impact game model on the usagi surface: shim plan + attempt (examples/impactjs) |
+| 0106 | ImpactJS Parity | Draft | Porting ImpactJS's feature set: the boundary rule, feature map, staged plan |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |

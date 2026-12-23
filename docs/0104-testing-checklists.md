@@ -513,6 +513,22 @@ Shim sync (55-56):
 
 Per-sprite shaders (58-59): the 3.3 section above.
 
+ImpactJS shim + parity plans (60-61, cite docs/0105 + docs/0106):
+
+- [ ] `just example impactjs` boots clean (no script errors in the log):
+      the walker falls and stands on a platform, coins bob, the camera
+      follows, arrows run, Z/BTN1 jumps, X/BTN2 respawns the coins.
+- [ ] The smoke readout (the plan doc's verification): level load from
+      `data/level_test.json` (5 coins + player), gravity + tile collision
+      resolve standing with vel 0, the spawn/remove contract holds.
+- [ ] Under the loveify shim (`usagi loveify examples/impactjs`), the same
+      demo runs under real LOVE 2D (the shim is pure Lua over the usagi
+      surface; only the baked-atlas font renders differently).
+- [ ] `docs/0105-impactjs-shim.md` + `docs/0106-impactjs-parity.md` link
+      resolve; the docs index lists both as Draft.
+
+Pass: gates green; demo playable; plans read coherently.
+
 Pass: gates green; shim compile test included in the suite.
 
 ## Android probe sweep
@@ -558,3 +574,4 @@ the manual checklist above, on the commit hashes listed in each section.
 | Shim sync | 55-56 | | | |
 | 0104 hash refresh | 57 | | | |
 | Per-sprite shaders | 58-59 | | | |
+| ImpactJS shim + plans | 60-61 | | | |

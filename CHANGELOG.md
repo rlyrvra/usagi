@@ -6,6 +6,21 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- ImpactJS compatibility shim (docs/0105, the attempt lives in
+  `examples/impactjs/`): Impact's game model — `ig.Class` (per-class
+  extend/inject closures + self-binding `parent` callables + per-instance
+  deep-copied defaults), `ig.Game`/`ig.Entity` (the integrator, tile
+  trace, check/collideWith contract), `ig.CollisionMap`, `ig.BackgroundMap`,
+  `ig.Animation(Sheet)`, `ig.Input` (Impact's dot-call syntax, direct-key
+  bindings + the fixed-pad-action bridge), `ig.Timer`, `ig.Image`/`ig.Font`
+  (approximate)/`ig.Sound`/`ig.Music`, Weltmeister-JSON level loading —
+  all on the usagi surface (gfx/input/sfx/music/camera/usagi), no engine
+  internals. Ships with a playable demo (walker + coins + tilemap from
+  `data/level_test.json` + camera follow) whose sim is verified: level
+  load, gravity + floor/platform resolution (standing, vel 0), and the
+  spawn/remove contract pass under a real window. Module headers
+  (`ig.module/...`) are accepted no-ops. The feature-parity plan and the
+  porting-friction analysis live in docs/0106.
 - `gfx.sprite_shader_*` — per-sprite shader scopes (docs/0003 P3.3): a
   session pool of named shaders (`shaders/<name>.fs` with the `_es`
   fallback, optional `.vs`; loads defer one frame like `target_new`) plus
