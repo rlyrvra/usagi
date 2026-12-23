@@ -28,6 +28,7 @@ The API is split one file per domain:
 | `nav.lua`     | v1.0    | `nav` A* pathfinding over a cost grid (pull)           |
 | `physics.lua` | v1.0    | `physics` arcade bodies auto-ticked on the seam        |
 | `draw.lua`    | v1.0    | `draw` per-frame queue: layers, z, y-sort              |
+| `evolved.lua` | v1.13.0 | the engine-shipped ECS global (vendored evolved.lua, docs/0107) |
 | `preload.lua` | v1.0    | `preload` frame-spread data loading                    |
 | `i18n.lua`    | v1.0    | `i18n` locale tables with fallback + interpolation     |
 | `util.lua`    | v1.0    | `util` math/geometry helpers and `util.ease` easings   |

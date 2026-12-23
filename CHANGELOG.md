@@ -6,6 +6,16 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- The engine ships an ECS (docs/0107, superseding the 0002 boundary):
+  [evolved.lua](https://github.com/BlackMATov/evolved.lua) v1.13.0 (MIT,
+  by Matvey Cherevko) vendored unmodified at `runtime/evolved.lua` and
+  loaded by `setup_api` as the `evolved` global on both flavors (lua55 +
+  luajit). Archetype storage with SoA chunk arrays, include/exclude/variant
+  queries, systems via `evolved.process`, fragment hooks, builders, debug
+  mode. Pull-based and game-owned: the engine never ticks the world and the
+  Rust core never learns about entities. Headless coverage: the entity
+  round trip, system stepping, hooks, and the builder surface. The ImpactJS
+  shim's ECS re-home and the native editor (docs/0108) build on this.
 - `gfx.palette_*` - whole-palette theme swaps (docs/0003 P2.13):
   `palette_define` registers a named theme (dense 1..n color array,
   0xRRGGBB integers or `#rgb`/`#rrggbb` strings), `palette_use` swaps the

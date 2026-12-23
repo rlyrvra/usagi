@@ -1031,6 +1031,33 @@ binding, and uniforms are window-only and covered by the example's
 constant-red program paints a quad → `get_px` verifies → clear, exit
 nonzero on failure) — the targets-test precedent.
 
+## Phase 4 — the ECS turn (0107)
+
+### P4.0 `evolved.lua` adoption — the engine-shipped ECS — landed
+
+**The boundary turn, recorded per docs/0107 (which supersedes 0002's
+"games bring their own" line).** Files: `runtime/evolved.lua` (upstream
+v1.13.0, unmodified — the MIT text embeds as `__LICENSE`), `src/core/api/
+mod.rs` (the `setup_api` load: eval as the `evolved` global, pull-based — no
+`__usagi_tick` registration), `meta/evolved.lua` (LSP stub: the load-bearing
+surface + builder methods + predefs), `src/core/api/tests/evolved.rs`.
+
+Contract:
+
+- **Both flavors**: the 9.4k-line module compiles at `setup_api` time on
+  lua55 (default) and luajit; upstream CI covers Lua 5.1-5.5 + LuaJIT, and
+  the headless contract tests run in both gate sets.
+- **Game-owned world**: the engine never ticks the ECS. `evolved.process`
+  is the game's call, in the game's order, from the game's `_update`. The
+  tick seam (G2) stays untouched — no engine subsystem gained an entity
+  dependency, and the Rust core never learns about entities.
+- **Coverage**: loads + version pin; the entity round trip (spawn with a
+  component table, get/set/has/remove/destroy, alive checks, table-component
+  aliasing); systems through `evolved.process` (the integrator steps
+  include-filtered movers; include/exclude queries separate decoys);
+  fragment hooks (`on_set` fires for insert + override); the builder +
+  named fragments + `evolved.each`.
+
 ## Test strategy
 
 The engine already has the right seams; the plan formalizes them so every

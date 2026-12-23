@@ -1,6 +1,14 @@
 # Future Features — Design Plan for Upcoming Subsystems
 
-Status: Active - Devs, Maintainers. Last reviewed: v2.4.1
+> **SUPERSEDED (v2.5.0) by [`0107-ecs-evolved.md`](0107-ecs-evolved.md).**
+> The engine ships an ECS (`evolved.lua`, the `evolved` global) and the
+> "ECS / entity framework — games bring their own" boundary line below is
+> overridden: shipping the ECS vocabulary is NOT prescribing lifecycles, and
+> the engine's own subsystems stay lifecycle-agnostic. This doc stays up for
+> history and for the phase tables 0003 records against; new feature
+> decisions land in 0107.
+
+Status: Superseded - was Active - Devs, Maintainers. Last reviewed: v2.4.1
 
 Base: `rlyrvra/usagi@feature` = v2.4.1 (`8b13816`), `rlyrvra/sola-raylib@main` = `f503547`.
 Companion docs: `0003-implementation-plan.md` (per-feature code plans, files, tests),

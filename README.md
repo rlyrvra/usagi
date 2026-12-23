@@ -2349,6 +2349,56 @@ end
 | --- | --- | --- | --- | --- | --- |
 | `physics.*` | yes | yes | yes | yes | yes |
 
+### ECS: The Engine-Shipped `evolved` Global
+
+The engine ships an ECS — [evolved.lua](https://github.com/BlackMATov/evolved.lua)
+v1.13.0 by Matvey Cherevko (MIT, vendored unmodified at `runtime/evolved.lua`,
+docs/0107). Entities are ids; components (fragments) are ids carrying values;
+systems are builder-built entities with include/exclude filters and an
+execute callback; `evolved.process(system)` steps them. Pull-based and
+game-owned: the engine never ticks the world — you call it from your
+`_update`.
+
+```lua
+local pos_x, pos_y, vel_x, vel_y = evolved.id(4)
+
+local movers = evolved.builder()
+    :include(pos_x, pos_y, vel_x, vel_y)
+    :build()
+
+local integrate = evolved.builder()
+    :query(movers)
+    :execute(function(chunk, entities, count)
+        local px = chunk:components(pos_x)
+        local vx = chunk:components(vel_x)
+        for i = 1, count do px[i] = px[i] + vx[i] end
+    end)
+    :build()
+
+function _init()
+  for i = 1, 10 do
+    evolved.spawn { [pos_x] = i, [vel_x] = 20 }
+  end
+end
+
+function _update(dt)
+  evolved.process(integrate)  -- your loop, your order
+end
+```
+
+- **Why**: the ImpactJS study (docs/0105/0106) showed every ported game
+  rebuilds its object spine by hand; shipping the vocabulary removes that
+  friction (docs/0107 supersedes the old "games bring their own" boundary).
+- **The ImpactJS shim runs on it** (`examples/impactjs/`) — the OOP-to-ECS
+  translation table lives in 0107.
+- **Fragments are hooks too**: builders take `:on_set`/`:on_remove`
+  callbacks; queries support include/exclude/variant filters; chunks store
+  components in SoA arrays, so a system step reads flat arrays.
+
+| | Windows | macOS | Linux | Android | web |
+| --- | --- | --- | --- | --- | --- |
+| `evolved.*` | yes | yes | yes | yes | yes |
+
 ### Draw Queue: Layers, Z, and Y-Sort
 
 `draw.*` solves the most hand-rolled pattern in top-down games: draw order.
@@ -3282,6 +3332,12 @@ Usagi is built with [Rust](https://rust-lang.org/).
   by Pop Works ([poppyworks.itch.io/silver](https://poppyworks.itch.io/silver)),
   licensed under
   [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+- **evolved.lua** — the engine-shipped ECS (the `evolved` global), vendored
+  unmodified at `runtime/evolved.lua`. Fast archetype ECS for Lua by
+  [Matvey Cherevko (BlackMATov)](https://github.com/BlackMATov/evolved.lua),
+  v1.13.0, MIT licensed (the full license text embeds in the vendored file
+  as `evolved.__LICENSE`). Docs: `0107-ecs-evolved.md`.
 
 - **FreeType** — used by `usagi font bake` to rasterize TTF/OTF outlines.
   Vendored and statically linked via the `freetype-rs` crate's `bundled`
