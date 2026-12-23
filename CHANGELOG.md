@@ -26,6 +26,16 @@ Features:
   `data/level_test.json`. Library research (hand-rolled immediate UI vs
   Slab vs Tiled vs Rust GUIs) and the E2.1-E2.7 roadmap live in 0108. The
   model contract is headless-tested on both flavors.
+- `usagi.write_json(path, t)` / `usagi.write_text(path, s)` — dev-only
+  writes into the project's `data/` subtree (docs/0003 P2.14, the 0108 E2.2
+  engine diff): the write-side counterpart of the data readers, sharing
+  their path rules (`data/` prefix, `..`/backslash/absolute refusal, parent
+  dirs created) and the save-table shape validator, so `read_json` reads
+  back exactly what `write_json` wrote. Dev-only by construction, not by
+  flag: writes ride the disk-backed vfs and every other backend (bundle,
+  web, the loveify shim) refuses loudly, so shipped builds can never write
+  into themselves. The level editor's SAVE uses it to write the game demo's
+  `level_test.json` directly — edit, save, run, no console paste.
 - `ig.Font` real bitmap metrics (docs/0106 P3, the font parity row): the
   shim loads Impact's actual font format - marker row 0, per-glyph widths
   from marker distances, height = image height - 1 - scanned via

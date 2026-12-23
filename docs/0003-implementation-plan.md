@@ -934,6 +934,39 @@ gfx.palette_colors(name?)         -- {"#rrggbb", ...} for the editor pickers
   half (screen pixel flips day -> night -> reset; the sheet re-bake changes
   the bunny's checksum); headless tests cover the registry/parser/errors.
 
+### P2.14 `usagi.write_json` / `usagi.write_text` — dev-only data writes (Engine, S) — landed
+
+The 0108 E2.2 engine diff, and the write-side counterpart of the data
+readers. Files: `src/core/vfs/mod.rs` (`VirtualFs::write_file`, default
+refused), `src/core/vfs/fs_backed.rs` (the one override: `safe_rel_path`
+guard, missing parent dirs created, plain fs write), `src/core/api/data.rs`
+(the closures — readers' `(value, err)` + `fallible` shape, so a refused
+write raises naming the path and success returns `true`), `meta/usagi.lua`,
+`examples/shims/loveify/usagi_shim.lua` (parity stubs that refuse loudly —
+a LOVE host cannot write into a game's source dir), `examples/android/
+main.lua` (+3 probe rows: text round trip, JSON round trip, escape
+refusal), README §Writing Game Data (dev-only), CHANGELOG.
+
+```lua
+usagi.write_json("level_test.json", level)  -- editor SAVE -> the game's file
+usagi.write_text("notes/ideas.txt", s)      -- missing parent dirs created
+```
+
+Locked design: **dev-only by construction, not by flag** — writes ride the
+disk backend, every other backend keeps the refusing default, so bundled/web
+builds error here no matter what the game does; no `IS_DEV` gate to forget.
+The `data/` prefix is shared with the readers (`write_json(path)` and
+`read_json(path)` agree on one location), the shape validator is the save
+validator, and a write under `data/` triggers the session's data reload
+(chunk re-exec without `_init`) — which the editor's save-then-continue
+story leans on. Player data stays on `usagi.save`; this is the tool-level
+write path. Not for save games.
+
+Tests: JSON/text round trips through the readers, parent-dir creation,
+overwrite-wins, shape refusal (function value), escape refusal (`..`, `/`,
+`\`, empty, interior `..`), bundle backend refuses (default impl). Both
+flavors.
+
 ## Phase 3 implementations
 
 All landed v2.5.0 (see the per-item "landed" marks).

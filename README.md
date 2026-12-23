@@ -53,6 +53,7 @@ Latest release: **v2.4.1**. [View the changelog.](CHANGELOG.md)
   - [`usagi`](#usagi)
   - [Loading Game Data: JSON and Text](#loading-game-data-json-and-text)
   - [Encoding a Lua Table as JSON](#encoding-a-lua-table-as-json)
+  - [Writing Game Data (dev-only)](#writing-game-data-dev-only)
   - [Effects: Hitstop, Screen Shake, Flash, Slow-mo](#effects-hitstop-screen-shake-flash-slow-mo)
   - [Shaders (Advanced)](#shaders-advanced)
   - [Indexing](#indexing)
@@ -1885,6 +1886,39 @@ print(usagi.to_json(payload))
 --   "run": { "seed": 42, "deaths": 1 }
 -- }
 ```
+
+### Writing Game Data (dev-only)
+
+`usagi.write_json(path, t)` and `usagi.write_text(path, s)` are the write-side
+counterparts of the readers above: same forward-slash paths under `data/`, same
+`..` / backslash / absolute-path refusal, missing parent dirs created, and the
+JSON writer shares its shape validator with `usagi.save` / `usagi.to_json` — so
+`usagi.read_json(path)` reads back exactly what `usagi.write_json(path, t)`
+wrote.
+
+```lua
+-- A tool-level save: the level editor's SAVE writes the level straight into
+-- the file the game demo loads.
+usagi.write_json("level_test.json", State.level)
+
+-- Plain text works too.
+usagi.write_text("notes/ideas.txt", "jump feels floaty\ncoins too sparse")
+```
+
+Writes are **dev-only by construction**, not by flag: they ride the disk-backed
+vfs, and every other backend refuses them. Bundled and web builds have no
+project dir to write into, so a shipped game always errors here — loudly, at
+the call site. The intended users are dev tools that run beside your project
+(the built-in level editor, generators, one-off import scripts). For player
+data — settings, run state, unlocks — use `usagi.save`, which works on every
+target through the save-slot system.
+
+One live-reload consequence to know: writing under `data/` triggers the same
+reload a manual file save does (the running session re-execs the entry chunk
+without `_init`, so your `State` globals survive — see [Writing
+Reload-Friendly Scripts](#writing-reload-friendly-scripts)). The editor's save
+story leans on exactly this: save, keep editing, and the game demo picks up
+the new bytes on its next run.
 
 ### Effects: Hitstop, Screen Shake, Flash, Slow-mo
 
