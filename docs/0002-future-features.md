@@ -727,7 +727,8 @@ debug view.
 ## Phase 3 — GPU depth
 
 Status: **Semi-Active** (landed v2.5.0) — both items shipped: `gfx.target_*`
-render targets (P3.1) and the multi-pass shader chains (P3.2). Original
+render targets (P3.1) and the multi-pass shader chains (P3.2), plus the
+per-sprite shader scopes (P3.3) that consume them at emit time. Original
 sequencing note kept below for the record.
 
 Two items, both GPU: render targets and the shader chains that consume them.

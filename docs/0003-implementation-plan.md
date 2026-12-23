@@ -941,6 +941,48 @@ variants independently; uniforms drain per frame as today, now keyed by pass.
 Tests: 2-pass ordering (raster probe distinguishes pass order); uniform
 routing per pass; `_es` fallback per pass; both flavors.
 
+### P3.3 `gfx.sprite_shader_*` — per-sprite shader scopes (Engine, M) — landed
+
+Files: `src/core/sprite_shaders.rs` (session pool + scope state),
+`src/core/draw_context.rs` (the raw `(id, locs)` binding thread-local; the
+DrawScope entry re-bind and drop reset), `src/core/api/gfx/vb.rs` (the fast
+path binds the scope's program per flush, MVP guarded, and restores the
+TRACKED state instead of blanket-default), `src/core/api/gfx/sprite_shader.rs`
+(Lua surface), `src/session/{mod,lifecycle,frame,reset}.rs` (pool field,
+API wiring, load drain, F5 clear), `meta/gfx.lua`, shim port (real:
+setShader-scoped with the DrawScope mirrors), `examples/gpu/sprite_shader/`
+(wave A/B + constant-color smoke probe), probe rows, README, CHANGELOG.
+
+```lua
+gfx.sprite_shader_load("wave")                    -- queued; ready next frame
+gfx.sprite_shader_set("wave")                     -- scope begins (persists)
+gfx.spr(1, 40, 40)                                -- drawn through "wave"
+gfx.sprite_shader_uniform("u_time", t)            -- against the ACTIVE
+gfx.sprite_shader_uniform("wave", "u_time", t)    -- by name (additive form)
+gfx.sprite_shader_set(nil)                        -- scope ends
+gfx.sprite_shader_active()                        -- "wave" or nil
+```
+
+Locked semantics: the scope persists across frames (the DrawScope drop
+resets the GL binding so the engine overlays draw under the default
+program, and the next scope entry re-binds — the camera pattern); it
+survives target switches (GL program state is context-global; the
+switch's flush round-trip draws batched prims under the program active
+when they batched); F5 clears the scope while the pool keeps the loaded
+shaders (assets, like the sprite sheet). Shader files follow the
+post-shader conventions: `shaders/<name>.fs` with the `_es` platform
+fallback, optional `.vs`; custom shaders name their sampler `texture0`
+and may declare `uniform mat4 mvp` (the vb flush sets it when present;
+raylib's own flush always does for immediate draws).
+
+Tests: registry validation + error routing headless (empty name,
+re-queue replace, load-first error, uniform routing errors, clear/reset
+safety, the value parser, closure registration) on both flavors; loads,
+binding, and uniforms are window-only and covered by the example's
+`USAGI_SPRITE_SHADER_SMOKE` (load → set → uniform → readback → a
+constant-red program paints a quad → `get_px` verifies → clear, exit
+nonzero on failure) — the targets-test precedent.
+
 ## Test strategy
 
 The engine already has the right seams; the plan formalizes them so every

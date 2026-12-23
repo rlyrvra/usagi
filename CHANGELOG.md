@@ -6,6 +6,30 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `gfx.sprite_shader_*` — per-sprite shader scopes (docs/0003 P3.3): a
+  session pool of named shaders (`shaders/<name>.fs` with the `_es`
+  fallback, optional `.vs`; loads defer one frame like `target_new`) plus
+  an emit-time scope — `sprite_shader_set` binds a loaded shader to
+  everything drawn until `sprite_shader_set(nil)`, the engine's
+  BeginShaderMode equivalent across the vb fast path, immediate draws,
+  shapes, and text. The scope persists across frames (the DrawScope drop
+  resets the GL binding so the engine overlays draw under the default
+  program, the next scope entry re-binds — the camera pattern) and
+  survives target switches (program state is context-global); F5 clears
+  the scope while the pool keeps the shaders. The vb fast path binds the
+  scope's program per flush (MVP set when the shader declares it) and
+  restores the TRACKED state instead of blanket-default, so an active
+  scope survives its own flushes; consecutive same-shader draws stay
+  batched, the switch point is the only flush. Uniforms apply immediately
+  in the 2-arg active form or the 3-arg by-name form (the same additive
+  routing as `gfx.shader_uniform`); `sprite_shader_active()` reads back.
+  Ships with meta stubs, a real shim port (setShader-scoped with the
+  DrawScope entry/drop mirrors), `examples/gpu/sprite_shader/` (wave A/B
+  scene + a constant-color `USAGI_SPRITE_SHADER_SMOKE` that verifies the
+  quad through the custom program via `get_px`), android probe rows in
+  the deferred-poll pattern, README "Sprite Shaders", and headless
+  registry/api coverage on both flavors. Skip/risk: no live reload for
+  the pool in v1.
 - loveify shim sync to the landed v2.5.0 surface: the shim now covers every
   public name in `meta/*.lua` (audited; was 38 short). Real ports where Love
   can follow: `gfx.target_*` (Love canvases; `target_new` eager, the shim's

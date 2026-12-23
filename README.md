@@ -2490,6 +2490,7 @@ Locked behavior:
 | | Windows | macOS | Linux | Android | web |
 | --- | --- | --- | --- | --- | --- |
 | `gfx.target_*` | yes | yes | yes | yes | yes |
+| `gfx.sprite_shader_*` | yes | yes | yes | yes | yes |
 
 ### Shader Chains (Advanced)
 
@@ -2521,6 +2522,36 @@ gfx.shader_uniform("u_time", t)                -- the active shader / pass
   still owns placement.
 - Live reload rebuilds the whole chain on any pass's source change,
   preserving each pass's cached uniforms.
+
+### Sprite Shaders (Advanced)
+
+While `shader_set`/`shader_chain` rewrite the WHOLE frame at blit time,
+`gfx.sprite_shader_*` scopes a shader to specific draws at emit time — one
+effect on one enemy, a dissolve on a boss, nothing else touched. Loading
+defers one frame (like `target_new`); the scope persists across frames and
+survives target switches; F5 clears the scope (the pool keeps the shaders).
+
+```lua
+gfx.sprite_shader_load("wave")                   -- queued; ready next frame
+gfx.sprite_shader_set("wave")                    -- scope begins (persists)
+gfx.spr(1, 40, 40)                               -- drawn through "wave"
+gfx.sprite_shader_uniform("u_time", t)           -- against the ACTIVE scope
+gfx.sprite_shader_uniform("wave", "u_time", t)   -- by name (additive form)
+gfx.sprite_shader_set(nil)                       -- scope ends
+gfx.sprite_shader_active()                       -- read-back: "wave" or nil
+```
+
+- **Files and uniforms follow the post-shader conventions**: `shaders/<name>.fs`
+  with the `_es` platform fallback, optional `.vs`; name your sampler
+  `texture0` and declare `uniform mat4 mvp` if you transform vertices (the
+  engine's batch sets it per flush when present).
+- **The scope is exactly the draws between set and clear** — the vb fast
+  path, immediate sprite calls, shapes, and text all render through the
+  scope's program. Consecutive same-shader draws stay batched; the only
+  extra cost is the flush at the scope's bind/unbind points.
+- **Composes with everything landed**: draw inside targets (the scope
+  survives the switch), ride the draw queue (set before flush, clear
+  after), uniforms animate per frame like the post shaders.
 
 ### Shaders (Advanced)
 

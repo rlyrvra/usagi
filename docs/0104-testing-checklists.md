@@ -406,7 +406,7 @@ Pass: gates green; console and overlay behave as above.
 ## Phase 3 — GPU depth (0002)
 
 Cite: `0002-future-features.md`, section "Phase 3 — GPU depth"
-(implementation records: 0003 P3.1-P3.2). Platform note from 0002 holds:
+(implementation records: 0003 P3.1-P3.3). Platform note from 0002 holds:
 render textures exist on all targets, but the fast shader paths here are
 desktop/GL-4.3-first — verify on your weakest supported GPU too.
 
@@ -441,6 +441,35 @@ Manual (`just example gpu/shader`):
 
 Pass: gates green; example matches.
 
+### 3.3 Per-sprite shaders `gfx.sprite_shader_*` (P3.3)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 58 | 905b1e1 | feat: gfx.sprite_shader_* - per-sprite shader scopes |
+| 59 | 140a2d9 | test: sprite shader registry + api headless coverage |
+
+Manual (`just example gpu/sprite_shader`):
+
+- [ ] BTN1 toggles the wave scope: the RIGHT column wobbles while the LEFT
+      column stands still — the A/B proves the scope is exactly the draws
+      between set and clear.
+- [ ] BTN2 cycles u_strength and the wobble visibly changes (uniform
+      routing to the ACTIVE scope works).
+- [ ] With the scope on, open the console (backtick) and run
+      `gfx.sprite_shader_active()` — readback names the scope; the overlay
+      draws (fps/profiler) render CLEAN, not wobbling (the frame-end reset
+      rule).
+- [ ] Toggle a render-target scene (minimap example) with the scope set:
+      the scope survives the target switch; F5 clears it (sprites go back
+      to normal, re-setting the scope works after).
+- [ ] `USAGI_SPRITE_SHADER_SMOKE=1` run exits zero (load → set → uniform →
+      readback → constant-red quad → get_px verify → clear).
+- [ ] On Android, the `gfx.sprite_shader_load` row + deferred
+      `gfx.sprite_shader_set/uniform` row both report PASS.
+
+Pass: gates green (809 lua55 / 808 luajit, 0 failed); example A/B + smoke
+behave as above.
+
 ## Docs sync and plans
 
 | # | Commit | What |
@@ -457,6 +486,34 @@ Checklist:
       (the flip happens on Stage V1 adoption, not now).
 
 Pass: docs read correctly; no placeholders.
+
+## Post-zip series — shim sync + per-sprite shaders
+
+These commits ride on top of the original 54 (the local repo was rebuilt
+from the exported patches after a sandbox recycle; the hash tables above
+were refreshed in commit 57 to point at the live series again).
+
+| # | Commit | What |
+| --- | --- | --- |
+| 55 | 3a2a95d | feat: loveify shim sync - targets, chain, gpu family, rumble, console |
+| 56 | 5523136 | test: loveify shim compiles as one chunk |
+| 57 | d30c12f | docs: refresh 0104 commit hashes after the zip re-apply |
+| 58 | 905b1e1 | feat: gfx.sprite_shader_* - per-sprite shader scopes |
+| 59 | 140a2d9 | test: sprite shader registry + api headless coverage |
+
+Manual:
+
+Shim sync (55-56):
+
+- [ ] A loveified example (via `usagi loveify`) renders under real LOVE 2D
+      with the new surface: targets map to canvases, rumble maps to
+      joystick vibration; the `[SHIM]` notes appear once, not per call.
+- [ ] A usagi game calling `gfx.gpu_caps()` under LOVE gets
+      `compute = false` and keeps running through the no-op family.
+
+Per-sprite shaders (58-59): the 3.3 section above.
+
+Pass: gates green; shim compile test included in the suite.
 
 ## Android probe sweep
 
@@ -498,3 +555,6 @@ the manual checklist above, on the commit hashes listed in each section.
 | Shader chains | 50 | | | |
 | Docs sync | 51 | | | |
 | Video plan (0103) | 52 | | | |
+| Shim sync | 55-56 | | | |
+| 0104 hash refresh | 57 | | | |
+| Per-sprite shaders | 58-59 | | | |
