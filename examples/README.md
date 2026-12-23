@@ -20,7 +20,8 @@ a file one level up.
 
 - [android](#android) - [basics](#basics) - [input](#input) - [ui](#ui) -
   [sprites](#sprites) - [audio](#audio) - [systems](#systems) -
-  [gpu](#gpu) - [perf](#perf) - [games](#games) - [shims](#shims) -
+  [gpu](#gpu) - [perf](#perf) - [games](#games) - [impactjs](#impactjs) -
+  [shims](#shims) -
   [parsers](#parsers)
 
 ## android
@@ -148,6 +149,16 @@ First hour: read top to bottom.
 | `notetris/` | Tetris-alike: 7-bag randomizer, ghost piece, DAS/ARR autorepeat, multi-file layout | structure, `input.*` | medium |
 | `waypoint/` | Click to drop waypoints, walk them in order | `input.mouse_*`, state | easy |
 | `transition/` | Scene switches under `effect.transition`'s covered window: fade, wipes, iris, slow-mo coupling | `effect.transition`, `effect.transition_covered` | easy |
+
+## impactjs
+
+The ImpactJS compatibility layer (docs/0105-impactjs-shim.md): Impact's game
+model on the usagi surface. Sits at the examples root per its plan doc (the
+category rule bends to the documented path).
+
+| Example | What it teaches | Key APIs | Level |
+| --- | --- | --- | --- |
+| `impactjs/` | A playable Impact-shaped game: `ig.Class` extend/parent, entity integrator + tile trace, Weltmeister-JSON level load, input bindings over the fixed action mask, camera via `camera.follow` | `ig.main`, `ig.Game`, `ig.Entity`, `ig.input.bind` | medium |
 
 ## shims
 

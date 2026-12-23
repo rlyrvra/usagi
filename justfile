@@ -226,6 +226,7 @@ examples:
     just example input/mouse
     just example input/mouse_physics
     just example games/waypoint
+    just example impactjs
     just example games/transition
     just example gpu/render_target
     just example gpu/sprite_shader

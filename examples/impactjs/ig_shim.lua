@@ -1,0 +1,1000 @@
+-- ig_shim.lua (v1.0)
+--
+-- The ImpactJS compatibility layer on Usagi Engine (docs/0105-impactjs-shim.md).
+-- Keeps Impact's API NAMES and SEMANTICS, not JS syntax: games port by
+-- translating method bodies to Lua while the ig.* surface stays put.
+--
+-- Real ports: ig.Class (per-method parent binding, the Impact mechanism,
+-- plus the deep-copy of object defaults at construction - the same job
+-- Impact's constructor does), ig.Game (entities, spawn/remove, level
+-- load), ig.Entity (the integrator + tile trace), ig.CollisionMap,
+-- ig.BackgroundMap, ig.AnimationSheet + ig.Animation, ig.Input (Impact
+-- action strings over usagi input), ig.Timer, ig.Image, ig.Sound/ig.Music,
+-- ig.Font (approximate; see the doc's gap list). Accepted no-ops:
+-- ig.module/ig.requires/ig.defines module headers so pasted heads from
+-- ported files never crash.
+--
+-- Layering: this file touches ONLY the usagi Lua surface (gfx, input, sfx,
+-- music, camera, usagi) - no engine internals - so it stays a pure-Lua
+-- shim that also runs under the loveify shim (usagi surface -> love)
+-- unchanged.
+
+local ig = {}
+
+-- === ig.Class ===
+--
+-- Impact's inheritance: extend to subclass, inject to mutate, and
+-- self.parent(...) inside an overridden method calls the super's same
+-- method. The mechanism IS Impact's: every method is wrapped so `parent`
+-- points at the superclass's method for the duration of the call (which
+-- chains through nested levels). Object-valued prototype defaults are
+-- DEEP-COPIED per instance at construction - sharing a def's `size` table
+-- across entities would be the classic porting trap.
+
+ig.initializing = false
+
+-- The base class. extend/inject are PER-CLASS CLOSURES (each created class
+-- carries its own, bound to itself) because Lua's dot-call passes no self:
+-- `MyGame = ig.Game.extend({...})` must inherit from ig.Game's prototype,
+-- which only works if extend knows WHICH class it was called on. JS gets
+-- this for free (`this` binds per constructor); Lua needs the capture.
+local Class = {}
+ig.Class = Class
+
+local function fn_wrap(name, fn, super_fn)
+  return function(self, ...)
+    local tmp = self.parent
+    if super_fn then
+      -- `self.parent(x)` must pass self implicitly, like JS's this.parent:
+      -- a callable that binds the receiver. (Colon-call spellings work too.)
+      self.parent = setmetatable({ obj = self },
+        { __call = function(t, ...) return super_fn(t.obj, ...) end })
+    else
+      self.parent = nil
+    end
+    local a, b, c, d, e = fn(self, ...)
+    self.parent = tmp
+    return a, b, c, d, e
+  end
+end
+
+local function deep_copy(v)
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, val in pairs(v) do out[k] = deep_copy(val) end
+  return out
+end
+
+local function build_prototype(def, super_proto)
+  local proto = {}
+  if super_proto then
+    setmetatable(proto, { __index = super_proto })
+  end
+  if def then
+    for k, v in pairs(def) do
+      if type(v) == "function" then
+        proto[k] = fn_wrap(k, v, super_proto and super_proto[k])
+      else
+        proto[k] = v
+      end
+    end
+  end
+  return proto
+end
+
+-- Object-valued defaults along the whole chain get per-instance copies
+-- (Impact's constructor does this walk too) - otherwise a def's `size`
+-- table would be SHARED across every entity, the classic porting trap.
+local function clone_object_defaults(proto, obj)
+  if proto then
+    clone_object_defaults(getmetatable(proto) and getmetatable(proto).__index, obj)
+    for k, v in pairs(proto) do
+      if type(v) == "table" then
+        obj[k] = deep_copy(v)
+      end
+    end
+  end
+end
+
+-- The shared subclass factory: `super` is the class being extended.
+local function extend_from(super, def)
+  local proto = build_prototype(def, super.prototype)
+  local cls
+  cls = setmetatable({}, {
+    __call = function(_, ...)
+      if ig.initializing then
+        return setmetatable({}, { __index = proto })
+      end
+      local obj = setmetatable({}, { __index = proto })
+      if obj.staticInstantiate then
+        local s = obj:staticInstantiate(...)
+        if s then return s end
+      end
+      clone_object_defaults(proto, obj)
+      if obj.init then
+        obj:init(...)
+      end
+      return obj
+    end,
+  })
+  cls.prototype = proto
+  -- Per-class closures so the NEXT extend/inject binds to THIS class.
+  cls.extend = function(subdef) return extend_from(cls, subdef) end
+  cls.inject = function(subdef)
+    for k, v in pairs(subdef) do
+      if type(v) == "function" then
+        proto[k] = fn_wrap(k, v, proto[k])
+      else
+        proto[k] = v
+      end
+    end
+  end
+  cls.classType = function() return (def and def._igName) or "Class" end
+  return cls
+end
+
+Class.prototype = {}
+Class.prototype.classType = function(self) return "Class" end
+Class.extend = function(def) return extend_from(Class, def) end
+Class.inject = function(def)
+  for k, v in pairs(def) do
+    if type(v) == "function" then
+      Class.prototype[k] = fn_wrap(k, v, Class.prototype[k])
+    else
+      Class.prototype[k] = v
+    end
+  end
+end
+Class.prototype.classType = function(self) return "Class" end
+
+-- Module headers: accepted as no-ops so copy-pasted `ig.module(...)` heads
+-- from ported files never crash (docs/0105 gap list).
+function ig.module(_name)
+  return {
+    requires = function() return {} end,
+    defines = function(fn)
+      if fn then fn() end
+    end,
+  }
+end
+
+-- === ig.Timer ===
+--
+-- Impact's timer: `add(dt)` accumulates while unpaused; a positive target
+-- clamps and auto-pauses at it. All timers step from ig.step.
+
+ig.Timer = Class.extend({
+  targetDelta = 0,
+  init = function(self, seconds)
+    self.target = seconds or 0
+    self.last = 0
+    self.paused = false
+    ig.Timer.timers[#ig.Timer.timers + 1] = self
+  end,
+  reset = function(self)
+    self.last = 0
+    self.paused = false
+    return self
+  end,
+  set = function(self, seconds)
+    self.target = seconds or self.target
+    return self
+  end,
+  add = function(self, delta)
+    if not self.paused then
+      self.last = self.last + delta
+      if self.target > 0 and self.last > self.target then
+        self.last = self.target
+        self.paused = true
+      end
+    end
+    return self.last
+  end,
+})
+
+ig.Timer.timers = {}
+
+function ig.Timer.step_all(dt)
+  for _, t in ipairs(ig.Timer.timers) do
+    t:add(dt)
+  end
+end
+
+-- === ig.Image ===
+--
+-- Named images on usagi live at `sprites/<name>.png` and load through
+-- gfx.img; ig.Image("media/foo.png") strips Impact's media/ root and the
+-- extension, resolving the same file by its flat name.
+
+ig.Image = Class.extend({
+  init = function(self, path)
+    self.path = path
+    self.name = tostring(path):match("([^/]+)%.[^.]+$") or tostring(path)
+    self.loaded = gfx.has_img(self.name)
+    if self.loaded then
+      self.width, self.height = gfx.img_size(self.name)
+    else
+      self.width, self.height = 0, 0
+    end
+  end,
+  draw = function(self, x, y, alpha)
+    gfx.img(self.name, math.floor(x or 0), math.floor(y or 0), alpha or 1)
+  end,
+})
+
+-- === ig.Font ===
+--
+-- APPROXIMATE (docs/0105 gap list): Impact bitmap fonts have per-glyph
+-- metrics; usagi draws text through the baked atlas. draw() and widthOf()
+-- keep their signatures; pixel-identical layout is not promised.
+
+ig.Font = Class.extend({
+  ALIGN = { LEFT = 0, RIGHT = 1, CENTER = 2 },
+  init = function(self, _path)
+    self.height = 8
+  end,
+  draw = function(self, text, x, y, align, alpha)
+    text = tostring(text or "")
+    x = math.floor(x or 0)
+    y = math.floor(y or 0)
+    if align == self.ALIGN.RIGHT then
+      x = x - self:widthOf(text)
+    elseif align == self.ALIGN.CENTER then
+      x = x - math.floor(self:widthOf(text) / 2)
+    end
+    gfx.text(text, x, y, gfx.COLOR_WHITE, alpha or 1)
+  end,
+  widthOf = function(self, text)
+    return #tostring(text or "") * 5
+  end,
+})
+
+-- === ig.Sound / ig.Music ===
+
+ig.Sound = Class.extend({
+  init = function(self, path)
+    -- sfx names are extensionless under sfx/: "media/sound.wav" -> "sound".
+    self.name = tostring(path):match("([^/]+)%.[^.]+$") or tostring(path)
+  end,
+  play = function(self, volume)
+    if volume and volume ~= 1 then
+      sfx.play_ex(self.name, volume, 1, 0)
+    else
+      sfx.play(self.name)
+    end
+    return self
+  end,
+  stop = function(self)
+    sfx.stop(self.name)
+    return self
+  end,
+})
+
+ig.Music = Class.extend({
+  init = function(self, path)
+    self.name = tostring(path):match("([^/]+)%.[^.]+$") or tostring(path)
+  end,
+  play = function(self, loop)
+    if loop then
+      music.loop(self.name)
+    else
+      music.play(self.name)
+    end
+  end,
+  stop = function(self)
+    music.stop()
+  end,
+})
+
+-- === ig.AnimationSheet + ig.Animation ===
+--
+-- Real port of Impact's per-entity animation objects: a frame sequence
+-- with a per-frame time, loop or one-shot, flip on draw. Entities own
+-- their animations and call anim:update() from their update() - exactly
+-- Impact's contract (NOT usagi.anim's auto registry; ported entities keep
+-- their ownership).
+
+ig.AnimationSheet = Class.extend({
+  init = function(self, path, frameW, frameH)
+    self.image = ig.Image(path)
+    self.frameW = frameW or 16
+    self.frameH = frameH or 16
+  end,
+  -- Impact's frame ids are 0-based, row-major (row = id / cols).
+  get_frame_rect = function(self, frame)
+    local cols = math.max(1, math.floor(self.image.width / self.frameW))
+    local col = frame % cols
+    local row = math.floor(frame / cols)
+    return col * self.frameW, row * self.frameH
+  end,
+  draw = function(self, frame, x, y, flip_x, flip_y)
+    local sx, sy = self:get_frame_rect(frame)
+    gfx.img_sspr(self.image.name, sx, sy, self.frameW, self.frameH,
+      math.floor(x), math.floor(y), flip_x, flip_y)
+  end,
+})
+
+ig.Animation = Class.extend({
+  init = function(self, sheet, frameTime, sequence, stop)
+    self.sheet = sheet
+    self.frameTime = frameTime or 0.06
+    self.sequence = sequence or { 0 }
+    self.stop = stop == true -- one-shot when true
+    self.time = 0
+    self:rewind()
+  end,
+  rewind = function(self)
+    self.time = 0
+    self.frameIndex = 1
+    self.loopCount = 0
+    self.currentFrame = self.sequence[1]
+  end,
+  update = function(self)
+    local frameCount = #self.sequence
+    if frameCount > 1 then
+      self.time = self.time + (ig.system.tick or 0)
+      local idx = math.floor(self.time / self.frameTime) + 1
+      if idx > frameCount then
+        if self.stop then
+          idx = frameCount
+        else
+          idx = ((idx - 1) % frameCount) + 1
+          self.loopCount = self.loopCount + 1
+          self.time = 0
+        end
+      end
+      self.frameIndex = idx
+      self.currentFrame = self.sequence[idx]
+    end
+  end,
+  draw = function(self, x, y, flip_x, flip_y)
+    self.sheet:draw(self.currentFrame, x, y, flip_x, flip_y)
+  end,
+  gotoFrame = function(self, f)
+    self.frameIndex = math.max(1, math.min(f, #self.sequence))
+    self.currentFrame = self.sequence[self.frameIndex]
+    self.time = 0
+  end,
+})
+
+-- === ig.Input ===
+--
+-- Impact's action strings bind over usagi's input. One instance (ig.input,
+-- created in ig.boot); KEY_* constants keep Impact's names. Mouse actions
+-- ('mouse1'/'mouse2'/'mouse3') bind through the same bind() call.
+
+ig.Input = Class.extend({
+  init = function(self)
+    self.bindings = {}      -- [usagi_key_code] = { action, ... }
+    self.actions = {}
+    self.pad_bindings = {}  -- [input.BTNx] = { action, ... } (the shim-side
+                            -- bridge for the engine's FIXED 11-action mask:
+                            -- pad_action maps a fixed pad action to Impact's
+                            -- action strings; the engine surface stays as is)
+  end,
+  bind = function(self, key, action)
+    if type(key) == "table" then
+      for _, k in ipairs(key) do self:bind(k, action) end
+      return
+    end
+    self.bindings[key] = self.bindings[key] or {}
+    table.insert(self.bindings[key], action)
+    self.actions[action] = true
+  end,
+  pad_action = function(self, btn, action)
+    self.pad_bindings[btn] = self.pad_bindings[btn] or {}
+    table.insert(self.pad_bindings[btn], action)
+    self.actions[action] = true
+  end,
+  unbind = function(self, key, action)
+    local list = self.bindings[key]
+    if not list then return end
+    for i = #list, 1, -1 do
+      if not action or list[i] == action then table.remove(list, i) end
+    end
+  end,
+  unbindAll = function(self)
+    self.bindings = {}
+    self.actions = {}
+  end,
+  state = function(self, action)
+    if action == "mouse1" then return input.mouse_held(1) end
+    if action == "mouse2" then return input.mouse_held(2) end
+    if action == "mouse3" then return input.mouse_held(3) end
+    for key, list in pairs(self.bindings) do
+      if type(key) == "number" and input.key_held(key) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    for btn, list in pairs(self.pad_bindings) do
+      if input.held(btn) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    return false
+  end,
+  pressed = function(self, action)
+    if action == "mouse1" then return input.mouse_pressed(1) end
+    for key, list in pairs(self.bindings) do
+      if type(key) == "number" and input.key_pressed(key) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    for btn, list in pairs(self.pad_bindings) do
+      if input.pressed(btn) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    return false
+  end,
+  released = function(self, action)
+    for key, list in pairs(self.bindings) do
+      if type(key) == "number" and input.key_released(key) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    for btn, list in pairs(self.pad_bindings) do
+      if input.released(btn) then
+        for _, a in ipairs(list) do
+          if a == action then return true end
+        end
+      end
+    end
+    return false
+  end,
+  mouse = function(self)
+    return input.mouse()
+  end,
+})
+
+ig.Input.KEY = {
+  MOUSE1 = "mouse1", MOUSE2 = "mouse2", MOUSE3 = "mouse3",
+  UP_ARROW = input.KEY_UP, DOWN_ARROW = input.KEY_DOWN,
+  LEFT_ARROW = input.KEY_LEFT, RIGHT_ARROW = input.KEY_RIGHT,
+  SPACE = input.KEY_SPACE, ENTER = input.KEY_ENTER,
+  SHIFT = input.KEY_LSHIFT, CTRL = input.KEY_LCTRL, ALT = input.KEY_LALT,
+  TAB = input.KEY_TAB, ESC = input.KEY_ESCAPE,
+  BACKSPACE = input.KEY_BACKSPACE, DELETE = input.KEY_DELETE,
+  _0 = input.KEY_0, _1 = input.KEY_1, _2 = input.KEY_2, _3 = input.KEY_3,
+  _4 = input.KEY_4, _5 = input.KEY_5, _6 = input.KEY_6, _7 = input.KEY_7,
+  _8 = input.KEY_8, _9 = input.KEY_9,
+  A = input.KEY_A, B = input.KEY_B, C = input.KEY_C, D = input.KEY_D,
+  E = input.KEY_E, F = input.KEY_F, G = input.KEY_G, H = input.KEY_H,
+  I = input.KEY_I, J = input.KEY_J, K = input.KEY_K, L = input.KEY_L,
+  M = input.KEY_M, N = input.KEY_N, O = input.KEY_O, P = input.KEY_P,
+  Q = input.KEY_Q, R = input.KEY_R, S = input.KEY_S, T = input.KEY_T,
+  U = input.KEY_U, V = input.KEY_V, W = input.KEY_W, X = input.KEY_X,
+  Y = input.KEY_Y, Z = input.KEY_Z,
+  Z_KEY = input.KEY_Z, X_KEY = input.KEY_X, C_KEY = input.KEY_C,
+  MINUS = input.KEY_MINUS, EQUAL = input.KEY_EQUAL,
+  F1 = input.KEY_F1, F2 = input.KEY_F2, F3 = input.KEY_F3, F4 = input.KEY_F4,
+}
+
+-- === ig.Map / ig.CollisionMap / ig.BackgroundMap ===
+
+ig.Map = Class.extend({
+  init = function(self, tilesize)
+    self.tilesize = tilesize or 8
+    self.width = 0
+    self.height = 0
+    self.data = {}
+  end,
+})
+
+ig.CollisionMap = ig.Map.extend({
+  -- Impact's trace: move (px, py) by (vx, vy) with the half-extents
+  -- (sx, sy); returns the resolved pos and which axes were blocked.
+  -- Axis-separated AABB vs solid tiles; solid = any non-zero tile.
+  trace = function(self, px, py, vx, vy, sx, sy)
+    px, py, sx, sy = px or 0, py or 0, sx or 0, sy or 0
+    local result = { pos = { x = px, y = py }, collision = { x = false, y = false } }
+    -- X axis, sub-tile steps.
+    local steps = math.ceil(math.abs(vx) / self.tilesize) + 1
+    local dx = vx / steps
+    for _ = 1, steps do
+      local nx = px + dx
+      local tx0 = math.floor((nx - sx) / self.tilesize)
+      local tx1 = math.floor((nx + sx - 1) / self.tilesize)
+      local ty0 = math.floor((py - sy) / self.tilesize)
+      local ty1 = math.floor((py + sy - 1) / self.tilesize)
+      local hit = false
+      for ty = ty0, ty1 do
+        if self:is_solid(tx0, ty) or self:is_solid(tx1, ty) then
+          hit = true
+          break
+        end
+      end
+      if hit then
+        result.collision.x = true
+        break
+      end
+      px = nx
+    end
+    -- Y axis.
+    steps = math.ceil(math.abs(vy) / self.tilesize) + 1
+    local dy = vy / steps
+    for _ = 1, steps do
+      local ny = py + dy
+      local tx0 = math.floor((px - sx) / self.tilesize)
+      local tx1 = math.floor((px + sx - 1) / self.tilesize)
+      local ty0 = math.floor((ny - sy) / self.tilesize)
+      local ty1 = math.floor((ny + sy - 1) / self.tilesize)
+      local hit = false
+      for tx = tx0, tx1 do
+        if self:is_solid(tx, ty0) or self:is_solid(tx, ty1) then
+          hit = true
+          break
+        end
+      end
+      if hit then
+        result.collision.y = true
+        break
+      end
+      py = ny
+    end
+    result.pos.x, result.pos.y = px, py
+    return result
+  end,
+  is_solid = function(self, tx, ty)
+    if tx < 0 or ty < 0 or tx >= self.width or ty >= self.height then
+      return true -- outside the map is solid
+    end
+    local row = self.data[ty + 1]
+    return (row and row[tx + 1] or 0) ~= 0
+  end,
+})
+
+ig.BackgroundMap = ig.Map.extend({
+  init = function(self, tilesize)
+    self.parent(tilesize or 8)
+    self.tilesetName = nil
+    self.tileset = nil
+    self.foreground = false
+    self.distance = 1
+    self.scroll = { x = 0, y = 0 }
+  end,
+  setTileset = function(self, tilesetImage)
+    self.tileset = tilesetImage
+  end,
+  draw = function(self)
+    if not self.tileset then return end
+    local ts = self.tilesize
+    local cols = math.max(1, math.floor(self.tileset.width / ts))
+    local cam_x = (ig.game and ig.game.screen_offset_x or 0)
+    local cam_y = (ig.game and ig.game.screen_offset_y or 0)
+    local x0 = math.max(0, math.floor(cam_x / ts))
+    local y0 = math.max(0, math.floor(cam_y / ts))
+    local x1 = math.min(self.width - 1, math.floor((cam_x + usagi.GAME_W) / ts))
+    local y1 = math.min(self.height - 1, math.floor((cam_y + usagi.GAME_H) / ts))
+    for ty = y0, y1 do
+      local row = self.data[ty + 1]
+      if row then
+        for tx = x0, x1 do
+          local t = row[tx + 1]
+          if t and t > 0 then
+            local frame = t - 1 -- Weltmeister ids are 1-based, 0 = empty
+            local col = frame % cols
+            local row_i = math.floor(frame / cols)
+            gfx.img_sspr(self.tileset.name, col * ts, row_i * ts, ts, ts,
+              tx * ts, ty * ts)
+          end
+        end
+      end
+    end
+  end,
+})
+
+-- === ig.Entity ===
+--
+-- The integrator + collision contract, ported for the common case
+-- (docs/0105 gap list: no slopes, no def units, entity-vs-entity beyond
+-- the overlap checks is out).
+
+ig.Entity = Class.extend({
+  COLLIDES = { NEVER = 0, LITE = 1, ACTIVE = 2, FIXED = 3 },
+  TYPE = { NONE = 0, A = 1, B = 2 },
+  size = { x = 16, y = 16 },
+  offset = { x = 0, y = 0 },
+  pos = { x = 0, y = 0 },
+  last = { x = 0, y = 0 },
+  vel = { x = 0, y = 0 },
+  accel = { x = 0, y = 0 },
+  maxVel = { x = 100, y = 100 },
+  friction = { x = 0, y = 0 },
+  gravityFactor = 1,
+  health = 10,
+  standing = false,
+  bounciness = 0,
+  type = 0,
+  checkAgainst = 0,
+  collides = 0,
+  _killed = false,
+  flip = { x = false, y = false },
+
+  init = function(self, x, y, settings)
+    self.id = ig.Entity._next_id
+    ig.Entity._next_id = ig.Entity._next_id + 1
+    self.pos.x = x or 0
+    self.pos.y = y or 0
+    self.last.x = self.pos.x
+    self.last.y = self.pos.y
+    if settings then
+      for k, v in pairs(settings) do self[k] = v end
+    end
+  end,
+
+  update = function(self)
+    self.last.x, self.last.y = self.pos.x, self.pos.y
+    -- Impact's integrator: accelerate, clamp, friction (when standing),
+    -- gravity, move + trace.
+    local game = ig.game
+    local gravity = (game and game.gravity) or 400
+    local dt = (ig.system and ig.system.tick) or (1 / 60)
+    self.vel.x = self.vel.x + (self.accel.x * dt)
+    self.vel.y = self.vel.y + (self.accel.y * dt) + gravity * self.gravityFactor * dt
+    if self.maxVel then
+      self.vel.x = math.max(-self.maxVel.x, math.min(self.maxVel.x, self.vel.x))
+      self.vel.y = math.max(-self.maxVel.y, math.min(self.maxVel.y, self.vel.y))
+    end
+    if self.standing then
+      if self.vel.x > 0 then
+        self.vel.x = math.max(0, self.vel.x - (self.friction.x or 0) * dt)
+      elseif self.vel.x < 0 then
+        self.vel.x = math.min(0, self.vel.x + (self.friction.x or 0) * dt)
+      end
+      if self.vel.y > 0 then
+        self.vel.y = math.max(0, self.vel.y - (self.friction.y or 0) * dt)
+      elseif self.vel.y < 0 then
+        self.vel.y = math.min(0, self.vel.y + (self.friction.y or 0) * dt)
+      end
+    end
+    self:move_by(self.vel.x * dt, self.vel.y * dt)
+    if self.currentAnim then
+      self.currentAnim:update()
+    end
+  end,
+
+  move_by = function(self, dx, dy)
+    local game = ig.game
+    local map = game and game.collisionMap
+    self.standing = false
+    if map then
+      local sx = math.floor(self.size.x / 2)
+      local sy = math.floor(self.size.y / 2)
+      local result = map:trace(self.pos.x + sx, self.pos.y + sy, dx, dy, sx, sy)
+      self.pos.x = result.pos.x - sx
+      self.pos.y = result.pos.y - sy
+      if result.collision.x then
+        self.vel.x = -self.vel.x * (self.bounciness or 0)
+      end
+      if result.collision.y then
+        if dy > 0 then self.standing = true end
+        self.vel.y = -self.vel.y * (self.bounciness or 0)
+      end
+    else
+      self.pos.x = self.pos.x + dx
+      self.pos.y = self.pos.y + dy
+    end
+  end,
+
+  touches = function(self, other)
+    local ax0 = self.pos.x + self.offset.x
+    local ay0 = self.pos.y + self.offset.y
+    local ax1 = ax0 + self.size.x
+    local ay1 = ay0 + self.size.y
+    local bx0 = other.pos.x + other.offset.x
+    local by0 = other.pos.y + other.offset.y
+    local bx1 = bx0 + other.size.x
+    local by1 = by0 + other.size.y
+    return ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+  end,
+
+  distanceTo = function(self, other)
+    local dx = (other.pos.x + other.size.x / 2) - (self.pos.x + self.size.x / 2)
+    local dy = (other.pos.y + other.size.y / 2) - (self.pos.y + self.size.y / 2)
+    return math.sqrt(dx * dx + dy * dy)
+  end,
+
+  addAnim = function(self, name, frameTime, sequence, stop)
+    if not self.animSheet then
+      error("ig.Entity.addAnim: entity '" .. tostring(self._igName)
+        .. "' has no animSheet")
+    end
+    self.anims = self.anims or {}
+    self.anims[name] = ig.Animation(self.animSheet, frameTime, sequence, stop)
+    if not self.currentAnim then
+      self.currentAnim = self.anims[name]
+    end
+    return self.anims[name]
+  end,
+
+  draw = function(self)
+    if self.currentAnim then
+      self.currentAnim:draw(self.pos.x, self.pos.y, self.flip.x)
+    end
+  end,
+
+  receiveDamage = function(self, amount, _from)
+    self.health = self.health - amount
+    if self.health <= 0 then
+      self:kill()
+    end
+  end,
+
+  kill = function(self)
+    self._killed = true
+  end,
+
+  check = function(self, _other) end,
+  collideWith = function(self, _other, _direction) end,
+})
+
+ig.Entity._next_id = 1
+
+-- Class-level access to the enum tables (extend() put them on the
+-- prototype; ported code reads them off ig.Entity directly).
+ig.Entity.COLLIDES = ig.Entity.prototype.COLLIDES
+ig.Entity.TYPE = ig.Entity.prototype.TYPE
+
+-- === ig.Game ===
+
+ig.Game = Class.extend({
+  gravity = 400,
+  cellSize = 8,
+
+  init = function(self)
+    self.entities = {}
+    self.namedEntities = {}
+    self.backgroundMaps = {}
+    self.collisionMap = nil
+    self.screen_offset_x = 0
+    self.screen_offset_y = 0
+  end,
+
+  loadLevel = function(self, level)
+    self.entities = {}
+    self.namedEntities = {}
+    self.backgroundMaps = {}
+    self.collisionMap = nil
+    -- Tile layers (Weltmeister shape: layers = [{name, width, height,
+    -- tilesize, tiles, tilesetName}], tiles are 1-based ids, 0 = empty).
+    for _, layer in ipairs(level.layers or {}) do
+      if layer.name == "collision" then
+        self.collisionMap = ig.CollisionMap(layer.tilesize or 8)
+        self.collisionMap.width = layer.width or 0
+        self.collisionMap.height = layer.height or 0
+        self.collisionMap.data = self:_rows(layer)
+      else
+        local map = ig.BackgroundMap(layer.tilesize or 8)
+        map.width = layer.width or 0
+        map.height = layer.height or 0
+        map.data = self:_rows(layer)
+        map.tilesetName = layer.tilesetName
+        if map.tilesetName then
+          map:setTileset(ig.Image(map.tilesetName))
+        end
+        self.backgroundMaps[#self.backgroundMaps + 1] = map
+      end
+    end
+    -- Entities (Weltmeister: type = class name, x/y are CENTER coords).
+    for _, e in ipairs(level.entities or {}) do
+      local cls = _G[e.type]
+      if cls and type(cls) == "table" and cls.prototype then
+        local w = (cls.prototype.size and cls.prototype.size.x) or 0
+        local h = (cls.prototype.size and cls.prototype.size.y) or 0
+        self:spawnEntity(e.type,
+          (e.x or 0) - w / 2, (e.y or 0) - h / 2, e.settings or {})
+      else
+        print("[ig_shim] level entity '" .. tostring(e.type) .. "' has no class")
+      end
+    end
+  end,
+
+  _rows = function(_, layer)
+    -- Flat tiles array -> rows of arrays; ids stay 1-based so 0 stays
+    -- "empty" (the BackgroundMap/trace convention).
+    local rows = {}
+    for y = 0, (layer.height or 0) - 1 do
+      local row = {}
+      for x = 0, (layer.width or 0) - 1 do
+        row[x + 1] = (layer.tiles and layer.tiles[y * (layer.width or 0) + x + 1]) or 0
+      end
+      rows[y + 1] = row
+    end
+    return rows
+  end,
+
+  spawnEntity = function(self, class_name, x, y, settings)
+    local cls = _G[class_name]
+    if not cls or not cls.prototype then
+      error("ig.Game.spawnEntity: no entity class '" .. tostring(class_name) .. "'")
+    end
+    local ent = cls(x, y, settings)
+    ent._igName = class_name
+    self.entities[#self.entities + 1] = ent
+    if ent.name then
+      self.namedEntities[ent.name] = ent
+    end
+    return ent
+  end,
+
+  removeEntity = function(self, ent)
+    for i, e in ipairs(self.entities) do
+      if e == ent then
+        table.remove(self.entities, i)
+        break
+      end
+    end
+    if ent.name then
+      self.namedEntities[ent.name] = nil
+    end
+  end,
+
+  getEntitiesByType = function(self, class_name)
+    local out = {}
+    for _, e in ipairs(self.entities) do
+      if e._igName == class_name then out[#out + 1] = e end
+    end
+    return out
+  end,
+
+  getEntityByName = function(self, name)
+    return self.namedEntities[name]
+  end,
+
+  update = function(self)
+    for _, ent in ipairs(self.entities) do
+      ent:update()
+    end
+    -- check()/collideWith: pairwise, respect type + checkAgainst.
+    for i = 1, #self.entities do
+      local a = self.entities[i]
+      for j = i + 1, #self.entities do
+        local b = self.entities[j]
+        if a.checkAgainst ~= 0 and a.checkAgainst == b.type and a:touches(b) then
+          a:check(b)
+        end
+        if b.checkAgainst ~= 0 and b.checkAgainst == a.type and b:touches(a) then
+          b:check(a)
+        end
+        if a.collides ~= 0 and b.collides ~= 0 and a:touches(b) then
+          a:collideWith(b)
+          b:collideWith(a)
+        end
+      end
+    end
+    for i = #self.entities, 1, -1 do
+      if self.entities[i]._killed then
+        self:removeEntity(self.entities[i])
+      end
+    end
+    -- Camera follow: the proxy reads the entity's center each frame and
+    -- the engine's camera.tick (P2.1) does the actual view math.
+    if self.follow_entity then
+      local ent = self.follow_entity
+      self.follow_proxy.x = ent.pos.x + ent.size.x / 2
+      self.follow_proxy.y = ent.pos.y + ent.size.y / 2
+    end
+  end,
+
+  draw = function(self)
+    for _, map in ipairs(self.backgroundMaps) do
+      if not map.foreground then
+        map:draw()
+      end
+    end
+    for _, ent in ipairs(self.entities) do
+      ent:draw()
+    end
+    for _, map in ipairs(self.backgroundMaps) do
+      if map.foreground then
+        map:draw()
+      end
+    end
+  end,
+
+  -- The usagi camera (P2.1) owns the view: the shim hands it a proxy with
+  -- the followed entity's CENTER as x/y, and the engine's follow tick
+  -- (deadzone/lerp/bounds) does the rest. World draws stay world-space;
+  -- the camera translates every emit path.
+  follow = function(self, ent, opts)
+    if not ent then
+      camera.follow(nil)
+      self.follow_entity = nil
+      return
+    end
+    self.follow_entity = ent
+    self.follow_proxy = { x = ent.pos.x + ent.size.x / 2, y = ent.pos.y + ent.size.y / 2 }
+    camera.follow(self.follow_proxy, opts)
+  end,
+})
+
+-- === ig.main + ig.system + boot ===
+--
+-- Impact boots through ig.main('#canvas', GameClass, fps, width, height,
+-- scale, loadCallback). On usagi the window/config already exist; ig.main
+-- records the class and ig.boot() (from the demo's _init) instantiates it.
+
+ig.system = {
+  width = 0,
+  height = 0,
+  fps = 60,
+  tick = 1 / 60,
+  scale = 1,
+}
+
+ig.game = nil
+ig.input = nil
+
+function ig.main(_canvas, GameClass, fps, width, height, scale, _loadCallback)
+  ig.system.width = width or usagi.GAME_W
+  ig.system.height = height or usagi.GAME_H
+  ig.system.fps = fps or 60
+  ig.system.tick = 1 / (fps or 60)
+  ig.system.scale = scale or 1
+  ig.system.gameClass = GameClass
+end
+
+-- Called from the demo's _init (the engine owns the real boot sequence).
+function ig.boot()
+  if not ig.system.gameClass then
+    error("ig_shim: call ig.main('#canvas', YourGame, fps, w, h, scale) first")
+  end
+  ig.input = ig.Input()
+  -- Ported code uses Impact's DOT-call syntax (`ig.input.bind(k, a)`):
+  -- bind the singleton's methods to itself so both spellings work.
+  for _, name in ipairs({ "bind", "pad_action", "unbind", "unbindAll",
+                          "state", "pressed", "released", "mouse" }) do
+    local fn = ig.input[name]
+    if fn then
+      local inst = ig.input
+      ig.input[name] = function(a1, a2)
+        return fn(inst, a1, a2)
+      end
+    end
+  end
+  ig.game = ig.system.gameClass()
+  return ig.game
+end
+
+-- The engine callbacks (the demo re-exports these as its _update/_draw).
+function ig.step(dt)
+  ig.system.tick = dt
+  ig.Timer.step_all(dt)
+  if ig.game then
+    ig.game:update()
+  end
+end
+
+function ig.render()
+  if ig.game then
+    gfx.clear(gfx.COLOR_BLACK)
+    ig.game:draw()
+  end
+end
+
+
+-- === Level loading from Weltmeister JSON ===
+--
+-- usagi.read_json(path) decodes a level file under the project data/
+-- root (the engine convention); the result feeds loadLevel unchanged.
+
+function ig.load_level_json(path)
+  local level = usagi.read_json(path)
+  if not level then
+    error("ig.load_level_json: no level file at '" .. tostring(path) .. "'")
+  end
+  return level
+end
+
+return ig
