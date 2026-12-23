@@ -178,3 +178,72 @@ fn editor_lib_undo_ring_contract() {
     .exec()
     .unwrap();
 }
+
+#[test]
+fn editor_lib_layer_ops_contract() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload(&lua, "editor_lib", impact_src("editor_lib"));
+    lua.load(
+        r##"
+        local lib = require("editor_lib")
+        local lvl = lib.new_level(6, 4, 8, "tileset.png")
+
+        -- Add: dims + zeroed tiles copied from the level, inserted BEFORE
+        -- the collision layer so collision stays last.
+        local added = lib.add_layer(lvl, "bg", "tileset.png")
+        assert(#lvl.layers == 3, "three layers now")
+        assert(lvl.layers[2] == added, "new layer sits above collision")
+        assert(lvl.layers[3].name == "collision", "collision stays last")
+        assert(#added.tiles == 24, "w*h zeroed tiles")
+        assert(added.tilesetName == "tileset.png", "tileset carried")
+        assert(added.width == 6 and added.height == 4 and added.tilesize == 8,
+          "dims copied from the level")
+
+        -- Name collisions are the caller's problem, but lookups still work.
+        assert(lib.layer_by_name(lvl, "bg") == added, "named lookup finds it")
+
+        -- Paint the new layer, then verify visibility gates nothing in the
+        -- MODEL (draws gate elsewhere): the flag round-trips.
+        lib.tile_set(added, 2, 1, 3)
+        assert(lib.layer_visible(added), "missing field reads visible")
+        lib.set_layer_visible(added, false)
+        assert(not lib.layer_visible(added), "explicit false hides")
+        lib.set_layer_visible(added, true)
+        assert(lib.layer_visible(added), "explicit true shows")
+
+        -- Reorder: move the bg layer to the front, refuse out-of-range and
+        -- no-op moves.
+        assert(lib.reorder_layer(lvl, 2, 1), "reorder works")
+        assert(lvl.layers[1] == added, "bg moved to front")
+        assert(lvl.layers[3].name == "collision", "collision still last")
+        assert(lib.reorder_layer(lvl, 1, 1) == false, "same-index refuses")
+        assert(lib.reorder_layer(lvl, 0, 2) == false, "from out of range refuses")
+        assert(lib.reorder_layer(lvl, 1, 9) == false, "to out of range refuses")
+
+        -- Remove: refusals first (collision, last layer, bad index), then a
+        -- real removal that keeps the rest intact.
+        local col_idx = 3
+        local ok, err = lib.remove_layer(lvl, col_idx)
+        assert(not ok and err:find("collision"), "collision removal refuses")
+        assert(lib.remove_layer(lvl, 99) == false, "bad index refuses")
+        assert(lib.remove_layer(lvl, 2), "bg removal works")
+        assert(#lvl.layers == 2, "back to two layers")
+        local only = { layers = { { name = "solo", width = 2, height = 2, tilesize = 8, tiles = { 0, 0, 0, 0 } } } }
+        local ok2, err2 = lib.remove_layer(only, 1)
+        assert(not ok2 and err2:find("last"), "last layer refuses")
+        assert(#only.layers == 1, "nothing removed")
+
+        -- Undo integration: a layer add commits, undo restores the level
+        -- without it (the editor's actual sequence).
+        local ring = lib.ring_new(40)
+        lib.ring_push(ring, lvl)
+        lib.add_layer(lvl, "layer3", nil)
+        lib.ring_push(ring, lvl)
+        local before = lib.ring_undo(ring)
+        assert(#before.layers == 2, "undo removes the added layer")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}
