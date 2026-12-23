@@ -41,12 +41,12 @@ the tools (console, profiler, pause menu) already are:
 | Weltmeister (Impact's editor) | The native counterpart | Status |
 | --- | --- | --- |
 | Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, brush strip | **Landed (attempt)** |
-| Multiple layers + the collision layer | layer index (tiles / collision), collision drawn as an overlay | **Landed (attempt)**; a full layer-picker UI is E2.4 |
+| Multiple layers + the collision layer | the LAYER tool: `[ ]`/buttons switch, ADD/DEL (collision protected, last-layer protected), UP/DN reorder, V / click-VIS visibility (`visible` field, editor-view-only) | **Landed (E2.4)** |
 | Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)**; the settings inspector is E2.5 |
 | Entity move/resize | grab-and-drag move | **Landed (attempt)**; resize is E2.5 (fragment editing) |
 | Level save/export (Weltmeister writes level JS) | `usagi.write_json` writes `data/level_test.json` directly (P2.14, dev-only by construction); refused targets fall back to the save slot + stdout export | **Landed** |
 | Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
-| Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) | **Landed (attempt)**; zoom is E2.4 |
+| Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) + integer zoom 1..4 (`+`/`-`/wheel, view re-clamps, `img_sspr_ex` scaled cells, tint 0 = palette-independent white) | **Landed (E2.4)** |
 | Undo/redo | CTRL+Z / CTRL+Y over the `editor_lib` cursor ring — one step per committed action (stroke, place, delete, drag, new level), 40 deep, plain-data snapshots | **Landed (E2.3)** |
 | Layer visibility toggles | TAB toggles the collision overlay | **Landed (attempt)** |
 | Grid rendering | the 8px grid overlay | **Landed (attempt)** |
@@ -99,8 +99,7 @@ level-model helpers, headless-tested in `src/core/api/tests/editor_lib.rs`):
 - **Composition**: the demo's `main.lua` loads the same JSON through
   `ig.load_level_json` — edit, save, run, no conversion step.
 
-Known gaps (honest list): single-window tileset strip (8
-brushes, the demo tileset's used ids); no entity settings form yet; the
+Known gaps (honest list): no entity settings form yet; the
 collision overlay is per-tile pink, not a separate render layer.
 
 ## The roadmap
@@ -123,8 +122,18 @@ collision overlay is per-tile pink, not a separate render layer.
   level commits. CTRL+Z / CTRL+Y. Headless contract coverage in
   `editor_lib.rs` (copy independence, floor/head, branch-over-redo,
   nested settings, cap eviction).
-- **E2.4 — layers + zoom.** A layer picker (add/reorder/visibility), a
-  taller brush strip with sheet navigation, and integer zoom.
+- **E2.4 — layers + zoom (DONE).** `editor_lib.add_layer/remove_layer/
+  reorder_layer/layer_visible/set_layer_visible` (pure, headless-tested:
+  insert-before-collision, both load-bearing refusals, visibility as an
+  editor-view flag with pre-E2.4 levels needing no migration) + the LAYER
+  tool strip (`[ ]` switch, ADD/DEL/UP/DN, click-VIS) + integer zoom 1..4
+  on `+`/`-`/wheel with re-clamping and `img_sspr_ex` scaled cells (tint 0
+  = the palette-independent white). The brush strip grew sheet navigation
+  (`,`/`.` page through a sheet-dims-aware tile count from `gfx.img_size`,
+  multi-row sampling — which also fixes the attempt's 8-brush strip
+  sampling past the demo sheet's 6 tiles). The shim loads every layer
+  (collision by name, the rest as background maps), so extra layers are
+  game-safe; visibility stays editor-view-only by design.
 - **E2.5 — the entity inspector.** The settings form per entity type;
   under the 0107 ECS, the inspector edits FRAGMENTS (the editor reads
   `ig.fragments`-style registries the game publishes), which is the piece
