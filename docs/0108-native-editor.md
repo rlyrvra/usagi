@@ -1,10 +1,11 @@
 # The Native Editor — Weltmeister, Folded Into Usagi
 
-Status: Active — Maintainers. Written: v2.5.0
+Status: Active — Maintainers. Written: v2.5.0; completed through E2.6 in
+the 3.0.0 cycle (E2.7 on trigger).
 Builds on: `0105-impactjs-shim.md` (the shim + the level format),
 `0106-impactjs-parity.md` (the porting plan; the P2 authoring story), and
-`0107-ecs-evolved.md` (the entity vocabulary the editor edits). Attempt:
-`examples/impactjs/editor.lua` + `editor_lib.lua` (run: `just example
+`0107-ecs-evolved.md` (the entity vocabulary the editor edits). The
+editor: `examples/impactjs/editor.lua` + `editor_lib.lua` (run: `just example
 impactjs/editor`).
 
 ## Contents
@@ -40,7 +41,7 @@ the tools (console, profiler, pause menu) already are:
 
 | Weltmeister (Impact's editor) | The native counterpart | Status |
 | --- | --- | --- |
-| Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, brush strip | **Landed (attempt)** |
+| Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, the sheet-paged brush strip, SHIFT+drag rectangle fill with a live outline preview | **Landed (E2.6)** |
 | Multiple layers + the collision layer | the LAYER tool: `[ ]`/buttons switch, ADD/DEL (collision protected, last-layer protected), UP/DN reorder, V / click-VIS visibility (`visible` field, editor-view-only) | **Landed (E2.4)** |
 | Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)** |
 | Entity settings form (Weltmeister's per-class fields) | the INSP tool: `editor_lib.ENTITY_FIELDS` registry (jump/accelGround/value/w-h for the demo), click-to-select, name-click reset (un-override), < > steppers; each edit commits to the ring | **Landed (E2.5)** |
@@ -49,7 +50,7 @@ the tools (console, profiler, pause menu) already are:
 | Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
 | Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) + integer zoom 1..4 (`+`/`-`/wheel, view re-clamps, `img_sspr_ex` scaled cells, tint 0 = palette-independent white) | **Landed (E2.4)** |
 | Undo/redo | CTRL+Z / CTRL+Y over the `editor_lib` cursor ring — one step per committed action (stroke, place, delete, drag, new level), 40 deep, plain-data snapshots | **Landed (E2.3)** |
-| Layer visibility toggles | TAB toggles the collision overlay | **Landed (attempt)** |
+| Layer visibility toggles | per-layer (`V` / click-VIS, the `visible` field) + TAB toggles the collision overlay, which draws as an autotile-style outline (open-edge bitmask, world edges included) | **Landed (E2.4 + E2.6)** |
 | Grid rendering | the 8px grid overlay | **Landed (attempt)** |
 
 The goal is not a byte-for-byte Weltmeister clone — it is the feature set
@@ -100,8 +101,11 @@ level-model helpers, headless-tested in `src/core/api/tests/editor_lib.rs`):
 - **Composition**: the demo's `main.lua` loads the same JSON through
   `ig.load_level_json` — edit, save, run, no conversion step.
 
-Known gaps (honest list): the
-collision overlay is per-tile pink, not a separate render layer.
+Known gaps: none open from the E2 list — the collision overlay's
+"separate render layer" gap closed as the E2.6 autotile outline (a
+bitmask draw, not a second pass). E2.7 (Slab adoption) stays on its
+trigger, which has not fired: the widget vocabulary (buttons, strips, a
+canvas, steppers) has not outgrown hand-rolling.
 
 ## The roadmap
 
@@ -148,11 +152,17 @@ collision overlay is per-tile pink, not a separate render layer.
   the spawn = the 0107 fragment translation), class prototype as the
   fallback. The demo's Player check reads the coin's value fragment — the
   editor-to-game seam runs end to end.
-- **E2.6 — ergonomics.** Map resize, autotile rules for the collision
-  layer, rectangle-fill paint tool.
+- **E2.6 — ergonomics (DONE).** `editor_lib.resize_level/fill_rect/
+  collision_edges`, pure and headless-tested: map resize (every layer,
+  overlap preserved, entities clamped per their effective size, refusals),
+  rectangle fill (any corner order, clamped, id 0 erases), and the open-edge
+  bitmask the overlay now draws (dim fill + bright lines on open edges —
+  the collision layer reads as connected shapes). The editor: SHIFT+drag
+  rect fill with a live preview, and W-/W+/H-/H+ steppers in the LAYER
+  strip, each step committed.
 - **E2.7 — Slab adoption (on trigger).** If the widget vocabulary grows
   past hand-rolling, port Slab's backend to `gfx` (pure Lua, MIT, no
-  native deps).
+  native deps). Not triggered as of the 3.0.0 bump.
 
 ## What would change our mind
 

@@ -574,6 +574,63 @@ Pass: gates green; demo playable; plans read coherently.
 
 Pass: gates green; shim compile test included in the suite.
 
+## The editor completion series — data writes + 0108 E2.2-E2.6 (patches 79-93)
+
+The Weltmeister port finished: the engine gains the dev-only data writers
+(P2.14), and the editor grows everything the 0108 roadmap listed past the
+attempt — undo/redo, the direct save, layers + zoom, the entity inspector,
+and the ergonomics trio. Numbers are the patch numbers in the export.
+
+| # | Commit | What |
+| --- | --- | --- |
+| 79 | e54db34 | feat: usagi.write_json / usagi.write_text - dev-only data writes (P2.14, E2.2) |
+| 80 | e5401b2 | test: write_json/write_text headless coverage |
+| 81 | 101772d | docs: data writes - README section, 0003 P2.14 record, changelog |
+| 82 | 4331d73 | feat: editor undo/redo + the direct save (E2.3 + E2.2 consumer) |
+| 83 | fb7f3d6 | test: undo ring contract coverage |
+| 84 | 4d141e5 | docs: 0108 E2.2/E2.3 landed |
+| 85 | 3a94725 | feat: editor layers + zoom (E2.4) |
+| 86 | 2458a16 | test: layer ops contract coverage |
+| 87 | 5177396 | docs: 0108 E2.4 landed |
+| 88 | b716e7c | feat: the entity inspector - the fragment form (E2.5) |
+| 89 | 27c717f | test: inspector fields + spawn-size fragment coverage |
+| 90 | a7541bd | docs: 0108 E2.5 landed |
+| 91 | 883905d | feat: editor ergonomics - resize, rect fill, collision autotile (E2.6) |
+| 92 | 5ae8580 | test: ergonomics contract coverage |
+| 93 | (this commit) | docs: 0104 series rows + changelog + README |
+
+Manual:
+
+Data writes (79-81):
+
+- [ ] From the console (`Ctrl+~`): `usagi.write_text("probe/write.txt", "hi")`
+      returns true and the file exists under `data/`; `usagi.read_text` reads
+      it back; a `../` path raises naming `usagi.write_json`.
+- [ ] The write triggers the data reload (log line), and a running game's
+      `State` globals survive it.
+
+Editor (82-92, run `just example impactjs/editor`):
+
+- [ ] Tools 1-6 switch by hotkey and toolbar; the strip swaps content per tool.
+- [ ] PAINT strokes commit on release: CTRL+Z rewinds a whole drag; CTRL+Y
+      re-applies; a new action after undo branches (no redo replay).
+- [ ] ENTER saves to `data/level_test.json` directly (status line); the data
+      reload fires and the session (level, ring, camera, tool) survives it.
+- [ ] LAYER: `[ ]` switch, ADD/DEL (collision refuses), UP/DN reorder,
+      V / click-VIS hides a layer's draws.
+- [ ] Zoom `+`/`-`/wheel 1..4: cell math scales, the camera re-clamps, the
+      grid and highlights stay aligned.
+- [ ] INSP: click an entity, step `jump`/`accelGround`/`value`/`w`/`h`, click
+      a name to un-override; the resized box shows in-editor.
+- [ ] SHIFT+drag rectangle-fills (yellow outline preview) and erases with
+      mouse 2; the LAYER strip's W-/W+/H-/H+ resizes with entities clamped.
+- [ ] The collision overlay draws connected outlines (open-edge lines), not
+      per-tile pink squares.
+- [ ] `just example impactjs` still boots and plays: the editor-saved level
+      (coins with a stepped `value`) scores correctly in the demo.
+
+Pass: gates green on both flavors; editor walk above.
+
 ## Android probe sweep
 
 `examples/android/main.lua` gained probe rows across the series (the
@@ -623,3 +680,8 @@ the manual checklist above, on the commit hashes listed in each section.
 | ig_shim v2.0 (ECS re-home) | 69-71 | | | |
 | Font parity (ig.Font real metrics) | 72-74 | | | |
 | Native editor attempt (0108) | 75-77 | | | |
+| Data writes (write_json/write_text) | 79-81 | | | |
+| Editor undo/redo + direct save | 82-84 | | | |
+| Editor layers + zoom | 85-87 | | | |
+| Editor entity inspector | 88-90 | | | |
+| Editor ergonomics (resize/rect/autotile) | 91-92 | | | |

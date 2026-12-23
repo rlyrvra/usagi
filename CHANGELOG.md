@@ -36,6 +36,20 @@ Features:
   web, the loveify shim) refuses loudly, so shipped builds can never write
   into themselves. The level editor's SAVE uses it to write the game demo's
   `level_test.json` directly — edit, save, run, no console paste.
+- The native level editor, completed (docs/0108, the Weltmeister port
+  finished through the E2.2-E2.6 roadmap): undo/redo (a cursor ring of
+  plain-data snapshots, one commit per stroke/place/delete/drag/layer op/
+  resize, CTRL+Z / CTRL+Y), the direct save with graceful fallback, a layer
+  picker (add/remove/reorder with the collision layer protected, per-layer
+  editor-view visibility), integer zoom 1..4 (+/-/wheel, `img_sspr_ex`
+  scaled cells), sheet navigation for multi-row tilesets, the entity
+  inspector (`editor_lib.ENTITY_FIELDS` — jump/accelGround/value/w-h for
+  the demo, settings = the fragments the spawn merges), map resize with
+  entity clamping, SHIFT+drag rectangle fill, and a collision overlay that
+  draws autotile-style connected outlines. The shim honors the inspector's
+  per-entity size at spawn and the demo scores the coin's value fragment —
+  the editor-to-game seam runs end to end. Headless model coverage on both
+  flavors.
 - `ig.Font` real bitmap metrics (docs/0106 P3, the font parity row): the
   shim loads Impact's actual font format - marker row 0, per-glyph widths
   from marker distances, height = image height - 1 - scanned via
