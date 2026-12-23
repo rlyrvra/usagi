@@ -1,14 +1,16 @@
--- editor_lib.lua (v1.1)
+-- editor_lib.lua (v1.2)
 --
 -- The pure level-model helpers behind the native editor
 -- (examples/impactjs/editor.lua, docs/0108-native-editor.md). The level
 -- shape is Weltmeister's (docs/0105): layers[{name, width, height,
--- tilesize, tilesetName?, tiles}] with 1-based tile ids (0 = empty) and
--- entities[{type, x, y (CENTER coords), settings}]. Keeping the helpers
--- pure (no gfx/input) lets the headless suite drive the model contract
--- while the editor itself runs windowed. v1.1 adds the undo primitives
--- (0108 E2.3): the level model is plain data, so a snapshot is a deep
--- copy and the ring is a plain cursor over copies.
+-- tilesize, tilesetName?, tiles, visible?}] with 1-based tile ids
+-- (0 = empty) and entities[{type, x, y (CENTER coords), settings}].
+-- Keeping the helpers pure (no gfx/input) lets the headless suite drive
+-- the model contract while the editor itself runs windowed. v1.1 added
+-- the undo primitives (0108 E2.3): the level model is plain data, so a
+-- snapshot is a deep copy and the ring is a plain cursor over copies.
+-- v1.2 adds the layer model ops (0108 E2.4): add/remove/reorder with the
+-- collision layer protected, and editor-view-only visibility.
 
 local editor_lib = {}
 
@@ -183,6 +185,82 @@ function editor_lib.ring_redo(ring)
   end
   ring.idx = ring.idx + 1
   return deep_copy(ring.items[ring.idx])
+end
+
+-- === layer model ops (0108 E2.4) ===
+
+---Adds a zeroed tile layer matching the level's dims (tilesize copied from
+---the first layer, optional tilesetName). Inserted BEFORE the collision
+---layer when one exists (newest paintable layer above the rest, collision
+---stays last), or appended; 1-based `index` overrides.
+function editor_lib.add_layer(level, name, tileset_name, index)
+  local base = level.layers[1]
+  local layer = {
+    name = name,
+    width = base.width,
+    height = base.height,
+    tilesize = base.tilesize,
+    tiles = {},
+  }
+  if tileset_name then
+    layer.tilesetName = tileset_name
+  end
+  for i = 1, base.width * base.height do
+    layer.tiles[i] = 0
+  end
+  local at = index
+  if not at then
+    at = #level.layers + 1
+    for i, l in ipairs(level.layers) do
+      if l.name == "collision" then
+        at = i
+        break
+      end
+    end
+  end
+  table.insert(level.layers, at, layer)
+  return layer
+end
+
+---Removes a layer by 1-based index. Two refusals, both load-bearing: the
+---collision layer (the game maps it by name) and the last remaining layer
+---(the editor needs one paintable layer).
+function editor_lib.remove_layer(level, index)
+  local layer = level.layers[index]
+  if not layer then
+    return false, "no layer at " .. tostring(index)
+  end
+  if layer.name == "collision" then
+    return false, "the collision layer is load-bearing"
+  end
+  if #level.layers <= 1 then
+    return false, "the last layer cannot be removed"
+  end
+  table.remove(level.layers, index)
+  return true
+end
+
+---Moves a layer from 1-based `from` to `to`; both must be in range and
+---differ. Returns true when the reorder happened.
+function editor_lib.reorder_layer(level, from, to)
+  local n = #level.layers
+  if from < 1 or from > n or to < 1 or to > n or from == to then
+    return false
+  end
+  local layer = table.remove(level.layers, from)
+  table.insert(level.layers, to, layer)
+  return true
+end
+
+---Editor-view-only visibility: the game loads every layer (the shim stays
+---format-tolerant), this gates the editor's own draws. A missing field
+---reads as visible, so pre-E2.4 levels need no migration.
+function editor_lib.layer_visible(layer)
+  return layer.visible ~= false
+end
+
+function editor_lib.set_layer_visible(layer, vis)
+  layer.visible = vis == true
 end
 
 return editor_lib
