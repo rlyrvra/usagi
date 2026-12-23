@@ -1,4 +1,4 @@
-//! session/reload.rs (v2.1)
+//! session/reload.rs (v2.2)
 //!
 //! Dev-mode asset reload, driven by `reload_watcher` events rather than mtime
 //! polling. One drain per frame; flags gate which libraries reload. A `.lua`
@@ -6,6 +6,16 @@
 //! full-VM reset). Asset libraries keep their internal `reload_if_changed`
 //! check as a safety net — notify is the gate, the library's manifest diff
 //! decides whether bytes actually changed.
+//!
+//! v2.2 — the lua/data reloads get the same discipline. The debouncer
+//! collapses every raw inotify event into one kind-less `Any` per path
+//! (reads, opens and closes included), so the engine's own access re-fired
+//! the reload forever: each reload reads `main.lua`, the read fires the
+//! watcher, the watcher reloads — a ~10/s storm on Linux, invisible-but-
+//! busy on any dev session and loud the moment a project writes `data/`
+//! from `_init`. `ReloadSnapshot` is the manifest gate: a lua/data reload
+//! only applies when a watched mtime actually changed since the last
+//! applied reload. Real edits change mtimes; the engine's reads do not.
 //!
 //! Script reloads compile before they run (v2.1): every `.lua` path the
 //! watcher reported since the last successful reload is compiled — not
@@ -34,6 +44,60 @@ use super::Session;
 use super::helpers::load_palette_from_vfs;
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::core::assets::{clear_user_modules, compile_scripts, load_script};
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+use crate::core::vfs::{for_each_data_file, for_each_lua_file};
+use std::time::SystemTime;
+
+/// The reload-relevant mtimes as of the last applied reload (v2.2). See the
+/// module header for why this exists. Captured once after `_init` (boot-time
+/// data writes are inside the initial manifest, so they cannot echo a
+/// reload) and re-captured after every applied reload; a compile-skip keeps
+/// the old manifest so the pending edits still diff as changed.
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+#[derive(Default)]
+pub(super) struct ReloadSnapshot {
+    /// Every `.lua` under the project root (dot entries skipped), keyed by
+    /// the slash-relative path — the same shape the compile gate's pending
+    /// set uses.
+    lua: std::collections::BTreeMap<String, SystemTime>,
+    /// The whole `data/` tree, keyed by the slash-relative path.
+    data: std::collections::BTreeMap<String, SystemTime>,
+}
+
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+impl ReloadSnapshot {
+    pub(super) fn capture(root: &std::path::Path) -> Self {
+        let mut snap = Self::default();
+        for_each_lua_file(root, |entry| {
+            let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) else {
+                return;
+            };
+            if let Ok(rel) = entry.path().strip_prefix(root)
+                && let Some(s) = rel.to_str()
+            {
+                snap.lua.insert(s.replace('\\', "/"), mtime);
+            }
+        });
+        let data_dir = root.join("data");
+        if data_dir.is_dir() {
+            for_each_data_file(&data_dir, |_entry, rel| {
+                let path = data_dir.join(rel);
+                if let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+                    snap.data.insert(format!("data/{rel}"), mtime);
+                }
+            });
+        }
+        snap
+    }
+
+    pub(super) fn lua_changed(&self, now: &Self) -> bool {
+        now.lua != self.lua
+    }
+
+    pub(super) fn data_changed(&self, now: &Self) -> bool {
+        now.data != self.data
+    }
+}
 
 impl Session {
     #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
@@ -41,9 +105,33 @@ impl Session {
         let Some(watcher) = self.reload_watcher.as_ref() else {
             return;
         };
-        let flags = watcher.drain();
+        let mut flags = watcher.drain();
         if !flags.any() {
             return;
+        }
+        // The manifest gate (v2.2, module header): the debouncer's events
+        // carry no kind, so the engine's own reads look like edits. Re-exec
+        // the chunk only when a watched mtime actually moved; refresh the
+        // manifest whenever the gate ran. (A compile skip below keeps the
+        // pending path set — the next save of the broken file diffs as
+        // changed again, so nothing can get stuck.)
+        if flags.lua || flags.data {
+            let Some(root) = self.vfs.watch_root() else {
+                return;
+            };
+            let now = ReloadSnapshot::capture(root);
+            if flags.lua && !self.reload_snapshot.lua_changed(&now) {
+                flags.lua = false;
+                flags.lua_paths.clear();
+            }
+            if flags.data && !self.reload_snapshot.data_changed(&now) {
+                flags.data = false;
+            }
+            if !flags.any() {
+                self.reload_snapshot = now;
+                return;
+            }
+            self.reload_snapshot = now;
         }
         if flags.lua || flags.data {
             // Accumulate the changed paths first: a syntax error keeps them

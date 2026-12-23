@@ -14,6 +14,7 @@ mod bundle_backed;
 mod fs_backed;
 mod safe_path;
 mod walk;
+pub(crate) use walk::{for_each_data_file, for_each_lua_file};
 
 pub use bundle::Bundle;
 pub use bundle_backed::BundleBacked;

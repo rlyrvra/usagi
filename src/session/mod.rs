@@ -401,6 +401,16 @@ struct Session {
     #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
     pending_lua: std::collections::BTreeSet<String>,
 
+    /// The reload-relevant mtimes as of the last applied reload. The
+    /// debouncer collapses every raw inotify event — the engine's own reads
+    /// included — into one kind-less `Any` per path, so without this manifest
+    /// a dev session reloads forever (each reload reads main.lua, the read
+    /// fires the watcher, the watcher reloads). Captured after `_init` and
+    /// re-captured after every applied reload; the gate lives in
+    /// `session/reload.rs`.
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+    reload_snapshot: reload::ReloadSnapshot,
+
     /// Verbose-mode per-frame sampler. Pushes one entry per `frame()`
     /// call and flushes a summary line once a second when
     /// `USAGI_VERBOSE=1`. Inert otherwise.

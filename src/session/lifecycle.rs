@@ -36,6 +36,8 @@
 
 use super::Session;
 use super::helpers;
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+use super::reload::ReloadSnapshot;
 #[cfg(not(target_os = "emscripten"))]
 // Filesystem watcher: desktop-only (see `reload_watcher.rs`); the web and
 // Android runtimes run immutable bundles.
@@ -500,6 +502,17 @@ impl Session {
         } else {
             None
         };
+        // The reload manifest, captured after `_init` ran — boot-time `data/`
+        // writes are inside the initial snapshot, so they cannot echo a
+        // reload (session/reload.rs v2.2, the reload-storm fix).
+        #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+        let reload_snapshot = if reload {
+            vfs.watch_root()
+                .map(ReloadSnapshot::capture)
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
 
         // Armed with the heap after `_init` ran — the first honest
         // low-water sample the session has. The frame loop ticks it every
@@ -573,6 +586,8 @@ impl Session {
             reload_watcher,
             #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
             pending_lua: std::collections::BTreeSet::new(),
+            #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+            reload_snapshot,
             diag: crate::core::diag::Sampler::new(),
             gc_guard,
             thread,

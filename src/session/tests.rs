@@ -453,3 +453,48 @@ fn stepper_reset_clears_the_accumulator() {
     assert_eq!(steps, 0, "nothing accumulated across the reset");
     assert_eq!(alpha, 0.0);
 }
+
+#[test]
+fn reload_snapshot_diffs_real_changes_not_reads() {
+    // The v2.2 reload-storm fix: the debouncer's events carry no kind, so
+    // the gate must decide "did anything actually change" from mtimes. The
+    // engine reads main.lua every frame-ish and on every reload — those
+    // reads must never diff as changed. A write, a new file, and a delete
+    // all must.
+    use super::reload::ReloadSnapshot;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.lua"), "return 1\n").unwrap();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/level.json"), "{}").unwrap();
+
+    let base = ReloadSnapshot::capture(dir.path());
+    let again = ReloadSnapshot::capture(dir.path());
+    assert!(
+        !base.lua_changed(&again) && !base.data_changed(&again),
+        "a plain re-read (re-capture) must not diff as changed"
+    );
+
+    // A real edit: rewrite main.lua and force the mtime forward so the
+    // change is visible even on coarse filesystems.
+    std::fs::write(dir.path().join("main.lua"), "return 2\n").unwrap();
+    let f = std::fs::File::options()
+        .append(true)
+        .open(dir.path().join("main.lua"))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1))
+        .unwrap();
+    drop(f);
+    let now = ReloadSnapshot::capture(dir.path());
+    assert!(base.lua_changed(&now), "an edited lua mtime must diff");
+    assert!(!base.data_changed(&now), "data untouched");
+
+    // A new data file (the probe's write_text path) diffs the data side.
+    std::fs::write(dir.path().join("data/probe_write.json"), "{}").unwrap();
+    let now = ReloadSnapshot::capture(dir.path());
+    assert!(base.data_changed(&now), "a new data file must diff");
+
+    // A delete diffs too (the manifest shrinks).
+    std::fs::remove_file(dir.path().join("data/level.json")).unwrap();
+    let now = ReloadSnapshot::capture(dir.path());
+    assert!(base.data_changed(&now), "a deleted data file must diff");
+}
