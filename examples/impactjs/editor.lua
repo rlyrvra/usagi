@@ -12,8 +12,11 @@
 --
 --   Mouse 1        paint / place / grab / select (mode-dependent)
 --   Mouse 2        erase tile (or delete an entity under MOVE/ENT)
+--   SHIFT+drag     rectangle fill with the brush (or erase, mouse 2)
 --   Arrows / WASD  pan the view
 --   1..6           PAINT / ERASE / ENT / MOVE / LAYER / INSP
+--   LAYER          ADD/DEL/UP/DN + the W-/W+/H-/H+ map-resize steppers
+--                  (overlap preserved, entities clamped, each step undoable)
 --   INSP           click an entity, then step its fragment fields in the
 --                  strip (settings merge onto the spawn: jump,
 --                  accelGround, value; w/h resize the collision box); click
@@ -171,6 +174,7 @@ function _init()
     last_paint = nil, -- suppress re-paint on the same cell in one drag
     stroke_dirty = nil, -- set when a paint/erase stroke changed the level
     drag_dirty = nil, -- set when an entity drag actually moved things
+    rect_drag = nil, -- the SHIFT+drag rectangle fill in progress (E2.6)
   }
   -- The boot/load state is the ring's floor: undo can always return here.
   lib.ring_push(State.ring, State.level)
@@ -272,6 +276,17 @@ local function cycle_brush_page(dir)
   set_status("brush page " .. (State.brush_page + 1) .. "/" .. pages)
 end
 
+local function resize_map(dw, dh)
+  local base = State.level.layers[1]
+  local ok, err = lib.resize_level(State.level, base.width + dw, base.height + dh)
+  if ok then
+    commit()
+    set_status("resized to " .. base.width .. "x" .. base.height)
+  else
+    set_status("refused: " .. tostring(err))
+  end
+end
+
 local function handle_strip(mx, my, clicked)
   -- The LAYER tool's strip: prev / name+vis / next / up / down / add / del.
   if State.mode == "layer" then
@@ -283,6 +298,10 @@ local function handle_strip(mx, my, clicked)
       { x = 126, w = 22, label = "DN" },
       { x = 150, w = 26, label = "ADD" },
       { x = 178, w = 26, label = "DEL" },
+      { x = 206, w = 20, label = "W-" },
+      { x = 227, w = 20, label = "W+" },
+      { x = 248, w = 20, label = "H-" },
+      { x = 269, w = 20, label = "H+" },
     }
     if not clicked then
       return true
@@ -302,6 +321,14 @@ local function handle_strip(mx, my, clicked)
       add_layer()
     elseif point_in(buttons[7], mx, my) then
       remove_layer()
+    elseif point_in(buttons[8], mx, my) then
+      resize_map(-4, 0)
+    elseif point_in(buttons[9], mx, my) then
+      resize_map(4, 0)
+    elseif point_in(buttons[10], mx, my) then
+      resize_map(0, -4)
+    elseif point_in(buttons[11], mx, my) then
+      resize_map(0, 4)
     end
     return true
   end
@@ -500,28 +527,46 @@ function _update(dt)
   local visible = lib.layer_visible(layer)
 
   if State.mode == "paint" and visible then
-    if input.mouse_pressed(1) or input.mouse_pressed(2) then
-      State.stroke_dirty = nil
-    end
-    if input.mouse_held(1) then
-      local key = tx .. "," .. ty
-      if State.last_paint ~= key then
-        if lib.tile_set(layer, tx, ty, State.brush) then
-          State.last_paint = key
-          State.stroke_dirty = true
+    -- SHIFT+drag = rectangle fill (0108 E2.6): press anchors the corner,
+    -- the release fills with the brush (left) or erases (right).
+    if input.key_held(input.KEY_LSHIFT) and input.mouse_pressed(1) then
+      State.rect_drag = { ax = tx, ay = ty, id = State.brush, btn = 1 }
+    elseif input.key_held(input.KEY_LSHIFT) and input.mouse_pressed(2) then
+      State.rect_drag = { ax = tx, ay = ty, id = 0, btn = 2 }
+    elseif State.rect_drag then
+      if not input.mouse_held(State.rect_drag.btn) then
+        local n = lib.fill_rect(layer, State.rect_drag.ax, State.rect_drag.ay, tx, ty,
+          State.rect_drag.id)
+        State.rect_drag = nil
+        if n > 0 then
+          commit()
+          set_status("rect fill: " .. n .. " cells")
         end
       end
     else
-      State.last_paint = nil
-    end
-    if input.mouse_held(2) and lib.tile_set(layer, tx, ty, 0) then
-      State.stroke_dirty = true
-    end
-    -- One commit per stroke (on release): undo rewinds a whole drag, not
-    -- one cell of it.
-    if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
-      State.stroke_dirty = nil
-      commit()
+      if input.mouse_pressed(1) or input.mouse_pressed(2) then
+        State.stroke_dirty = nil
+      end
+      if input.mouse_held(1) then
+        local key = tx .. "," .. ty
+        if State.last_paint ~= key then
+          if lib.tile_set(layer, tx, ty, State.brush) then
+            State.last_paint = key
+            State.stroke_dirty = true
+          end
+        end
+      else
+        State.last_paint = nil
+      end
+      if input.mouse_held(2) and lib.tile_set(layer, tx, ty, 0) then
+        State.stroke_dirty = true
+      end
+      -- One commit per stroke (on release): undo rewinds a whole drag, not
+      -- one cell of it.
+      if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
+        State.stroke_dirty = nil
+        commit()
+      end
     end
   elseif State.mode == "erase" and visible then
     if input.mouse_pressed(1) or input.mouse_pressed(2) then
@@ -648,10 +693,25 @@ local function draw_collision_overlay()
   local y1 = math.min(col.height - 1, y0 + math.ceil(usagi.GAME_H / State.zoom / TILESIZE))
   for ty = y0, y1 do
     for tx = x0, x1 do
-      if (lib.tile_get(col, tx, ty) or 0) ~= 0 then
-        gfx.rect_fill((tx * TILESIZE - State.cam.x) * State.zoom,
-          (ty * TILESIZE - State.cam.y) * State.zoom,
-          ts, ts, gfx.COLOR_PINK, 0.4)
+      -- The autotile-style outline (0108 E2.6): a dim fill plus bright
+      -- lines on the OPEN edges, so a wall block reads as one shape.
+      local edges = lib.collision_edges(col, tx, ty)
+      if edges then
+        local sx = (tx * TILESIZE - State.cam.x) * State.zoom
+        local sy = (ty * TILESIZE - State.cam.y) * State.zoom
+        gfx.rect_fill(sx, sy, ts, ts, gfx.COLOR_PINK, 0.25)
+        if math.floor(edges / 1) % 2 >= 1 then
+          gfx.line(sx, sy, sx + ts, sy, gfx.COLOR_PINK)
+        end
+        if math.floor(edges / 2) % 2 >= 1 then
+          gfx.line(sx + ts, sy, sx + ts, sy + ts, gfx.COLOR_PINK)
+        end
+        if math.floor(edges / 4) % 2 >= 1 then
+          gfx.line(sx, sy + ts, sx + ts, sy + ts, gfx.COLOR_PINK)
+        end
+        if math.floor(edges / 8) % 2 >= 1 then
+          gfx.line(sx, sy, sx, sy + ts, gfx.COLOR_PINK)
+        end
       end
     end
   end
@@ -763,6 +823,10 @@ local function draw_layer_strip()
     { x = 126, w = 22, label = "DN" },
     { x = 150, w = 26, label = "ADD" },
     { x = 178, w = 26, label = "DEL" },
+    { x = 206, w = 20, label = "W-" },
+    { x = 227, w = 20, label = "W+" },
+    { x = 248, w = 20, label = "H-" },
+    { x = 269, w = 20, label = "H+" },
   }
   local layer = State.level.layers[State.layer_idx]
   local vis = lib.layer_visible(layer)
@@ -779,7 +843,6 @@ local function draw_layer_strip()
       gfx.text(r.label, r.x + 2, STRIP_Y + 5, gfx.COLOR_WHITE)
     end
   end
-  gfx.text("[ ] layer - V vis - click VIS toggles", 208, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
 end
 
 function _draw()
@@ -798,8 +861,19 @@ function _draw()
     local tx = math.floor(wx / TILESIZE)
     local ty = math.floor(wy / TILESIZE)
     local ts = cell_size()
-    gfx.rect((tx * TILESIZE - State.cam.x) * State.zoom,
-      (ty * TILESIZE - State.cam.y) * State.zoom, ts, ts, gfx.COLOR_WHITE)
+    if State.rect_drag then
+      -- The rectangle fill's live preview: outline the pending rect.
+      local ax = math.min(State.rect_drag.ax, tx)
+      local ay = math.min(State.rect_drag.ay, ty)
+      local bx = math.max(State.rect_drag.ax, tx)
+      local by = math.max(State.rect_drag.ay, ty)
+      gfx.rect((ax * TILESIZE - State.cam.x) * State.zoom,
+        (ay * TILESIZE - State.cam.y) * State.zoom,
+        (bx - ax + 1) * ts, (by - ay + 1) * ts, gfx.COLOR_YELLOW)
+    else
+      gfx.rect((tx * TILESIZE - State.cam.x) * State.zoom,
+        (ty * TILESIZE - State.cam.y) * State.zoom, ts, ts, gfx.COLOR_WHITE)
+    end
   end
 
   -- Toolbar.
@@ -836,6 +910,6 @@ function _draw()
   gfx.text(math.floor(wx) .. "," .. math.floor(wy)
     .. (State.zoom > 1 and ("  " .. State.zoom .. "x") or ""),
     usagi.GAME_W - 48, TOOLBAR_H + 2, gfx.COLOR_LIGHT_GRAY)
-  gfx.text("[editor] 1..5 tools - +/- zoom - [ ] layer - ENTER save - CTRL+Z undo",
+  gfx.text("[editor] 1..6 tools - +/- zoom - SHIFT+drag rect - ENTER save - CTRL+Z undo",
     4, usagi.GAME_H - 10, gfx.COLOR_LIGHT_GRAY)
 end

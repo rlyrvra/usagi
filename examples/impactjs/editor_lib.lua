@@ -1,4 +1,4 @@
--- editor_lib.lua (v1.3)
+-- editor_lib.lua (v1.4)
 --
 -- The pure level-model helpers behind the native editor
 -- (examples/impactjs/editor.lua, docs/0108-native-editor.md). The level
@@ -6,13 +6,10 @@
 -- tilesize, tilesetName?, tiles, visible?}] with 1-based tile ids
 -- (0 = empty) and entities[{type, x, y (CENTER coords), settings}].
 -- Keeping the helpers pure (no gfx/input) lets the headless suite drive
--- the model contract while the editor itself runs windowed. v1.1 added
--- the undo primitives (0108 E2.3). v1.2 added the layer model ops
--- (0108 E2.4). v1.3 adds the entity inspector's field registry and the
--- pure editing steps (0108 E2.5): settings are the fragments the
--- inspector edits - they merge onto the spawned entity (ig.Entity's
--- settings contract) and ride the 0107 translation into real fragments
--- (jump/accelGround as scalars, w/h as size_x/size_y).
+-- the model contract while the editor itself runs windowed. v1.1 undo
+-- primitives (E2.3); v1.2 layer ops (E2.4); v1.3 the inspector's field
+-- registry (E2.5); v1.4 the ergonomics helpers (E2.6): map resize,
+-- rectangle fill, and the collision overlay's autotile-style edges.
 
 local editor_lib = {}
 
@@ -355,6 +352,85 @@ end
 function editor_lib.field_reset(ent, field)
   ent.settings[field.key] = nil
   return field.default
+end
+
+-- === ergonomics (0108 E2.6) ===
+
+---Resizes EVERY layer to w x h, preserving the overlap (top-left
+---anchored; cells outside the old bounds zero) and clamping entity
+---centers into the new bounds (per-entity sizes respected). Refuses
+---degenerate or huge sizes. The tilesize comes from the first layer.
+function editor_lib.resize_level(level, w, h)
+  if type(w) ~= "number" or type(h) ~= "number" or w < 1 or h < 1 or w > 256 or h > 256 then
+    return false, "size must be 1..256"
+  end
+  w, h = math.floor(w), math.floor(h)
+  local ts = (level.layers[1] and level.layers[1].tilesize) or 8
+  for _, layer in ipairs(level.layers) do
+    local old_w, old_h = layer.width, layer.height
+    local tiles = {}
+    for y = 0, h - 1 do
+      for x = 0, w - 1 do
+        local v = 0
+        if x < old_w and y < old_h then
+          v = layer.tiles[y * old_w + x + 1] or 0
+        end
+        tiles[y * w + x + 1] = v
+      end
+    end
+    layer.width = w
+    layer.height = h
+    layer.tiles = tiles
+  end
+  for _, ent in ipairs(level.entities or {}) do
+    local size = editor_lib.ENTITY_SIZES[ent.type]
+    local s = ent.settings or {}
+    local ew = s.w or (size and size.w) or ts
+    local eh = s.h or (size and size.h) or ts
+    ent.x = math.floor(math.max(ew / 2, math.min(ent.x or 0, w * ts - ew / 2)))
+    ent.y = math.floor(math.max(eh / 2, math.min(ent.y or 0, h * ts - eh / 2)))
+  end
+  return true
+end
+
+---Fills the clamped rectangle (any corner order) with `id` on a layer;
+---id 0 erases. Returns the number of cells written.
+function editor_lib.fill_rect(layer, ax, ay, bx, by, id)
+  local x0, x1 = math.min(ax, bx), math.max(ax, bx)
+  local y0, y1 = math.min(ay, by), math.max(ay, by)
+  local n = 0
+  for ty = y0, y1 do
+    for tx = x0, x1 do
+      if editor_lib.tile_set(layer, tx, ty, id) then
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
+---The open-edge bitmask for a solid collision cell (the autotile-style
+---outline the overlay draws): 1 = open north, 2 = east, 4 = south,
+---8 = west. A neighbor outside the layer counts open (the world edge
+---draws as solid boundary). nil for an empty cell.
+function editor_lib.collision_edges(layer, tx, ty)
+  if (editor_lib.tile_get(layer, tx, ty) or 0) == 0 then
+    return nil
+  end
+  local mask = 0
+  if (editor_lib.tile_get(layer, tx, ty - 1) or 0) == 0 then
+    mask = mask + 1
+  end
+  if (editor_lib.tile_get(layer, tx + 1, ty) or 0) == 0 then
+    mask = mask + 2
+  end
+  if (editor_lib.tile_get(layer, tx, ty + 1) or 0) == 0 then
+    mask = mask + 4
+  end
+  if (editor_lib.tile_get(layer, tx - 1, ty) or 0) == 0 then
+    mask = mask + 8
+  end
+  return mask
 end
 
 return editor_lib
