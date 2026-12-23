@@ -29,6 +29,7 @@ use std::rc::Rc;
 mod buffer;
 mod draw;
 mod gpu;
+mod palette;
 pub(crate) mod particles;
 mod query;
 mod rlgl;
@@ -85,6 +86,10 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // the attractor layer, stub targets degrade via catchable errors.
     particles::register(lua, gfx_tbl, ctx)?;
     swap::register(lua, gfx_tbl, ctx)?;
+    // Whole-palette theme swaps (P2.13): registry + switch closures (the
+    // GfxCtx-free headless-bindable surface) plus the session's texture
+    // re-bake hook install.
+    palette::register(lua, gfx_tbl, ctx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
     sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;

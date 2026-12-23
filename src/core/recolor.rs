@@ -22,15 +22,17 @@
 //! `WeakTexture2D` views (`no_drop`). A view is valid until tick/clear evicts
 //! its entry, which runs at frame start — never mid-draw.
 
-use crate::core::assets::{SpriteLibrary, SpriteSheet};
+use crate::core::assets::{SpriteAsset, SpriteLibrary, SpriteSheet};
 use crate::core::palette::Palette;
 use crate::core::pixels::Pixels;
 use sola_raylib::consts::TextureFilter;
 use sola_raylib::ffi;
 use sola_raylib::prelude::*;
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 /// 1-based palette slot -> 1-based palette slot.
 pub type SwapMap = BTreeMap<i32, i32>;
@@ -369,6 +371,78 @@ fn recolor_pixel(px: Color, swaps: &SwapMap, palette: &Palette) -> (u8, u8, u8, 
     }
     let c = palette.lookup(target);
     (c.r, c.g, c.b, px.a)
+}
+
+/// Whole-palette theme re-bake (P2.13 `gfx.palette_*`). Resolves every
+/// sheet/image pixel's RGB against the palette the art currently shows
+/// (`old`) and re-emits the new palette's color at the same slot — the 1:1
+/// index contract. Alpha-0 pixels and off-palette RGBs pass through; a slot
+/// past the new palette's length keeps the old RGB (shorter themes degrade
+/// instead of magenta-flooding the art). The CPU mirrors are rewritten in
+/// place and the GPU textures updated with the same bytes, so `get_spr_px`
+/// stays truthful about what will draw.
+///
+/// Runs from the palette switch hook — outside `_draw` (the Lua surface
+/// refuses there), on the main thread, with the GL context current. Empty
+/// assets are no-ops; a texture whose format `UpdateTexture` rejects (not
+/// plain R8G8B8A8) is skipped with a warn rather than failing the switch.
+pub fn apply_theme(
+    sheet: &mut SpriteSheet,
+    images: &mut SpriteLibrary,
+    old: &Palette,
+    new: &Palette,
+) {
+    if let (Some(pixels), Some(texture)) = (sheet.pixels.as_mut(), sheet.texture.as_mut()) {
+        rebake_texture(pixels, texture, old, new, "sprites.png");
+    }
+    for (name, asset) in images.assets_mut() {
+        let SpriteAsset { texture, pixels } = asset;
+        rebake_texture(pixels, texture, old, new, name);
+    }
+}
+
+/// One asset: map the CPU mirror, push the new bytes to the GPU.
+fn rebake_texture(
+    pixels: &mut Pixels,
+    texture: &mut Texture2D,
+    old: &Palette,
+    new: &Palette,
+    name: &str,
+) {
+    pixels.map_in_place(|px| {
+        if px.a == 0 {
+            return px;
+        }
+        match old.index_of(px.r, px.g, px.b) {
+            Some(slot) if (slot as usize) <= new.len() => {
+                let c = new.lookup(slot);
+                Color::new(c.r, c.g, c.b, px.a)
+            }
+            _ => px,
+        }
+    });
+    let bytes = pixels.as_rgba_bytes();
+    if let Err(e) = texture.update_texture(&bytes) {
+        crate::msg::warn!("palette re-bake: {name}: {e}; texture keeps its previous colors");
+    }
+}
+
+/// Wires the palette switch hook to this module's re-bake: every
+/// `gfx.palette_use` / `palette_reset` / registry clear re-bakes the sheet
+/// and named images old -> new, then drops the recolor cache (every cached
+/// copy was built from the old palette's RGBs — the palette.png reload rule).
+/// Installed once per gfx registration; the thread-local survives F5.
+pub fn install_theme_hook(
+    sheet: Rc<RefCell<SpriteSheet>>,
+    images: Rc<RefCell<SpriteLibrary>>,
+    recolor: Rc<RefCell<RecolorCache>>,
+) {
+    crate::core::palette::set_theme_hook(Box::new(move |old, new| {
+        let mut sheet = sheet.borrow_mut();
+        let mut images = images.borrow_mut();
+        apply_theme(&mut sheet, &mut images, old, new);
+        recolor.borrow_mut().clear();
+    }));
 }
 
 #[cfg(test)]

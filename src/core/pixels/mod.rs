@@ -42,6 +42,25 @@ impl Pixels {
         let idx = (y as usize) * (self.width as usize) + (x as usize);
         self.data.get(idx).copied()
     }
+
+    /// Replaces every pixel through `f` in place. Used by the whole-palette
+    /// theme re-bake (P2.13): one pass, no reallocation, the CPU mirror stays
+    /// in sync with what gets uploaded to the GPU.
+    pub fn map_in_place(&mut self, mut f: impl FnMut(Color) -> Color) {
+        for c in &mut self.data {
+            *c = f(*c);
+        }
+    }
+
+    /// RGBA byte stream in row-major order — the layout `UpdateTexture`
+    /// expects for an R8G8B8A8 texture. Allocates; call once per re-bake.
+    pub fn as_rgba_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.data.len() * 4);
+        for c in &self.data {
+            out.extend_from_slice(&[c.r, c.g, c.b, c.a]);
+        }
+        out
+    }
 }
 
 /// (r, g, b, 1-based palette index). All `None` on any miss path; the Lua

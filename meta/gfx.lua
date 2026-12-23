@@ -1109,3 +1109,44 @@ function gfx.sprite_shader_uniform(a, b, c) end
 ---The active sprite shader name, or nil (read-back).
 ---@return string|nil name
 function gfx.sprite_shader_active() end
+
+---Whole-palette theme swaps (P2.13). Registers (or replaces) a named
+---palette. Colors are a dense 1..n array; slot 1 gets `colors[1]`, slot 2
+---`colors[2]`, and so on. Each color is a `0xRRGGBB` integer or a
+---`"#rgb"` / `"#rrggbb"` string; alpha is always opaque. Re-defining a
+---name replaces its palette 1:1 - no rename, same slots.
+---@param name string  palette name, e.g. `"night"`
+---@param colors table  dense 1..n array of 0xRRGGBB integers or `#rrggbb` strings
+function gfx.palette_define(name, colors) end
+
+---Swaps the whole active palette to a named one (P2.13). The palette is
+---swapped 1:1 by slot index - slot numbers keep their meaning, every
+---palette-resolved color (shapes, text, tints, particles) shows the new
+---RGBs immediately, and the sprite sheet + named images re-bake to the
+---new palette so art follows the theme. Same-length palettes keep the
+---1:1 promise; a shorter palette leaves its past-end slots at their old
+---RGBs. Refused inside `_draw` (catchable) - call from `_init` or
+---`_update`. The recolor cache clears, so `*_swapped` draws rebuild
+---against the new palette.
+---@param name string  name registered with `gfx.palette_define`
+function gfx.palette_use(name) end
+
+---Back to the boot palette (Pico-8 or `palette.png`) - the palette the
+---art was authored against. Same re-bake contract as `palette_use`.
+function gfx.palette_reset() end
+
+---The active palette's name, or nil when the boot palette is showing.
+---@return string|nil name
+function gfx.palette_active() end
+
+---Every registered palette name, sorted.
+---@return string[] names
+function gfx.palette_names() end
+
+---Reads a palette back as `#rrggbb` strings, one per slot (slot 1 first).
+---With `name` nil, reads the ACTIVE palette (or the boot palette when no
+---theme is showing). The editor's picker rows and theme-debug HUDs start
+---here.
+---@param name? string  palette name, or nil for the active one
+---@return string[] colors
+function gfx.palette_colors(name) end

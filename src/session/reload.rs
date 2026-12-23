@@ -111,7 +111,9 @@ impl Session {
             if self.vfs.palette_mtime().is_some() {
                 load_palette_from_vfs(self.vfs.as_ref());
             } else {
-                crate::core::palette::set_active(crate::core::palette::Palette::pico8());
+                let pico8 = crate::core::palette::Palette::pico8();
+                crate::core::palette::set_base(pico8.clone());
+                crate::core::palette::set_active(pico8);
                 crate::msg::info!("palette.png removed, restoring default palette");
             }
             // Every cached recolored copy was built from the old palette's RGBs.

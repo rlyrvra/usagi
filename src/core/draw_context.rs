@@ -255,6 +255,13 @@ pub fn clip_force_end() {
     }
 }
 
+/// Whether the engine is inside `_draw` right now. The palette-switch API
+/// (`gfx.palette_use`) refuses mid-draw: the re-bake rewrites the asset
+/// textures the current frame is still reading, which would tear the frame.
+pub fn is_drawing() -> bool {
+    FRAME_DRAW.with(|c| c.get()).is_some()
+}
+
 /// Runs `f` with the current frame's draw handle. A Lua error (pcall-catchable)
 /// when called outside `_draw`.
 pub fn with_draw<R>(

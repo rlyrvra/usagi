@@ -102,9 +102,10 @@ impl Palette {
     }
 
     /// Canonical constructor: builds the reverse index from a color vec.
-    /// `pico8`, `from_image_bytes`, and the tests all route through here, so
-    /// the reverse-index invariant cannot drift between construction paths.
-    pub(super) fn from_colors(colors: Vec<Color>) -> Self {
+    /// `pico8`, `from_image_bytes`, the theme registry, and the tests all
+    /// route through here, so the reverse-index invariant cannot drift
+    /// between construction paths.
+    pub(crate) fn from_colors(colors: Vec<Color>) -> Self {
         let reverse = build_reverse(&colors);
         Self { colors, reverse }
     }
@@ -149,11 +150,119 @@ impl Default for Palette {
 thread_local! {
     /// raylib is single-threaded, so thread-local is effectively process-global.
     static ACTIVE: RefCell<Palette> = RefCell::new(Palette::pico8());
+    /// Named theme palettes (P2.13 `gfx.palette_define`), keyed by name.
+    /// Re-defining a name replaces its palette 1:1.
+    static THEMES: RefCell<HashMap<String, Palette>> = RefCell::new(HashMap::new());
+    /// Name of the palette installed by the last `gfx.palette_use`, or `None`
+    /// when the boot palette (Pico-8 or `palette.png`) is active.
+    static ACTIVE_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The palette the project's art was authored against: Pico-8 unless a
+    /// `palette.png` loaded at boot (or its disk reload). `palette_reset`
+    /// returns here.
+    static BASE: RefCell<Palette> = RefCell::new(Palette::pico8());
+    /// Installed by the session (core/recolor `install_theme_hook`): runs on
+    /// every active-palette switch so the sprite sheet and named images re-bake
+    /// their textures to the new palette 1:1 by slot. Headless (no window) it
+    /// stays unset and a switch is state-only.
+    static THEME_HOOK: RefCell<Option<ThemeHook>> = const { RefCell::new(None) };
 }
 
 pub fn set_active(palette: Palette) {
     ACTIVE.with(|p| *p.borrow_mut() = palette);
 }
+
+/// Pins the boot palette for `palette_reset`. Called after `palette.png`
+/// loads (and on its disk removal back to Pico-8) — see `session/helpers`.
+pub fn set_base(palette: Palette) {
+    BASE.with(|p| *p.borrow_mut() = palette);
+}
+
+pub fn base_snapshot() -> Palette {
+    BASE.with(|p| p.borrow().clone())
+}
+
+/// Registers (or replaces) a named theme palette. Caller validated the name
+/// and parsed the colors; engine state stays atomic on the error path.
+pub fn define_theme(name: &str, palette: Palette) {
+    THEMES.with(|t| {
+        t.borrow_mut().insert(name.to_owned(), palette);
+    });
+}
+
+pub fn theme(name: &str) -> Option<Palette> {
+    THEMES.with(|t| t.borrow().get(name).cloned())
+}
+
+pub fn theme_names() -> Vec<String> {
+    let mut names: Vec<String> = THEMES.with(|t| t.borrow().keys().cloned().collect());
+    names.sort();
+    names
+}
+
+pub fn active_name() -> Option<String> {
+    ACTIVE_NAME.with(|n| n.borrow().clone())
+}
+
+/// Switches the active palette to a named theme and runs the re-bake hook
+/// (old -> new, 1:1 by slot). Errors are the Lua layer's to raise; nothing
+/// mutates on the miss path. The hook only touches asset textures and the
+/// recolor cache — it never re-enters this module — so holding the
+/// `THEME_HOOK` borrow across the call is safe.
+pub fn use_theme(name: &str) -> Result<(), String> {
+    let new = theme(name).ok_or_else(|| format!("unknown palette \"{name}\""))?;
+    let old = active_snapshot();
+    set_active(new.clone());
+    ACTIVE_NAME.with(|n| *n.borrow_mut() = Some(name.to_owned()));
+    THEME_HOOK.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook(&old, &new);
+        }
+    });
+    Ok(())
+}
+
+/// Back to the boot palette (Pico-8 or `palette.png`). Same re-bake contract
+/// as `use_theme`.
+pub fn reset_theme() -> Result<(), String> {
+    let base = base_snapshot();
+    let old = active_snapshot();
+    set_active(base.clone());
+    ACTIVE_NAME.with(|n| *n.borrow_mut() = None);
+    THEME_HOOK.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook(&old, &base);
+        }
+    });
+    Ok(())
+}
+
+/// Installs the texture re-bake hook. The session does this once per
+/// registration; the closure lives on the thread-local, so it survives F5.
+pub fn set_theme_hook(hook: ThemeHook) {
+    THEME_HOOK.with(|h| *h.borrow_mut() = Some(hook));
+}
+
+/// Wipes the named-palette registry and restores the boot palette. The hook
+/// runs on the restore so art textures re-bake back to base colors — a hard
+/// reset (F5) must not leave the previous run's theme baked into the sheet
+/// while the fresh `_init` sees a default palette state.
+pub fn clear_registry() {
+    THEMES.with(|t| t.borrow_mut().clear());
+    let base = base_snapshot();
+    let old = active_snapshot();
+    set_active(base.clone());
+    ACTIVE_NAME.with(|n| *n.borrow_mut() = None);
+    THEME_HOOK.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook(&old, &base);
+        }
+    });
+}
+
+/// The texture re-bake callback: `(palette the art currently shows, palette
+/// to re-bake it to)`. Factored out of the thread-local so the complex type
+/// has one name.
+pub type ThemeHook = Box<dyn Fn(&Palette, &Palette)>;
 
 /// Clone of the active palette, so per-pixel loops (recolor cache) don't
 /// repeatedly borrow the thread-local.

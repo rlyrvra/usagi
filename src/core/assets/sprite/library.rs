@@ -155,6 +155,13 @@ impl SpriteLibrary {
         self.sprites.get(name)
     }
 
+    /// Mutable iteration over every named image — the palette theme re-bake
+    /// (core/recolor `apply_theme`) walks all assets in one pass. Field is
+    /// private so callers go through this instead of touching the map.
+    pub fn assets_mut(&mut self) -> impl Iterator<Item = (&String, &mut SpriteAsset)> {
+        self.sprites.iter_mut()
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.sprites.contains_key(name)
     }

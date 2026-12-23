@@ -35,6 +35,10 @@ impl Session {
         // Fresh run: the per-sprite shader scope clears too (loaded shaders
         // stay - they are assets, like the sprite sheet).
         self.sprite_shaders.borrow_mut().reset();
+        // Fresh run: named palettes vanish and the boot palette returns (the
+        // hook re-bakes the art textures back to base colors, so the sheet
+        // never carries the previous run's theme into the new _init).
+        crate::core::palette::clear_registry();
         crate::features::menu_items::drain_into_lua(&self.menu_items, &self.lua);
         let lua = new_lua();
         if let Err(e) = self.install_apis(&lua) {

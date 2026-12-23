@@ -66,6 +66,10 @@ pub(crate) fn load_palette_from_vfs(vfs: &dyn VirtualFs) {
     match crate::core::palette::Palette::from_image_bytes(&bytes) {
         Ok(p) => {
             let n = p.len();
+            // The base pins for `gfx.palette_reset` / registry clears: art is
+            // authored against the boot palette, so that is what a reset
+            // returns to.
+            crate::core::palette::set_base(p.clone());
             crate::core::palette::set_active(p);
             crate::msg::info!(
                 "loaded palette.png ({n} color{})",
