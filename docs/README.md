@@ -23,8 +23,8 @@ should it be relevant or referenced by other files.
 | # | Doc | Status | Read it when |
 | --- | --- | --- | --- |
 | 0001 | Workflow Standards | Active | Starting any feature or engine change |
-| 0002 | Future Features | Semi-Active | Design Plan for Upcoming Subsystems — Phases 1-3 landed v2.5.0 |
-| 0003 | Implementation Plan | Semi-Active | Engine Implementation Plans for `0002-future-features.md` — P1.1-P3.2 landed v2.5.0 |
+| 0002 | Future Features | Semi-Active | Design Plan for Upcoming Subsystems — Phases 1-3 landed v3.0.0 |
+| 0003 | Implementation Plan | Semi-Active | Engine Implementation Plans for `0002-future-features.md` — P1.1-P3.3 landed v3.0.0 |
 | 0004 | Repository Health | Active | Repository Health, Maintenance, and Scaling |
 | 0005 | Documentation Map | Semi-Active | docs/ Organization, Naming, and Lifecycle |
 | 0010 | Glossary | Active | The fork's locked terminology; add new terms here on the commit that introduces them |
@@ -32,7 +32,7 @@ should it be relevant or referenced by other files.
 | 0101 | GPU Additions | Finished | What To Add To Push The GPU (Verdicts) |
 | 0102 | WebGPU For Usagi | Finished | Feasibility, Evaluation, Phased Plan |
 | 0103 | Video Playback | Draft | Cutscenes, openings, and tutorial videos: libvlc vs the alternatives |
-| 0104 | Testing Checklists | Active | Guarding every local v2.5.0 commit: per-series gates, manual steps, sign-off log |
+| 0104 | Testing Checklists | Active | Guarding every local dev-series commit (the 3.0.0 cycle): per-series gates, manual steps, sign-off log |
 | 0105 | ImpactJS Shim | Draft | The Impact game model on the usagi surface: shim plan + attempt (examples/impactjs) |
 | 0106 | ImpactJS Parity | Draft | Porting ImpactJS's feature set: the boundary rule, feature map, staged plan |
 | 0107 | Future Features — Evolved (ECS) | Active | SUPERSEDES 0002: the engine ships evolved.lua (the `evolved` global), the OOP-to-ECS translation, the staged E0-E4 plan |

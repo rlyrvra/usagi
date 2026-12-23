@@ -1,6 +1,6 @@
 # Future Features — Design Plan for Upcoming Subsystems
 
-> **SUPERSEDED (v2.5.0) by [`0107-ecs-evolved.md`](0107-ecs-evolved.md).**
+> **SUPERSEDED (the 3.0.0 cycle) by [`0107-ecs-evolved.md`](0107-ecs-evolved.md).**
 > The engine ships an ECS (`evolved.lua`, the `evolved` global) and the
 > "ECS / entity framework — games bring their own" boundary line below is
 > overridden: shipping the ECS vocabulary is NOT prescribing lifecycles, and
@@ -144,7 +144,7 @@ simpler than Love2D because the subsystem is already wired.
 
 ## Phase 1 — Foundation wins
 
-Status: **Semi-Active** (landed v2.5.0) — every Phase 1 item shipped: the
+Status: **Semi-Active** (landed v3.0.0) — every Phase 1 item shipped: the
 auto-tick seam, `timer`, `tween`, `anim`, `spatial`, the draw queue,
 `preload`, `i18n`, `effect.transition`, and save slots, each with the full
 kit (meta stubs, shim entries, examples, probe rows, headless coverage,
@@ -428,7 +428,7 @@ Example: `examples/save_slots/` — three slots + a version-1→2 migration walk
 
 ## Phase 2 — Engine-backed ergonomics
 
-Status: **Semi-Active** (landed v2.5.0) — every Phase 2 item shipped:
+Status: **Semi-Active** (landed v3.0.0) — every Phase 2 item shipped:
 `camera` (P2.1 flagship), `audio` buses (P2.2), `input.rumble` (P2.3),
 `console` (P2.4), `physics` (P2.5), `tile` (P2.6), `nav` (P2.7), `rng`
 (P2.8), the profiler overlay (P2.9), `gfx.clip_begin/end` (P2.10),
@@ -735,7 +735,7 @@ debug view.
 
 ## Phase 3 — GPU depth
 
-Status: **Semi-Active** (landed v2.5.0) — both items shipped: `gfx.target_*`
+Status: **Semi-Active** (landed v3.0.0) — both items shipped: `gfx.target_*`
 render targets (P3.1) and the multi-pass shader chains (P3.2), plus the
 per-sprite shader scopes (P3.3) that consume them at emit time. Original
 sequencing note kept below for the record.

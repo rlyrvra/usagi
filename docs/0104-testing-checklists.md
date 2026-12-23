@@ -1,7 +1,7 @@
 # Testing Checklists — Guarding Every Local Commit
 
 Status: Active — Maintainers + Tester. Written: v2.5.0
-Purpose: every commit in the local v2.5.0 series is tested by a human before
+Purpose: every commit in the local dev series (the 3.0.0 cycle, started as v2.5.0) is tested by a human before
 it is treated as landed. Each feature section cites its contract in
 `0002-future-features.md` and its implementation record in
 `0003-implementation-plan.md`. A series is "tested" only when its sign-off

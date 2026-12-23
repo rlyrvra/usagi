@@ -151,7 +151,7 @@ GPU doc enforces).
 
 ## Phase 1 implementations
 
-All landed v2.5.0 (see the per-item "landed" marks).
+All landed v3.0.0 (see the per-item "landed" marks)..
 
 ### P1.1 `timer` — runtime/timer.lua (Pure Lua) — landed
 
@@ -437,7 +437,7 @@ flavors.
 
 ## Phase 2 implementations
 
-All landed v2.5.0 (see the per-item "landed" marks).
+All landed v3.0.0 (see the per-item "landed" marks)..
 
 ### P2.1 `camera` — engine diff (Hybrid, M–L, the flagship) — landed
 
@@ -969,7 +969,7 @@ flavors.
 
 ## Phase 3 implementations
 
-All landed v2.5.0 (see the per-item "landed" marks).
+All landed v3.0.0 (see the per-item "landed" marks)..
 
 ### P3.1 `gfx.target_*` — render targets (Engine, L) — landed
 

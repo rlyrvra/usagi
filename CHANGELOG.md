@@ -3,7 +3,13 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v2.5.0 - Unreleased
+## v3.0.0 - Unreleased
+
+The dev cycle started as v2.5.0 and lands as 3.0.0: the engine-scope
+additions — the shipped ECS (docs/0107 superseding the 0002 games-bring-
+their-own boundary), the finished native level editor (docs/0108, the
+Weltmeister feature set inside the engine), and the ImpactJS compatibility
+surface riding it — change what the engine IS, not just what it has.
 
 Features:
 - The engine ships an ECS (docs/0107, superseding the 0002 boundary):
