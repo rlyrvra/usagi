@@ -1,8 +1,9 @@
 # ImpactJS Shim — Plan and Attempt
 
-Status: Draft — Maintainers. Written: v2.5.0
+Status: Active — Maintainers. Written: v2.5.0 (v2.0 shim: the ECS re-home)
 Attempt: `examples/impactjs/` (the shim + a playable demo). Related: the
-feature-parity plan lives in `0106-impactjs-parity.md`.
+feature-parity plan lives in `0106-impactjs-parity.md`; the ECS decision
+that re-homed entity storage lives in `0107-ecs-evolved.md`.
 
 ## Contents
 
@@ -35,7 +36,7 @@ without touching that boundary.
 | `ig.Class` (extend/inject, `this.parent`) | Real port (per-method parent binding, the Impact mechanism) | pure Lua |
 | `ig.main` + `ig.System` | Boot glue: the demo's `_init/_update/_draw` drive the shim's loop | the engine frame loop |
 | `ig.Game` (entities, spawn/remove, loadLevel) | Real port over a level JSON | pure Lua |
-| `ig.Entity` (pos/vel/accel/friction/gravity, collides, types) | Real port of the integrator + tile trace | `ig.CollisionMap` (own trace) |
+| `ig.Entity` (pos/vel/accel/friction/gravity, collides, types) | Real port of the integrator + tile trace; since the v2.0 re-home, entity STATE + MEMBERSHIP live in the evolved ECS (facade over a real entity, fragment-backed pos/vel/scalars, one include query drives the update pass) | `ig.CollisionMap` (own trace) + the `evolved` global (0107) |
 | `ig.CollisionMap.trace` | Axis-separated AABB vs solid tiles | pure Lua over the level tiles |
 | `ig.BackgroundMap` | Tile blits per frame | `gfx.sspr` over a tileset image |
 | `ig.Image` | Named-image wrapper | `gfx.img` (`sprites/<name>.png`) |
@@ -45,7 +46,8 @@ without touching that boundary.
 | `ig.Sound` / `ig.Music` | Play/stop wrappers | `sfx` / `music` |
 | `ig.Timer` | Real port (Impact's time base) | pure Lua |
 | Weltmeister level JSON | Loader (entities + tile layers, 1-based tile ids) | `usagi.json` |
-| `ig.EntityPool`, plugins, Weltmeister editor | Not shimmed — see gaps | — |
+| `ig.EntityPool`, plugins | Not shimmed — see gaps | — |
+| (v2.0) entity storage | evolved entities + fragments; the facade is the OOP surface, the world is the data | the engine-shipped ECS (0107) |
 
 ## Scope of the attempt
 
@@ -78,10 +80,11 @@ exported from Weltmeister (or hand-authored) loads without a converter.
 
 ## Known gaps (honest list)
 
-- **No Weltmeister editor story.** The editor is a web app writing level
-  JSON; the shim reads the JSON but ships no editor. Authoring stays
-  hand-written JSON (the demo level documents the shape) until a parity
-  decision in `0106-impactjs-parity.md`.
+- **No Weltmeister editor YET — now building.** The editor is a web app
+  writing level JSON; the shim reads the JSON. The native in-engine editor
+  (the 0107/0108 decision) replaces this gap: level authoring moves INTO
+  Usagi (tile paint, entity placement as evolved entities, save/load of
+  the same JSON shape). See `0108-native-editor.md`.
 - **`ig.Font` is approximate.** Impact bitmap fonts have per-glyph widths
   and kerning; usagi's baked atlas is a different beast. Text renders, but
   pixel-identical layout is not promised.

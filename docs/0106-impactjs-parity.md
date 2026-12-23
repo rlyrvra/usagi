@@ -1,9 +1,12 @@
 # ImpactJS Feature Parity — Porting Plan
 
-Status: Draft — Maintainers. Written: v2.5.0
+Status: Active — Maintainers. Written: v2.5.0
 Builds on: `0105-impactjs-shim.md` (the shim attempt, which works: a
 Weltmeister-JSON level loads, the integrator + tile trace resolve, the
-entity contract runs — the demo's smoke proves the model).
+entity contract runs — the demo's smoke proves the model). Direction
+update (0107): the porting model is ECS-first — the shim's entity storage
+now runs on the engine-shipped evolved world, and the staged plan's
+editor row follows the native-editor decision (`0108-native-editor.md`).
 
 ## Contents
 
@@ -82,12 +85,15 @@ five friction points, ranked:
   exercises levels, an enemy entity, a shootable target, and the camera).
   The port's diffs list what the shim still misses; that list IS the
   P1 deliverable. No engine changes promised.
-- **P2 — the authoring story (on demand).** A minimal web tile painter
-  that writes the same Weltmeister-shaped JSON (a weekend-scale tool, not
-  a Weltmeister port): tileset picker, paint/erase, entity drop, export.
-  Trigger: a port actually blocked on level authoring.
-- **P3 — the font parity row (on demand).** Real bitmap-font loading with
-  per-glyph widths, only when a port's text layout actually matters.
+- **P2 — the authoring story (IN PROGRESS, redirected by the 0107/0108
+  decision).** Not a web tile painter: the authoring story is a NATIVE
+  in-engine editor (the Weltmeister feature set folded into Usagi — tile
+  paint/erase, tileset picker, entity placement as evolved entities,
+  level save/load in the same JSON shape). Plan + library research:
+  `0108-native-editor.md`. Attempt: `examples/impactjs/editor.lua`.
+- **P3 — the font parity row (shipped, shim-side).** Real bitmap-font
+  metrics (per-glyph widths from the marker row) live in the shim's
+  `ig.Font`: ported games keep their text layout without engine changes.
 - **NOT PLANNED:** an entity framework in engine core (the 0002 boundary
   stands), a JS interpreter, Impact's module system.
 

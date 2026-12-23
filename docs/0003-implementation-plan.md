@@ -1058,6 +1058,38 @@ Contract:
   fragment hooks (`on_set` fires for insert + override); the builder +
   named fragments + `evolved.each`.
 
+### P4.1 `ig_shim` v2.0 — the ImpactJS surface on the ECS — landed
+
+**The 0107 translation, implemented.** Files: `examples/impactjs/ig_shim.lua`
+(v2.0), `src/core/api/tests/ig_shim.rs`. The demo's `main.lua` is unchanged
+line for line — the proof the re-home kept the porting surface.
+
+Shape:
+
+- **Facade over a real evolved entity.** `make_entity_facade` spawns an
+  empty evolved entity, binds the facade (`_proto`/`_ev`/`_proxies` rawset
+  fields), writes the full scalar/axis default set from the prototype chain,
+  and the entity `__call` routes entity classes through this path (flagged
+  `_ig_is_entity` on the prototype). Non-entity classes (ig.Game) keep the
+  plain construction path.
+- **Fragment-backed state.** pos/vel/accel/maxVel/friction/size/offset/
+  last/flip read/write through per-facade CACHED proxy tables (one
+  get/set per access into the SoA world); scalars (health, gravityFactor,
+  bounciness, type, checkAgainst, collides, standing) are fragments with
+  chain defaults; booleans store as real components (standing/flip).
+- **Membership + iteration on the ECS.** `ig._query_living` is one builder
+  include over (`living`, `facade`); `ig.Game.update` executes it, calls
+  each facade's `update()` (Impact's per-instance contract), collects the
+  roster from the chunk components, runs the pairwise check/collideWith
+  over it, then the killed sweep destroys the evolved row + mirror entry.
+- **Deferred structural changes.** spawn/remove called mid-iteration
+  (the demo's respawn-from-update flow) queue on the game and flush at the
+  step end — never inside an `evolved.execute` loop (the 0107 contract).
+- **Coverage**: the headless sim proves facade/fragment round trips, the
+  integrator + trace (standing on the floor), the check/kill/sweep
+  contract, the deferred spawn join, and removeEntity's row destroy — on
+  both flavors. Window bits ride the demo run.
+
 ## Test strategy
 
 The engine already has the right seams; the plan formalizes them so every

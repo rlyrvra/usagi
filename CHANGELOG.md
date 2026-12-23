@@ -16,6 +16,16 @@ Features:
   Rust core never learns about entities. Headless coverage: the entity
   round trip, system stepping, hooks, and the builder surface. The ImpactJS
   shim's ECS re-home and the native editor (docs/0108) build on this.
+- `ig_shim` v2.0 - the ImpactJS compatibility shim re-homed on the
+  engine-shipped ECS (docs/0105 + docs/0107): every `ig.Entity` instance is
+  a facade over a real evolved entity - pos/vel/size/scalars live as
+  fragments (proxy tables keep `self.pos.x` spelling), ig.Game iterates the
+  world through one include query (facades from the chunk components), the
+  check/collideWith contract runs over the ECS-derived roster, and
+  mid-iteration spawn/remove defer to the step end. The demo's main.lua is
+  unchanged line for line - the porting surface held. Headless sim
+  coverage (facade/fragment round trips, integrator + trace, check/kill/
+  sweep, deferred spawn) on both flavors.
 - `gfx.palette_*` - whole-palette theme swaps (docs/0003 P2.13):
   `palette_define` registers a named theme (dense 1..n color array,
   0xRRGGBB integers or `#rgb`/`#rrggbb` strings), `palette_use` swaps the

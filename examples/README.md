@@ -159,7 +159,7 @@ category rule bends to the documented path).
 
 | Example | What it teaches | Key APIs | Level |
 | --- | --- | --- | --- |
-| `impactjs/` | A playable Impact-shaped game: `ig.Class` extend/parent, entity integrator + tile trace, Weltmeister-JSON level load, input bindings over the fixed action mask, camera via `camera.follow` | `ig.main`, `ig.Game`, `ig.Entity`, `ig.input.bind` | medium |
+| `impactjs/` | A playable Impact-shaped game on the ECS underlay (docs/0107): `ig.Class` extend/parent over evolved entities (fragment-backed state), entity integrator + tile trace, Weltmeister-JSON level load, input bindings over the fixed action mask, camera via `camera.follow` | `ig.main`, `ig.Game`, `ig.Entity`, `ig.input.bind` | medium |
 
 ## shims
 
