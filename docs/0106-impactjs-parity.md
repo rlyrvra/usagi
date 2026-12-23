@@ -44,7 +44,7 @@ games want the same shim code? Then it is a subsystem, not a shim detail.
 | Weltmeister level JSON | `usagi.read_json` + the shim's loader | no editor (see the staged plan P2) | Loader stays shim-side; format documented in 0105 |
 | `ig.Animation(Sheet)` | `anim` (P1.3) | Ownership model: Impact animations are per-entity objects; usagi.anim machines are named + auto-ticked | Shim port is the right shape; no change |
 | `ig.Input` bindings | the fixed 11-action mask + direct keys (a 0002 design boundary) | none — the shim's `bind`/`state`/`pad_action` bridge keeps the fixed mask fixed | Shim-only, permanently (the boundary holds) |
-| `ig.Font` | the baked atlas (`gfx.text`, `usagi.measure_text`) | per-glyph metrics + kerning | P3 (only on a real port's demand) |
+| `ig.Font` | the shim's real bitmap-font loader (marker-row metrics, exact `widthOf`, per-glyph blits) — landed, see the staged plan | kerning tables (Impact has none; spacing is uniform) | Done — shim-side (P3) |
 | `ig.Sound`/`ig.Music` | `sfx`/`music` + buses (P2.2) | none | Done — wrappers only |
 | `ig.Timer` | `timer` (P1.1) | the shim's version mirrors Impact's time base | Shim-only |
 | Camera | `camera` (P2.1 flagship) | none — the shim rides `camera.follow` through a proxy | Done — the engine's is better than Impact's plugins |
@@ -91,9 +91,12 @@ five friction points, ranked:
   paint/erase, tileset picker, entity placement as evolved entities,
   level save/load in the same JSON shape). Plan + library research:
   `0108-native-editor.md`. Attempt: `examples/impactjs/editor.lua`.
-- **P3 — the font parity row (shipped, shim-side).** Real bitmap-font
+- **P3 — the font parity row (SHIPPED, shim-side).** Real bitmap-font
   metrics (per-glyph widths from the marker row) live in the shim's
   `ig.Font`: ported games keep their text layout without engine changes.
+  The demo ships `font_default.png` (baked from Silver via
+  `scripts/gen_ig_font.py`); the metrics scan is headless-tested
+  (`ig.font_metrics`), the windowed path rides the demo run.
 - **NOT PLANNED:** an entity framework in engine core (the 0002 boundary
   stands), a JS interpreter, Impact's module system.
 

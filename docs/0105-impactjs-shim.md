@@ -42,7 +42,7 @@ without touching that boundary.
 | `ig.Image` | Named-image wrapper | `gfx.img` (`sprites/<name>.png`) |
 | `ig.AnimationSheet` + `ig.Animation` | Real port (frame sequence, time base, loop, rewind, flip) | `gfx.img_sspr` |
 | `ig.Input` (bind/state/pressed/released) | Action strings over the same names | `usagi input` (11-action mask + direct keys) |
-| `ig.Font` | Approximation: `gfx.text` (the engine's baked atlas), `widthOf` approximate | `gfx.text` |
+| `ig.Font` | Real port (marker-row metrics, exact widthOf, per-glyph `img_sspr` blits) | `gfx.get_img_px` + `gfx.img_sspr` |
 | `ig.Sound` / `ig.Music` | Play/stop wrappers | `sfx` / `music` |
 | `ig.Timer` | Real port (Impact's time base) | pure Lua |
 | Weltmeister level JSON | Loader (entities + tile layers, 1-based tile ids) | `usagi.json` |
@@ -85,9 +85,10 @@ exported from Weltmeister (or hand-authored) loads without a converter.
   (the 0107/0108 decision) replaces this gap: level authoring moves INTO
   Usagi (tile paint, entity placement as evolved entities, save/load of
   the same JSON shape). See `0108-native-editor.md`.
-- **`ig.Font` is approximate.** Impact bitmap fonts have per-glyph widths
-  and kerning; usagi's baked atlas is a different beast. Text renders, but
-  pixel-identical layout is not promised.
+- **`ig.Font` — CLOSED (was approximate).** The shim loads Impact's real
+  font format (marker row, per-glyph widths from marker distances, exact
+  `widthOf` + align); the demo ships a bake. See docs/0106 P3 and the
+  shim's `ig.font_metrics` (headless-tested).
 - **No module/preloader.** Impact's `ig.module().requires(...)` dependency
   system and `ig.Loader` have no role on usagi (the engine preloads its
   own way); ported code strips those lines. The shim accepts them as

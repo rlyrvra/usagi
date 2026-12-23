@@ -474,6 +474,14 @@ Pass: gates green; example matches.
 | --- | --- | --- |
 | 58 | 905b1e1 | feat: gfx.sprite_shader_* - per-sprite shader scopes |
 | 59 | 140a2d9 | test: sprite shader registry + api headless coverage |
+| 63 | 55141aa | feat: gfx.palette_* - whole-palette theme swaps |
+| 64 | f44d4b9 | test: palette registry + api headless coverage |
+| 66 | f1e368a | feat: evolved.lua - the engine-shipped ECS (0107) |
+| 67 | b69b714 | test: evolved.lua headless contract coverage |
+| 69 | f6f05ce | feat: ig_shim v2.0 - the ImpactJS surface on the ECS |
+| 70 | 23db3c0 | test: ig_shim compile + ECS sim headless coverage |
+| 72 | 8912c9f | feat: ig.Font real bitmap metrics - the font parity row |
+| 73 | 79c5da0 | test: ig.font_metrics scan coverage |
 
 Manual (`just example gpu/sprite_shader`):
 
@@ -527,6 +535,14 @@ were refreshed in commit 57 to point at the live series again).
 | 57 | d30c12f | docs: refresh 0104 commit hashes after the zip re-apply |
 | 58 | 905b1e1 | feat: gfx.sprite_shader_* - per-sprite shader scopes |
 | 59 | 140a2d9 | test: sprite shader registry + api headless coverage |
+| 63 | 55141aa | feat: gfx.palette_* - whole-palette theme swaps |
+| 64 | f44d4b9 | test: palette registry + api headless coverage |
+| 66 | f1e368a | feat: evolved.lua - the engine-shipped ECS (0107) |
+| 67 | b69b714 | test: evolved.lua headless contract coverage |
+| 69 | f6f05ce | feat: ig_shim v2.0 - the ImpactJS surface on the ECS |
+| 70 | 23db3c0 | test: ig_shim compile + ECS sim headless coverage |
+| 72 | 8912c9f | feat: ig.Font real bitmap metrics - the font parity row |
+| 73 | 79c5da0 | test: ig.font_metrics scan coverage |
 
 Manual:
 

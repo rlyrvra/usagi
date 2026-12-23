@@ -16,6 +16,14 @@ Features:
   Rust core never learns about entities. Headless coverage: the entity
   round trip, system stepping, hooks, and the builder surface. The ImpactJS
   shim's ECS re-home and the native editor (docs/0108) build on this.
+- `ig.Font` real bitmap metrics (docs/0106 P3, the font parity row): the
+  shim loads Impact's actual font format - marker row 0, per-glyph widths
+  from marker distances, height = image height - 1 - scanned via
+  `gfx.get_img_px`, glyphs blitted via `gfx.img_sspr`, exact
+  `widthOf`/`widthForLine` with LEFT/RIGHT/CENTER align. The demo ships
+  `font_default.png` (95 ASCII glyphs baked from Silver, generator in
+  `scripts/gen_ig_font.py`); the metrics scan is headless-tested. The
+  "approximate font" gap in docs/0105 closes.
 - `ig_shim` v2.0 - the ImpactJS compatibility shim re-homed on the
   engine-shipped ECS (docs/0105 + docs/0107): every `ig.Entity` instance is
   a facade over a real evolved entity - pos/vel/size/scalars live as
