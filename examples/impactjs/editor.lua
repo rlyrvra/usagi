@@ -10,10 +10,14 @@
 -- 0107 ECS entities are what the entity palette places, sizes read from
 -- editor_lib.ENTITY_SIZES).
 --
---   Mouse 1        paint / place / grab (mode-dependent)
+--   Mouse 1        paint / place / grab / select (mode-dependent)
 --   Mouse 2        erase tile (or delete an entity under MOVE/ENT)
 --   Arrows / WASD  pan the view
---   1..5           PAINT / ERASE / ENT / MOVE / LAYER
+--   1..6           PAINT / ERASE / ENT / MOVE / LAYER / INSP
+--   INSP           click an entity, then step its fragment fields in the
+--                  strip (settings merge onto the spawn: jump,
+--                  accelGround, value; w/h resize the collision box); click
+--                  a field's name to un-override it back to the class value
 --   ENTER          save: usagi.write_json straight into
 --                  data/level_test.json (dev targets); a refused write
 --                  falls back to the editor_level save slot + the stdout
@@ -50,9 +54,15 @@ local ZOOM_MAX = 4
 local TOOLBAR_H = 16
 local STRIP_Y = 160
 
-local MODES = { "paint", "erase", "ent", "move", "layer" }
-local MODE_LABELS =
-  { paint = "PAINT", erase = "ERASE", ent = "ENT", move = "MOVE", layer = "LAYER" }
+local MODES = { "paint", "erase", "ent", "move", "layer", "insp" }
+local MODE_LABELS = {
+  paint = "PAINT",
+  erase = "ERASE",
+  ent = "ENT",
+  move = "MOVE",
+  layer = "LAYER",
+  insp = "INSP",
+}
 
 -- Reload-safe session state: a save under data/ re-execs this chunk
 -- WITHOUT _init (the engine's reload contract) and globals survive the
@@ -154,6 +164,7 @@ function _init()
     brush_page = 0,
     ent_type = lib.ENTITY_PALETTE[1],
     dragging_ent = nil,
+    inspect_ent = nil, -- the entity the INSP form is editing (0108 E2.5)
     show_collision = true,
     status = "level loaded",
     status_t = 2,
@@ -294,6 +305,33 @@ local function handle_strip(mx, my, clicked)
     end
     return true
   end
+  -- The INSP tool's strip: the selected entity's fragment form.
+  if State.mode == "insp" then
+    local ent = State.inspect_ent
+    if clicked and ent then
+      local fields = lib.fields_for(ent.type)
+      for i, field in ipairs(fields) do
+        local r = { x = 4 + (i - 1) * 74, y = STRIP_Y + 2, w = 72, h = 12 }
+        if point_in(r, mx, my) then
+          if mx >= r.x + r.w - 24 and mx < r.x + r.w - 12 then
+            lib.field_step(ent, field, -1)
+            commit()
+            set_status(field.key .. " -")
+          elseif mx >= r.x + r.w - 12 then
+            lib.field_step(ent, field, 1)
+            commit()
+            set_status(field.key .. " +")
+          else
+            lib.field_reset(ent, field)
+            commit()
+            set_status(field.key .. " reset (class value)")
+          end
+          return true
+        end
+      end
+    end
+    return true
+  end
   if State.mode == "ent" then
     if clicked then
       for i, name in ipairs(lib.ENTITY_PALETTE) do
@@ -377,6 +415,7 @@ function _update(dt)
   if input.key_pressed(input.KEY_3) then State.mode = "ent" end
   if input.key_pressed(input.KEY_4) then State.mode = "move" end
   if input.key_pressed(input.KEY_5) then State.mode = "layer" end
+  if input.key_pressed(input.KEY_6) then State.mode = "insp" end
   if input.key_pressed(input.KEY_TAB) then
     State.show_collision = not State.show_collision
   end
@@ -421,6 +460,7 @@ function _update(dt)
     if snap then
       State.level = snap
       State.dragging_ent = nil
+      State.inspect_ent = nil -- the restored level's entities are fresh copies
       clamp_layer_idx()
       set_status("undo")
     end
@@ -430,6 +470,7 @@ function _update(dt)
     if snap then
       State.level = snap
       State.dragging_ent = nil
+      State.inspect_ent = nil
       clamp_layer_idx()
       set_status("redo")
     end
@@ -511,8 +552,23 @@ function _update(dt)
       local hit = lib.entity_at(State.level, wx, wy)
       if hit then
         lib.remove_entity(State.level, hit)
+        if State.inspect_ent == hit then
+          State.inspect_ent = nil
+        end
         commit()
         set_status("deleted " .. hit.type)
+      end
+    end
+  end
+
+  -- INSP selects; the strip form does the editing.
+  if State.mode == "insp" then
+    if clicked then
+      State.inspect_ent = lib.entity_at(State.level, wx, wy)
+      if State.inspect_ent then
+        set_status("inspecting " .. State.inspect_ent.type)
+      else
+        set_status("nothing under the cursor")
       end
     end
   end
@@ -528,6 +584,9 @@ function _update(dt)
       local hit = lib.entity_at(State.level, wx, wy)
       if hit then
         lib.remove_entity(State.level, hit)
+        if State.inspect_ent == hit then
+          State.inspect_ent = nil
+        end
         commit()
         set_status("deleted " .. hit.type)
       end
@@ -667,6 +726,34 @@ local function draw_brush_strip()
     152, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
 end
 
+---The INSP form: one box per field of the selected entity's type - name
+---(click = reset to the class value), effective value (dim when
+---inherited), and < > steppers. Without a selection, a hint.
+local function draw_insp_strip()
+  local ent = State.inspect_ent
+  if not ent then
+    gfx.text("click an entity to inspect its fragments (INSP)", 4, STRIP_Y + 5,
+      gfx.COLOR_LIGHT_GRAY)
+    return
+  end
+  local fields = lib.fields_for(ent.type)
+  if #fields == 0 then
+    gfx.text(ent.type .. " publishes no fields - extend editor_lib.ENTITY_FIELDS", 4,
+      STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
+    return
+  end
+  for i, field in ipairs(fields) do
+    local r = { x = 4 + (i - 1) * 74, y = STRIP_Y + 2, w = 72, h = 12 }
+    gfx.rect_fill(r.x, r.y, r.w, r.h, gfx.COLOR_DARK_PURPLE)
+    local v, override = lib.field_value(ent, field)
+    gfx.text(field.key, r.x + 2, r.y + 3, gfx.COLOR_LIGHT_GRAY)
+    gfx.text(tostring(v), r.x + 2, r.y + 9, override and gfx.COLOR_WHITE or gfx.COLOR_DARK_GRAY)
+    gfx.text("<", r.x + r.w - 22, r.y + 3, gfx.COLOR_WHITE)
+    gfx.text(">", r.x + r.w - 10, r.y + 3, gfx.COLOR_WHITE)
+  end
+  gfx.text("click name: reset", 4 + #fields * 74 + 4, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
+end
+
 local function draw_layer_strip()
   local buttons = {
     { x = 4, w = 14, label = "<" },
@@ -723,7 +810,7 @@ function _draw()
     gfx.text(r.label, r.x + 2, r.y + 3, active and gfx.COLOR_BLACK or gfx.COLOR_WHITE)
   end
 
-  -- Bottom strip: brush tiles / entity palette / layer picker.
+  -- Bottom strip: brush tiles / entity palette / layer picker / form.
   gfx.rect_fill(0, STRIP_Y, usagi.GAME_W, usagi.GAME_H - STRIP_Y, gfx.COLOR_DARK_BLUE)
   if State.mode == "ent" then
     for i, name in ipairs(lib.ENTITY_PALETTE) do
@@ -735,6 +822,8 @@ function _draw()
     gfx.text("click canvas: place / grab - mouse 2: delete", 130, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
   elseif State.mode == "layer" then
     draw_layer_strip()
+  elseif State.mode == "insp" then
+    draw_insp_strip()
   else
     draw_brush_strip()
   end

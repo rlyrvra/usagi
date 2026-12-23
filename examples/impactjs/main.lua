@@ -80,7 +80,9 @@ Player = ig.Entity.extend({
 
   check = function(self, other)
     if other and other.coin then
-      self.score = self.score + 1
+      -- The coin's value fragment (the editor inspector writes it in
+      -- settings; an un-inspected coin stays at the class default of 1).
+      self.score = self.score + (other.value or 1)
       other:kill()
       ig.game.on_coin()
     end

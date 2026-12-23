@@ -1,4 +1,4 @@
--- editor_lib.lua (v1.2)
+-- editor_lib.lua (v1.3)
 --
 -- The pure level-model helpers behind the native editor
 -- (examples/impactjs/editor.lua, docs/0108-native-editor.md). The level
@@ -7,19 +7,43 @@
 -- (0 = empty) and entities[{type, x, y (CENTER coords), settings}].
 -- Keeping the helpers pure (no gfx/input) lets the headless suite drive
 -- the model contract while the editor itself runs windowed. v1.1 added
--- the undo primitives (0108 E2.3): the level model is plain data, so a
--- snapshot is a deep copy and the ring is a plain cursor over copies.
--- v1.2 adds the layer model ops (0108 E2.4): add/remove/reorder with the
--- collision layer protected, and editor-view-only visibility.
+-- the undo primitives (0108 E2.3). v1.2 added the layer model ops
+-- (0108 E2.4). v1.3 adds the entity inspector's field registry and the
+-- pure editing steps (0108 E2.5): settings are the fragments the
+-- inspector edits - they merge onto the spawned entity (ig.Entity's
+-- settings contract) and ride the 0107 translation into real fragments
+-- (jump/accelGround as scalars, w/h as size_x/size_y).
 
 local editor_lib = {}
 
 editor_lib.ENTITY_SIZES = {
   Player = { w = 12, h = 14 },
-  Coin = { w = 8, h = 8 },
+  Coin = { w = 10, h = 10 }, -- the demo's Coin is 10x10 (the shim spawns it from the class)
 }
 
 editor_lib.ENTITY_PALETTE = { "Player", "Coin" }
+
+---The per-type FIELD registry: the fragments the inspector edits
+---(docs/0108 E2.5). Each field: key (the settings key written to the
+---level JSON - it merges onto the spawned entity and lands in a real
+---fragment through the 0107 translation), kind ("number" with
+---min/max/step/default, "bool", "enum" with values), and default (what
+---an unset settings key resolves to - the class's own value). A project
+---extends or replaces entries by mutating this table after require; the
+---inspector reads it per entity type at click time.
+editor_lib.ENTITY_FIELDS = {
+  Player = {
+    { key = "jump", kind = "number", min = 80, max = 400, step = 10, default = 240 },
+    { key = "accelGround", kind = "number", min = 100, max = 900, step = 20, default = 480 },
+    { key = "w", kind = "number", min = 4, max = 64, step = 2, default = 12 },
+    { key = "h", kind = "number", min = 4, max = 64, step = 2, default = 14 },
+  },
+  Coin = {
+    { key = "value", kind = "number", min = 1, max = 9, step = 1, default = 1 },
+    { key = "w", kind = "number", min = 4, max = 64, step = 2, default = 10 },
+    { key = "h", kind = "number", min = 4, max = 64, step = 2, default = 10 },
+  },
+}
 
 ---A blank level: one empty tile layer + an empty collision layer.
 function editor_lib.new_level(w, h, tilesize, tileset_name)
@@ -103,14 +127,19 @@ function editor_lib.remove_entity(level, ent)
   return false
 end
 
----The entity's AABB from center coords + the known size table.
----Returns (x0, y0, x1, y1) screen-space-agnostic, or nil for unknown types.
+---The entity's AABB from center coords. Per-entity settings w/h (the
+---resize the inspector writes) wins over the known size table; unknown
+---types without overrides return nil. Settings-free entities (levels
+---saved before the inspector) read the size table.
 function editor_lib.entity_box(ent)
   local size = editor_lib.ENTITY_SIZES[ent.type]
-  if not size then return nil end
-  local x0 = ent.x - size.w / 2
-  local y0 = ent.y - size.h / 2
-  return x0, y0, x0 + size.w, y0 + size.h
+  local s = ent.settings or {}
+  local w = s.w or (size and size.w)
+  local h = s.h or (size and size.h)
+  if not w or not h then return nil end
+  local x0 = ent.x - w / 2
+  local y0 = ent.y - h / 2
+  return x0, y0, x0 + w, y0 + h
 end
 
 ---Point-in-entity test (world coords). Returns the entity or nil.
@@ -261,6 +290,71 @@ end
 
 function editor_lib.set_layer_visible(layer, vis)
   layer.visible = vis == true
+end
+
+-- === the entity inspector (0108 E2.5) ===
+
+---The field list for a type: the registry's table, or {} for unknown
+---types (they stay selectable and movable; they just have no form).
+function editor_lib.fields_for(entity_type)
+  return editor_lib.ENTITY_FIELDS[entity_type] or {}
+end
+
+---The field's EFFECTIVE value for an entity: the explicit settings key
+---when present, else the field's default. The second return says whether
+---the value is an explicit override (the form renders inherited values
+---dimmer).
+function editor_lib.field_value(ent, field)
+  local v = ent.settings[field.key]
+  if v == nil then
+    return field.default, false
+  end
+  return v, true
+end
+
+---Steps a field by `dir` (-1 or 1): numbers clamp to [min, max], enums
+---cycle with wraparound, bools toggle (dir ignored). Commits land in the
+---editor's undo ring at the call site.
+function editor_lib.field_step(ent, field, dir)
+  local v = ent.settings[field.key]
+  if field.kind == "number" then
+    if type(v) ~= "number" then
+      v = field.default or 0
+    end
+    v = v + (field.step or 1) * (dir >= 0 and 1 or -1)
+    if field.min and v < field.min then
+      v = field.min
+    end
+    if field.max and v > field.max then
+      v = field.max
+    end
+    ent.settings[field.key] = v
+  elseif field.kind == "enum" then
+    local vals = field.values or {}
+    if #vals == 0 then
+      return nil
+    end
+    local idx = 1
+    for i, name in ipairs(vals) do
+      if v == name then
+        idx = i
+        break
+      end
+    end
+    idx = ((idx - 1 + (dir >= 0 and 1 or -1)) % #vals) + 1
+    ent.settings[field.key] = vals[idx]
+  else -- bool (and anything unspecified toggles)
+    ent.settings[field.key] = not (v == true)
+  end
+  return ent.settings[field.key]
+end
+
+---Resets one field: the explicit settings key is REMOVED (nil), so the
+---entity inherits the class's own value again - "reset" means
+---"un-override", not "write the default".
+function editor_lib.field_reset(ent, field)
+  ent.settings[field.key] = nil
+  return field.default
 end
 
 return editor_lib

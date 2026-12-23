@@ -1028,10 +1028,25 @@ ig.Game = Class.extend({
     for _, e in ipairs(level.entities or {}) do
       local cls = _G[e.type]
       if cls and type(cls) == "table" and cls.prototype then
-        local w = (cls.prototype.size and cls.prototype.size.x) or 0
-        local h = (cls.prototype.size and cls.prototype.size.y) or 0
+        local settings = e.settings or {}
+        -- The editor's inspector writes settings w/h (0108 E2.5): a
+        -- per-entity size override wins over the class prototype. Impact
+        -- merges settings verbatim onto the instance, so the editor's
+        -- keys translate into a real `size` write - the facade's size
+        -- proxy lands them in the size fragments. w/h stay in the table
+        -- (the editor's own round trip reads them back).
+        if settings.w or settings.h then
+          local proto_size = cls.prototype.size or {}
+          settings.size = {
+            x = settings.w or proto_size.x or 0,
+            y = settings.h or proto_size.y or 0,
+          }
+        end
+        local size = settings.size or cls.prototype.size or {}
+        local w = size.x or 0
+        local h = size.y or 0
         self:spawnEntity(e.type,
-          (e.x or 0) - w / 2, (e.y or 0) - h / 2, e.settings or {})
+          (e.x or 0) - w / 2, (e.y or 0) - h / 2, settings)
       else
         print("[ig_shim] level entity '" .. tostring(e.type) .. "' has no class")
       end
