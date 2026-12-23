@@ -44,10 +44,10 @@ the tools (console, profiler, pause menu) already are:
 | Multiple layers + the collision layer | layer index (tiles / collision), collision drawn as an overlay | **Landed (attempt)**; a full layer-picker UI is E2.4 |
 | Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)**; the settings inspector is E2.5 |
 | Entity move/resize | grab-and-drag move | **Landed (attempt)**; resize is E2.5 (fragment editing) |
-| Level save/export (Weltmeister writes level JS) | `usagi.save` slot + `usagi.to_json` export printed to the console | **Landed (attempt)**; the direct `usagi.write_json` path is E2.2 |
+| Level save/export (Weltmeister writes level JS) | `usagi.write_json` writes `data/level_test.json` directly (P2.14, dev-only by construction); refused targets fall back to the save slot + stdout export | **Landed** |
 | Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
 | Pan/zoom the level view | camera pan (arrows/WASD, shift = fast) | **Landed (attempt)**; zoom is E2.4 |
-| Undo/redo | — | E2.3 (the level model is plain data, so snapshots are cheap) |
+| Undo/redo | CTRL+Z / CTRL+Y over the `editor_lib` cursor ring — one step per committed action (stroke, place, delete, drag, new level), 40 deep, plain-data snapshots | **Landed (E2.3)** |
 | Layer visibility toggles | TAB toggles the collision overlay | **Landed (attempt)** |
 | Grid rendering | the 8px grid overlay | **Landed (attempt)** |
 
@@ -91,28 +91,38 @@ level-model helpers, headless-tested in `src/core/api/tests/editor_lib.rs`):
   as a pink overlay (TAB toggles).
 - **View**: camera pan with clamping, the 8px grid overlay, the mouse cell
   highlight, the world-coords readout.
-- **Persist**: ENTER (or SAVE) → `usagi.save("editor_level", level)` (the
-  engine's own slots) + the full JSON via `usagi.to_json` printed to
-  stdout, ready to paste into `data/level_test.json`. N → new blank level.
+- **Persist**: ENTER (or SAVE) → `usagi.write_json("level_test.json", level)`
+  — the exact file the demo loads (E2.2); on targets that refuse writes the
+  save falls back to `usagi.save("editor_level", level)` + the full JSON via
+  `usagi.to_json` printed to stdout. N → new blank level. CTRL+Z / CTRL+Y →
+  undo/redo over the committed-action ring (E2.3).
 - **Composition**: the demo's `main.lua` loads the same JSON through
   `ig.load_level_json` — edit, save, run, no conversion step.
 
-Known gaps (honest list): no undo yet; single-window tileset strip (8
+Known gaps (honest list): single-window tileset strip (8
 brushes, the demo tileset's used ids); no entity settings form yet; the
-collision overlay is per-tile pink, not a separate render layer; exports
-print to stdout rather than writing files (E2.2).
+collision overlay is per-tile pink, not a separate render layer.
 
 ## The roadmap
 
 - **E2.1 — the attempt (DONE, this series).** The feature set above,
   headless model coverage, 0108.
-- **E2.2 — direct file export.** `usagi.write_json(path, table)` /
-  `usagi.write_text(path, s)`: dev-only writes into the project's `data/`
-  subtree (the vfs is read-only today; the diff is a `write_data` on the
-  FS-backed backend only, erroring on web/bundle). The editor's SAVE then
-  writes `data/level_test.json` directly. The one engine diff in the plan.
-- **E2.3 — undo/redo.** Snapshot the level table per committed action
-  (plain data, cheap); the editor keeps a ring of N snapshots.
+- **E2.2 — direct file export (DONE).** `usagi.write_json(path, table)` /
+  `usagi.write_text(path, s)` landed as 0003 P2.14: `VirtualFs::write_file`
+  with a refusing default (bundles are immutable, web/Android have no
+  project dir) and the disk backend the one override — dev-only by
+  construction, not by flag. The editor's SAVE writes
+  `data/level_test.json` directly and falls back to the save-slot + stdout
+  export exactly where a write is refused. The write triggers the data
+  reload (chunk re-exec without `_init`), so the editor keeps its session
+  across its own save — `State` is a reload-safe global now.
+- **E2.3 — undo/redo (DONE).** `editor_lib.ring_new/push/undo/redo`: an
+  after-style cursor ring of plain-data deep copies, cap 40, push drops the
+  redo tail. The editor commits once per action — a paint/erase stroke
+  commits on release, entity place/delete and drags commit per action, new
+  level commits. CTRL+Z / CTRL+Y. Headless contract coverage in
+  `editor_lib.rs` (copy independence, floor/head, branch-over-redo,
+  nested settings, cap eviction).
 - **E2.4 — layers + zoom.** A layer picker (add/reorder/visibility), a
   taller brush strip with sheet navigation, and integer zoom.
 - **E2.5 — the entity inspector.** The settings form per entity type;
