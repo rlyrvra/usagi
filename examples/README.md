@@ -83,6 +83,7 @@ First hour: read top to bottom.
 | `spr/` | Sprite-sheet indexing and animation basics | `gfx.spr`, `gfx.sspr` | starter |
 | `multiple_sprites/` | Named images from `sprites/` and frame-by-frame animation | `gfx.img`, sheets | easy |
 | `swapped_and_buttons/` | Palette-swapped draws plus the BTN4-6 image family in one grid | `gfx.spr_swapped`, `gfx.img_*` | easy |
+| `palette_themes/` | Whole-palette theme swaps: day/sunset/night/matrix cycle, the sheet re-bakes on the switch | `gfx.palette_*` | easy |
 | `px.lua` | Reading pixels back: screen and sprite-sheet probes | `gfx.get_px`, `gfx.get_spr_px` | easy |
 | `anim/` | The anim subsystem: clip machines, 4-direction walker, one-shot explosion with an owner-keyed on_complete, auto vs manual ticking | `anim.new_machine`, `anim.play`, `anim.frame` | easy |
 

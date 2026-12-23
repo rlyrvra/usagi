@@ -215,6 +215,7 @@ examples:
     just example games/snake
     just example games/notetris
     just example sprites/px
+    just example sprites/palette_themes
     just example sprites/spr
     just example shims/pico8
     just example ui/dialog

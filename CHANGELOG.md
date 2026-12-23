@@ -6,6 +6,23 @@ dev-facing changes, not those related to developing the engine itself.
 ## v2.5.0 - Unreleased
 
 Features:
+- `gfx.palette_*` - whole-palette theme swaps (docs/0003 P2.13):
+  `palette_define` registers a named theme (dense 1..n color array,
+  0xRRGGBB integers or `#rgb`/`#rrggbb` strings), `palette_use` swaps the
+  ACTIVE palette 1:1 by slot index - slots keep their meaning, every
+  palette-resolved color (shapes, text tints, particles) re-points
+  immediately, and the sprite sheet + named images RE-BAKE to the new
+  palette (each pixel resolves to its slot and re-emits the new RGB there;
+  chained switches stay exact; off-palette and transparent pixels pass
+  through) so plain sprite draws follow the theme with no per-theme
+  branches. `palette_reset` returns to the boot palette (pico8 /
+  `palette.png`, pinned at boot and on its reload); `palette_active` /
+  `palette_names` / `palette_colors` read the state back (the editor
+  picker rows). Switches refuse inside `_draw` (catchable); the recolor
+  cache clears per switch; F5 wipes the registry and re-bakes to base;
+  engine UI stays engine-color-pinned. Example:
+  `examples/sprites/palette_themes` (day/sunset/night/matrix cycle with a
+  `USAGI_PALETTE_SMOKE` pixel probe).
 - ImpactJS compatibility shim (docs/0105, the attempt lives in
   `examples/impactjs/`): Impact's game model — `ig.Class` (per-class
   extend/inject closures + self-binding `parent` callables + per-instance

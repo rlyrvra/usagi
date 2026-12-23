@@ -886,6 +886,54 @@ Locked decisions:
   the music-after-the-gate pattern is documented in the example.
 - **F5 does not replay it** (session lifetime, not VM lifetime).
 
+### P2.13 `gfx.palette_*` — whole-palette theme swaps (Engine, M) — landed
+
+**The palette becomes runtime-swappable.** Files: `src/core/palette/mod.rs`
+(the registry: `THEMES`, `ACTIVE_NAME`, `BASE` pin, `THEME_HOOK`), `src/core/
+recolor.rs` (`apply_theme` re-bake + `install_theme_hook`), `src/core/pixels/
+mod.rs` (`map_in_place`, `as_rgba_bytes`), `src/core/draw_context.rs`
+(`is_drawing` probe), `src/core/api/gfx/palette/` (the closures, GfxCtx-free
+like `register_clip` so headless tests bind them), `src/core/assets/sprite/
+library.rs` (`assets_mut`), `src/session/helpers.rs` + `reload.rs` (the base
+pin follows `palette.png` load/removal), `src/session/reset.rs` (registry
+wipe on F5), `meta/gfx.lua`, `examples/sprites/palette_themes/`.
+
+Surface and contract:
+
+```lua
+gfx.palette_define(name, colors)  -- dense 1..n: slot i <- colors[i]
+                                  -- 0xRRGGBB ints or "#rgb"/"#rrggbb" strings
+gfx.palette_use(name)             -- the whole palette swaps 1:1 by slot
+gfx.palette_reset()               -- boot palette (pico8 / palette.png)
+gfx.palette_active()              -- name or nil
+gfx.palette_names()               -- sorted
+gfx.palette_colors(name?)         -- {"#rrggbb", ...} for the editor pickers
+```
+
+- **1:1 by slot, no rename** — the user contract: "once the function is
+  called the palette is swapped (but not renamed) 1:1 in its index." Slots
+  keep their meaning; a shorter theme degrades (past-end slots keep their
+  old RGBs) instead of magenta-flooding the art.
+- **The re-bake is the feature's substance.** Art pixels are RGB, not slots,
+  so a switch resolves every sheet/image pixel against the palette the art
+  currently shows and re-emits the new palette's color at the same slot —
+  chained switches A->B->C stay exact, off-palette and alpha-0 pixels pass
+  through, and the CPU mirrors re-bake with the GPU textures (UpdateTexture;
+  a format it rejects is skipped with a warn, never fails the switch). This
+  is what makes plain `spr`/`img` draws follow the theme with no per-theme
+  draw branches.
+- **Refused inside `_draw`** (catchable) — the switch rewrites textures the
+  frame is reading; `is_drawing` probes `draw_context`'s frame state.
+- **Cache discipline** — the recolor cache clears per switch (the
+  palette.png reload rule); F5 wipes the registry and re-bakes back to base
+  so a fresh `_init` starts from boot state.
+- **Engine UI untouched by design** — overlays render through
+  `engine_color` (the built-in Pico-8 table), so themes cannot break menu
+  legibility.
+- **Smoke**: the example's `USAGI_PALETTE_SMOKE` pixel probe covers the GL
+  half (screen pixel flips day -> night -> reset; the sheet re-bake changes
+  the bunny's checksum); headless tests cover the registry/parser/errors.
+
 ## Phase 3 implementations
 
 All landed v2.5.0 (see the per-item "landed" marks).

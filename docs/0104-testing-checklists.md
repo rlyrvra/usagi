@@ -403,6 +403,33 @@ Manual (`just example perf/console`, backtick toggles the console):
 
 Pass: gates green; console and overlay behave as above.
 
+### 2.10 Palette themes (P2.13)
+
+| # | Commit | What |
+| --- | --- | --- |
+| 63 | 55141aa | feat: gfx.palette_* - whole-palette theme swaps |
+| 64 | f44d4b9 | test: palette registry + api headless coverage |
+| 65 | (docs) | docs: palette themes - cheatsheet, guide, example, plan records |
+
+Manual (`just example sprites/palette_themes`):
+
+- [ ] LEFT/RIGHT cycles day -> sunset -> night -> matrix; the WHOLE scene
+      re-themes each switch: sky/ground shapes, hills, text, HUD swatches,
+      AND the sprite art (bunny/ship re-bake - no per-theme draw branches).
+- [ ] The theme name + 8-slot swatch strip in the HUD matches what is on
+      screen (palette_colors read-back).
+- [ ] BTN1 toggles the swap-composed bunny: the swap's slot remap colors
+      through the ACTIVE theme (same swaps, different RGBs per theme).
+- [ ] Smoke: `USAGI_PALETTE_SMOKE=1 just example sprites/palette_themes`
+      prints PASS lines and exits 0 (day pixel -> night pixel -> reset ->
+      art checksum changes across the switch).
+- [ ] F5 after switching: the fresh run starts on the boot palette (the
+      registry wiped, art re-baked back to base).
+- [ ] A custom `palette.png` project still boots; `palette_reset` lands on
+      ITS colors, not Pico-8.
+
+Pass: gates green on both flavors; example cycle + smoke match.
+
 ## Phase 3 — GPU depth (0002)
 
 Cite: `0002-future-features.md`, section "Phase 3 — GPU depth"
@@ -575,3 +602,4 @@ the manual checklist above, on the commit hashes listed in each section.
 | 0104 hash refresh | 57 | | | |
 | Per-sprite shaders | 58-59 | | | |
 | ImpactJS shim + plans | 60-61 | | | |
+| Palette themes | 63-65 | | | |

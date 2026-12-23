@@ -388,6 +388,12 @@ gfx.img_swapped(name, x, y, swaps, alpha?)
 gfx.img_swapped_ex(name, x, y, flip_x, flip_y, rotation, tint, alpha, swaps)
 gfx.img_sspr_swapped(name, sx, sy, sw, sh, dx, dy, swaps, alpha?)
 gfx.img_sspr_swapped_ex(name, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y, rotation, tint, alpha, swaps)
+gfx.palette_define(name, colors) -- register a theme: dense 1..n 0xRRGGBB / "#rrggbb" colors
+gfx.palette_use(name) -- swap the WHOLE palette 1:1 by slot (art re-bakes; _update-only)
+gfx.palette_reset() -- back to the boot palette (pico8 / palette.png)
+gfx.palette_active() -- active theme name, or nil
+gfx.palette_names() -- every registered theme, sorted
+gfx.palette_colors(name?) -- read a palette back as #rrggbb strings (nil = active)
 gfx.shader_set(name)
 gfx.shader_uniform(name, value)
 
@@ -2552,6 +2558,41 @@ gfx.sprite_shader_active()                       -- read-back: "wave" or nil
 - **Composes with everything landed**: draw inside targets (the scope
   survives the switch), ride the draw queue (set before flush, clear
   after), uniforms animate per frame like the post shaders.
+
+### Palette Themes
+
+The palette is the engine's color spine: every `gfx` color argument is a slot
+index resolved against the active palette, and `palette.png` sets the slots at
+boot. `gfx.palette_*` makes that spine runtime-swappable — the theme feature:
+
+```lua
+gfx.palette_define("night", { 0x0d0d1a, 0x1a1a3e, ... })  -- slot 1..n RGBs
+gfx.palette_use("night")   -- whole palette swaps 1:1 by slot
+gfx.palette_reset()        -- back to the boot palette
+gfx.palette_active()       -- "night" or nil
+gfx.palette_colors()       -- read-back: { "#0d0d1a", ... } (editor pickers)
+```
+
+- **1:1 by index, never renamed**: slot 9 is "slot 9" in every theme. A theme
+  is a dense 1..n color array (`0xRRGGBB` integers or `"#rgb"`/`"#rrggbb"`
+  strings); re-defining a name replaces it. Keep themes the same length as
+  the boot palette for a true 1:1 swap — a shorter theme leaves its past-end
+  slots at the old RGBs.
+- **Art follows the theme**: on `palette_use` the sprite sheet and every
+  named image re-bake — each pixel resolves to its palette slot and re-emits
+  the new palette's color there — so plain `gfx.spr`/`gfx.img` draws show the
+  new theme with no per-theme branches in your draw code. Off-palette pixels
+  and fully transparent pixels pass through. The CPU mirrors re-bake with the
+  textures, so `get_spr_px` stays truthful.
+- **Call it from `_init` or `_update`, never `_draw`** (catchable error):
+  the switch rewrites the textures the current frame is still reading.
+- **Composes with swaps**: `gfx.spr_swapped` remaps slots; the theme colors
+  them. The recolor cache clears per switch and rebuilds against the new
+  palette.
+- **Engine UI is pinned**: the pause menu and overlays render through the
+  built-in Pico-8 palette, so a theme cannot break menu legibility.
+- **F5 wipes the registry** and re-bakes back to base, so a fresh run starts
+  from the boot palette state.
 
 ### Shaders (Advanced)
 

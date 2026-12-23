@@ -424,8 +424,9 @@ Status: **Semi-Active** (landed v2.5.0) — every Phase 2 item shipped:
 `camera` (P2.1 flagship), `audio` buses (P2.2), `input.rumble` (P2.3),
 `console` (P2.4), `physics` (P2.5), `tile` (P2.6), `nav` (P2.7), `rng`
 (P2.8), the profiler overlay (P2.9), `gfx.clip_begin/end` (P2.10),
-`config.fixed_update` (P2.11), and the boot splash addition (P2.12). The
-per-item implementation records live in `0003-implementation-plan.md`.
+`config.fixed_update` (P2.11), the boot splash addition (P2.12), and the
+whole-palette theme swaps (P2.13). The per-item implementation records live
+in `0003-implementation-plan.md`.
 
 Each item here is its own patch series with the full gate set. One flagship
 (camera); the rest bounded. The Pure-Lua members (`tile`, `nav`) ride the
@@ -800,6 +801,17 @@ first frame; `splash = false` opts out. Config-only surface. The full
 behavior contract (what does and does not run during the gate, the skip rule,
 the palette-independence, the F5 rule) lives in README "Splash screen"; the
 implementation record is the changelog entry and `core/splash/tests.rs`.
+
+### 23. Whole-palette theme swaps (`gfx.palette_*`) — extension, landed
+
+Landed as docs/0003 P2.13: `palette_define` / `palette_use` / `palette_reset`
+/ `palette_active` / `palette_names` / `palette_colors`. The palette is the
+engine's color spine (every `gfx` color arg is a slot); themes swap it 1:1 by
+slot index at runtime — shapes/text/tints re-point immediately and the sprite
+sheet + named images re-bake so art follows the theme. Switches refuse inside
+`_draw`; the recolor cache clears per switch; F5 wipes the registry. Engine
+UI stays `engine_color`-pinned. The editor-facing read-back
+(`palette_colors`) doubles as the future native editor's picker row.
 
 ## Out of scope, with reasons
 
