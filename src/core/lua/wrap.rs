@@ -60,15 +60,21 @@ return function(raw, name, ...)
     local got_n = select("#", ...)
     for i = 1, n do
       local expected = types[i]
-      -- Short-arg check before `type()` so the error names the missing
-      -- index instead of complaining about `type()`'s own contract.
-      if i > got_n then
-        error(string.format(
-          "bad argument #%d to '%s' (%s expected, got nil)",
-          i, name, expected
-        ), 2)
-      end
+      -- `any` skips everything, INCLUDING the short-arg check: a trailing
+      -- Option arg (gfx.shader_uniform's (name, value) 2-arg form against a
+      -- 3-arity wrap) is a legal call, and mlua's Option conversion turns
+      -- the missing slot into None. Mirrors the lua55 generated chunk,
+      -- which never validates an `any` position. Flavor-parity is locked
+      -- by wrap_any_trailing_tags_accept_short_calls (guards.rs).
       if expected ~= "any" then
+        -- Short-arg check before `type()` so the error names the missing
+        -- index instead of complaining about `type()`'s own contract.
+        if i > got_n then
+          error(string.format(
+            "bad argument #%d to '%s' (%s expected, got nil)",
+            i, name, expected
+          ), 2)
+        end
         local got = type(select(i, ...))
         if got ~= expected then
           error(string.format(

@@ -1,8 +1,10 @@
-//! core/shader/tests.rs (v3.0)
+//! core/shader/tests.rs (v3.1)
 //!
 //! Headless only: shader compilation needs a GL context, so these cover key
-//! resolution and queue state, not GPU behavior. 3 tests.
+//! resolution and queue state, not GPU behavior. v3.1 adds the wrapped
+//! 2-arg uniform regression (the android-probe luajit failure).
 use super::*;
+use mlua::prelude::*;
 
 #[test]
 fn primary_then_alt_keys_pair_by_platform() {
@@ -82,4 +84,43 @@ mod chain {
         m.apply_pending_no_gl();
         assert!(!m.has_pending_pass_uniforms());
     }
+}
+
+// --- The wrapped 2-arg uniform call (the android-probe v3.0.0 regression) ---
+
+#[test]
+fn wrapped_two_arg_uniform_reaches_the_queue() {
+    // The android probe called `gfx.shader_uniform("u_time", 0.5)` and got
+    // "bad argument #3" on the luajit flavor: the shared wrap helper checked
+    // the arg count BEFORE skipping `any` tags, so the legal 2-arg form
+    // against the 3-arity ["any","any","any"] wrap died at the validator.
+    // lua55's generated chunk never validates an `any` position and passed.
+    // This drives the REAL wrapped binding (setup_api + register_shader_api)
+    // on whichever flavor cargo compiled; the wrap-shape contract is also
+    // locked from the guards side (wrap_any_trailing_tags_accept_short_calls)
+    // so neither flavor can regress the other's behavior again.
+    let lua = Lua::new();
+    crate::core::api::setup_api(&lua, false).unwrap();
+    let mgr = std::rc::Rc::new(std::cell::RefCell::new(ShaderManager::new()));
+    crate::core::api::register_shader_api(&lua, &mgr).unwrap();
+    // The 2-arg form (name, value): the exact probe call.
+    lua.load("gfx.shader_uniform('u_time', 0.5)")
+        .exec()
+        .expect("2-arg uniform must pass the validator on both flavors");
+    // The 3-arg form (pass, name, value) rides the same wrap.
+    lua.load("gfx.shader_uniform('crt', 'u_bloom', 2)")
+        .exec()
+        .expect("3-arg uniform must pass the validator on both flavors");
+    let m = mgr.borrow();
+    assert_eq!(m.pending_uniforms.len(), 1, "the 2-arg form queued once");
+    assert_eq!(m.pending_uniforms[0].0, "u_time");
+    assert!(matches!(&m.pending_uniforms[0].1, ShaderValue::Float(f) if *f == 0.5));
+    assert_eq!(
+        m.pending_pass_uniforms.len(),
+        1,
+        "the 3-arg form routed once"
+    );
+    assert_eq!(m.pending_pass_uniforms[0].0, "crt");
+    assert_eq!(m.pending_pass_uniforms[0].1, "u_bloom");
+    assert!(matches!(&m.pending_pass_uniforms[0].2, ShaderValue::Float(f) if *f == 2.0));
 }

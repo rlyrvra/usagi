@@ -131,3 +131,76 @@ fn wrap_with_any_skips_validation() {
     let result: bool = lua.load("return any_ok({1, 2, 3})").eval().unwrap();
     assert!(result);
 }
+
+#[test]
+fn wrap_any_trailing_tags_accept_short_calls() {
+    // The gfx.shader_uniform / gfx.sprite_shader_uniform shape: a 3-arity
+    // wrap whose tags are all `any` (the 3-arg (pass, name, value) form is
+    // optional), called with the 2-arg (name, value) form. The lua55
+    // generated chunk never validates an `any` position, so the short call
+    // reaches the raw closure and mlua's Option conversion fills the
+    // missing slot with None. The luajit shared helper used to check the
+    // count BEFORE skipping `any` tags and rejected exactly this call
+    // ("bad argument #3 ... got nil") — the android probe's shader rows
+    // were the first symptom (v3.0.0 regression, lua55 green / luajit
+    // red). This test locks both shapes to the same behavior: a call
+    // whose missing positions are all `any` is legal on every flavor.
+    let lua = Lua::new();
+    install_wrap_helper(&lua).unwrap();
+    let raw = lua
+        .create_function(|_, (a, b, c): (LuaValue, LuaValue, Option<LuaValue>)| {
+            // Mirror the binding: the 2-arg form must land with c == None.
+            Ok(format!(
+                "{:?}|{:?}|{:?}",
+                a.as_string().map(|s| s.to_string_lossy().to_string()),
+                b,
+                c.is_none()
+            ))
+        })
+        .unwrap();
+    let wrapped = wrap(&lua, raw, "test.uniform", &["any", "any", "any"]).unwrap();
+    lua.globals().set("uniform", wrapped).unwrap();
+    // The exact 2-arg call the probe and every game make.
+    let got: String = lua
+        .load("return uniform('u_time', 0.5)")
+        .eval()
+        .expect("a 2-arg call against a 3-any wrap must pass the validator");
+    assert!(got.contains("u_time") && got.contains("true"), "got: {got}");
+    // Even a zero-arg call passes (every position `any`): mlua turns all
+    // three slots into None/nil.
+    let got: String = lua.load("return uniform()").eval().unwrap();
+    assert!(got.contains("true"), "got: {got}");
+    // And the single-`any` clear form (gfx.shader_set(nil)) stays legal.
+    let raw1 = lua
+        .create_function(|_, v: Option<LuaString>| Ok(v.is_none()))
+        .unwrap();
+    let wrapped1 = wrap(&lua, raw1, "test.set", &["any"]).unwrap();
+    lua.globals().set("setnil", wrapped1).unwrap();
+    let got: bool = lua.load("return setnil(nil)").eval().unwrap();
+    assert!(got);
+}
+
+#[test]
+fn wrap_short_call_still_names_missing_nonany_index() {
+    // The reorder's flip side: the `any` skip must not swallow the
+    // short-arg guarantee for typed positions. A missing non-`any` arg
+    // still errors with the index named — the contract
+    // wrap_rejects_short_arg_call_at_missing_index locks from the other
+    // side (here: the missing arg sits behind an `any`).
+    let lua = Lua::new();
+    install_wrap_helper(&lua).unwrap();
+    let raw = lua
+        .create_function(|_, _a: (LuaString, f32, f32)| Ok(()))
+        .unwrap();
+    let wrapped = wrap(&lua, raw, "test.mixed", &["any", "number", "number"]).unwrap();
+    lua.globals().set("mixed", wrapped).unwrap();
+    let err = lua
+        .load("mixed('hi', 1)")
+        .exec()
+        .expect_err("missing #3 must be rejected");
+    let s = err.to_string();
+    assert!(
+        s.contains("test.mixed") && s.contains("argument #3") && s.contains("number expected"),
+        "expected the named-index short-arg rejection, got: {s}"
+    );
+}

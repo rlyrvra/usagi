@@ -87,3 +87,38 @@ fn load_then_set_errors_are_lua_catchable() {
     // Empty name at load: validation error.
     assert!(load.call::<()>("".to_string()).is_err());
 }
+
+#[test]
+fn wrapped_short_uniform_calls_reach_the_binding() {
+    // The android-probe v3.0.0 regression, sprite side: on luajit the shared
+    // wrap helper rejected the 2-arg (name, value) call against the 3-arity
+    // ["any","any","any"] wrap before the raw closure ran. The proof here is
+    // the error IDENTITY: with no active shader the binding answers with its
+    // own domain error ("no sprite shader is active"), never a wrap
+    // "bad argument #3". Same for the 3-arg by-name form without a loaded
+    // shader ("no sprite shader 'wave'").
+    let lua = Lua::new();
+    let gfx = lua.create_table().unwrap();
+    let registry: SharedSpriteShaders = Rc::new(RefCell::new(SpriteShaderRegistry::new()));
+    crate::core::api::install_wrap_helper(&lua).unwrap();
+    register_sprite_shaders(&lua, &gfx, &registry).unwrap();
+    lua.globals().set("gfx", gfx.clone()).unwrap();
+    let err = lua
+        .load("gfx.sprite_shader_uniform('u_time', 0.5)")
+        .exec()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no sprite shader is active"),
+        "expected the binding's domain error, got: {err}"
+    );
+    let err = lua
+        .load("gfx.sprite_shader_uniform('wave', 'u_time', 0.5)")
+        .exec()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no sprite shader 'wave'"),
+        "expected the binding's domain error, got: {err}"
+    );
+}
