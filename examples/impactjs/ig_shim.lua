@@ -250,28 +250,93 @@ ig.Image = Class.extend({
 
 -- === ig.Font ===
 --
--- APPROXIMATE (docs/0105 gap list): Impact bitmap fonts have per-glyph
--- metrics; usagi draws text through the baked atlas. draw() and widthOf()
--- keep their signatures; pixel-identical layout is not promised.
+-- REAL bitmap-font metrics (Phase E3 / docs/0106 P3): Impact's font format
+-- - row 0 holds marker pixels at each glyph's first column (charset order
+-- from ASCII 32), a glyph's width is the distance to the next marker, and
+-- the font height is the image height minus the marker row. init scans the
+-- marker row through gfx.get_img_px; draw crops glyphs through
+-- gfx.img_sspr. widthOf is exact, so ported text layout holds.
+-- The scan factors into ig.font_metrics (pure, headless-tested); the demo
+-- ships sprites/font_default.png (baked from the same Silver.ttf the
+-- custom_font demo uses - see scripts/gen_ig_font.py).
+
+function ig.font_metrics(image_w, image_h, row0_alpha)
+  local markers = {}
+  for x = 1, image_w do
+    if (row0_alpha[x] or 0) > 127 then
+      markers[#markers + 1] = x - 1
+    end
+  end
+  local widthMap = {}
+  local markerX = {}
+  local pen = 0
+  for i = 1, #markers do
+    markerX[i] = markers[i]
+    pen = markers[i]
+    local stop = (markers[i + 1] and (markers[i + 1] - 1)) or (image_w - 1)
+    widthMap[i] = stop - pen
+  end
+  return { widthMap = widthMap, markerX = markerX, height = image_h - 1 }
+end
 
 ig.Font = Class.extend({
   ALIGN = { LEFT = 0, RIGHT = 1, CENTER = 2 },
-  init = function(self, _path)
-    self.height = 8
+  letterspacing = 1,
+  firstChar = 32,
+  init = function(self, path)
+    self.path = path
+    self.name = tostring(path):match("([^/]+)%.[^.]+$") or tostring(path)
+    if not gfx.has_img(self.name) then
+      error("ig.Font: no image '" .. self.name
+        .. "' (drop the bake under sprites/)")
+    end
+    self.width, self.img_height = gfx.img_size(self.name)
+    local row0 = {}
+    for x = 0, self.width - 1 do
+      local r, g, b, a = gfx.get_img_px(self.name, x, 0)
+      row0[x + 1] = a or 0
+    end
+    local m = ig.font_metrics(self.width, self.img_height, row0)
+    self.widthMap = m.widthMap
+    self.markerX = m.markerX
+    self.height = m.height
+  end,
+  -- Exact advance: per-glyph widths from the bake + Impact's spacing.
+  widthForLine = function(self, text)
+    text = tostring(text or "")
+    local total = 0
+    for i = 1, #text do
+      local idx = string.byte(text, i) - self.firstChar + 1
+      total = total + (self.widthMap[idx] or 0)
+      if i > 1 then
+        total = total + self.letterspacing
+      end
+    end
+    return total
+  end,
+  widthOf = function(self, text)
+    return self:widthForLine(text)
   end,
   draw = function(self, text, x, y, align, alpha)
     text = tostring(text or "")
     x = math.floor(x or 0)
     y = math.floor(y or 0)
     if align == self.ALIGN.RIGHT then
-      x = x - self:widthOf(text)
+      x = x - self:widthForLine(text)
     elseif align == self.ALIGN.CENTER then
-      x = x - math.floor(self:widthOf(text) / 2)
+      x = x - math.floor(self:widthForLine(text) / 2)
     end
-    gfx.text(text, x, y, gfx.COLOR_WHITE, alpha or 1)
-  end,
-  widthOf = function(self, text)
-    return #tostring(text or "") * 5
+    local pen = x
+    for i = 1, #text do
+      local code = string.byte(text, i)
+      local idx = code - self.firstChar + 1
+      local w = self.widthMap[idx]
+      local mx = self.markerX[idx]
+      if code ~= 32 and w and w > 0 and mx then
+        gfx.img_sspr(self.name, mx, 1, w, self.height, pen, y, alpha or 1)
+      end
+      pen = pen + (w or 0) + self.letterspacing
+    end
   end,
 })
 

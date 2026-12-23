@@ -10,6 +10,12 @@
 --   Z / BTN1 / SPACE   -> jump (while standing)
 --   X / BTN2           -> reset the run (respawn coins)
 --
+-- The HUD text renders through ig.Font's REAL bitmap-font metrics
+-- (sprites/font_default.png - marker row + per-glyph widths, Impact's
+-- format), so ported text layout holds exactly. The bake comes from the
+-- same Silver.ttf the custom_font demo ships (Silver by Poppy Works,
+-- CC-BY-4.0); regenerate with scripts/gen_ig_font.py.
+--
 -- The point of the demo: game code reads like an Impact game (classes,
 -- entities, loadLevel, bindings) while every line under it is usagi.
 
@@ -82,7 +88,9 @@ Player = ig.Entity.extend({
 
   draw = function(self)
     self.parent()
-    gfx.text("score: " .. self.score, 4, 4, gfx.COLOR_YELLOW)
+    if ig.font then
+      ig.font:draw("score: " .. self.score, 4, 4)
+    end
   end,
 })
 
@@ -158,7 +166,9 @@ MyGame = ig.Game.extend({
   draw = function(self)
     self.parent()
     local left = self.total_coins - #self:getEntitiesByType("Coin")
-    gfx.text("coins left: " .. left, 4, 14, gfx.COLOR_WHITE)
+    if ig.font then
+      ig.font:draw("coins left: " .. left, 4, 20)
+    end
     gfx.text("[ig_shim] an Impact-shaped game on usagi", 4, 166, gfx.COLOR_LIGHT_GRAY)
   end,
 })
@@ -168,6 +178,10 @@ ig.main("#canvas", MyGame, 60, 320, 180, 1)
 
 function _init()
   ig.boot()
+  -- A real Impact bitmap font: exact widthOf, per-glyph blits. The bake
+  -- ships next to the demo (marker row + glyph rows, Impact's format).
+  ig.font = ig.Font("media/font_default.png")
+  ig.font.letterspacing = 1
   -- Impact's bindings, verbatim shape: key -> action string.
   ig.input.bind(ig.Input.KEY.LEFT_ARROW, "left")
   ig.input.bind(ig.Input.KEY.RIGHT_ARROW, "right")
