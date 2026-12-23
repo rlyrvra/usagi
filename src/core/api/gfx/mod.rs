@@ -33,6 +33,7 @@ pub(crate) mod particles;
 mod query;
 mod rlgl;
 mod shape;
+pub(crate) mod sprite_shader;
 mod swap;
 pub(crate) mod target;
 mod text;
@@ -61,6 +62,9 @@ pub(crate) struct GfxCtx<'a> {
     /// The named render-target registry (P3.1). Shared with the session,
     /// which drains creation requests with the live handle per frame.
     pub targets: &'a crate::core::api::gfx::target::SharedTargets,
+    /// The per-sprite shader pool (P3.3). Shared with the session, which
+    /// drains load requests with the live handle per frame.
+    pub sprite_shaders: &'a crate::core::api::gfx::sprite_shader::SharedSpriteShaders,
 }
 
 /// Registers the whole `gfx` surface. Each concern owns its own closures.
@@ -83,6 +87,7 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     swap::register(lua, gfx_tbl, ctx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
+    sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;
     Ok(())
 }
 

@@ -1452,6 +1452,91 @@ function gfx.target_px(name, x, y)
     math.floor(b * 255 + 0.5), math.floor(a * 255 + 0.5)
 end
 
+-- --- gfx per-sprite shaders ---
+
+-- gfx.sprite_shader_* (docs/0003 P3.3) is a REAL port on Love: the engine
+-- scopes a shader to emit-time draws (its BeginShaderMode equivalent), and
+-- love.graphics.setShader does exactly that during _draw. The scope binds
+-- at the sprite_shader_set call (or at the next _draw entry when set from
+-- _init) and releases on sprite_shader_set(nil); the shim's love.draw
+-- resets it around the engine-side overlay draws (flash/transition) the
+-- same way the engine's DrawScope drop does. Uniforms go through
+-- Shader:send (pcall-guarded, matching the permissive post-shader API).
+-- Same file conventions as the post shaders: shaders/<name>.fs (+ .vs).
+local sprite_shader_registry = {}
+local sprite_shader_scope = nil
+
+local function load_sprite_shader(name)
+  local cached = sprite_shader_registry[name]
+  if cached ~= nil then return cached or nil end
+  local path = "shaders/" .. name .. ".fs"
+  local ok, code = pcall(love.filesystem.read, path)
+  if ok and code then
+    local ok2, shader = pcall(love.graphics.newShader, code)
+    if ok2 then
+      sprite_shader_registry[name] = shader
+      return shader
+    end
+    print("[SHIM] sprite shader '" .. name .. "' failed to compile: " .. tostring(shader))
+    sprite_shader_registry[name] = false
+    return nil
+  end
+  print("[SHIM] sprite shader file not found: " .. path)
+  sprite_shader_registry[name] = false
+  return nil
+end
+
+function gfx.sprite_shader_load(name)
+  if type(name) ~= "string" or name == "" then
+    error("gfx.sprite_shader_load: name must be non-empty", 2)
+  end
+  -- Love allows eager creation; load now so set_active works same-frame.
+  load_sprite_shader(name)
+  return true
+end
+
+function gfx.sprite_shader_set(name)
+  if not name then
+    sprite_shader_scope = nil
+    love.graphics.setShader()
+    return
+  end
+  local shader = load_sprite_shader(name)
+  if not shader then
+    error("gfx.sprite_shader_set: sprite shader '" .. tostring(name)
+      .. "' failed to load (see the [SHIM] log)", 2)
+  end
+  sprite_shader_scope = shader
+  love.graphics.setShader(shader)
+end
+
+function gfx.sprite_shader_uniform(a, b, c)
+  local shader, uname, value
+  if c ~= nil then
+    shader = sprite_shader_registry[a]
+    uname, value = b, c
+  else
+    shader = sprite_shader_scope
+    uname, value = a, b
+  end
+  if not shader then
+    error("gfx.sprite_shader_uniform: no sprite shader is active (set one "
+      .. "with sprite_shader_set first, or pass the shader name)", 2)
+  end
+  if type(value) == "table" then
+    pcall(shader.send, shader, uname, unpack(value))
+  else
+    pcall(shader.send, shader, uname, value)
+  end
+end
+
+function gfx.sprite_shader_active()
+  for name, shader in pairs(sprite_shader_registry) do
+    if shader == sprite_shader_scope then return name end
+  end
+  return nil
+end
+
 -- --- gpu / compute (no-op on Love) ---
 
 -- The desktop-GL family (compute, SSBOs, the GPU batch draws and the
@@ -4730,9 +4815,20 @@ function love.draw()
   love.graphics.setCanvas(canvas)
   love.graphics.clear(0, 0, 0, 1)
 
+  -- DrawScope entry mirror: an active sprite-shader scope (P3.3) re-binds
+  -- for this frame's game draws (set from _init or a previous frame).
+  if sprite_shader_scope then
+    love.graphics.setShader(sprite_shader_scope)
+  end
+
   if type(_G._draw) == "function" then
     _G._draw(math.min(love.timer.getDelta(), 0.1))
   end
+
+  -- DrawScope drop mirror: the engine resets the sprite shader binding so
+  -- its overlay draws (flash, transition, fps) run under the default
+  -- program; the shim does the same before its own overlays below.
+  love.graphics.setShader()
 
   -- Flash overlay: drawn on the canvas after _draw so it scales
   -- nearest-neighbor with the rest of the frame. Alpha decays linearly

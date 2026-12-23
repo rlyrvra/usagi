@@ -110,6 +110,7 @@ fn install_game_apis(
     console: &std::rc::Rc<std::cell::RefCell<crate::features::console::Console>>,
     dev_flag: bool,
     targets: &crate::core::api::gfx::target::SharedTargets,
+    sprite_shaders: &crate::core::api::gfx::sprite_shader::SharedSpriteShaders,
     input_bridge: &InputBridge,
     game_id: &crate::core::persistence::game_id::GameId,
     sfx: &Rc<std::cell::RefCell<SfxLibrary<'static>>>,
@@ -152,6 +153,7 @@ fn install_game_apis(
         clock,
         res: (config.resolution.w, config.resolution.h),
         targets,
+        sprite_shaders,
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
     api::usagi::register_fullscreen_api(lua, fullscreen_state)?;
@@ -399,6 +401,11 @@ impl Session {
             crate::core::targets::TargetRegistry::new(),
         ));
         let _ = &targets;
+        // Per-sprite shaders (P3.3): the shared pool; loads defer to the
+        // frame loop the same way.
+        let sprite_shaders = Rc::new(std::cell::RefCell::new(
+            crate::core::sprite_shaders::SpriteShaderRegistry::new(),
+        ));
         // v4.4: the overlay exists on this device when the policy lists its
         // platform OR asks for touch detection. Detect-only starts dormant:
         // hidden at boot, shown permanently on the first real touch (see
@@ -449,6 +456,7 @@ impl Session {
             &console,
             dev,
             &targets,
+            &sprite_shaders,
             &input_bridge,
             &game_id,
             &sfx,
@@ -520,6 +528,7 @@ impl Session {
             console_key_code,
             sections: (0.0, 0.0),
             targets,
+            sprite_shaders,
             chain_temps: Vec::new(),
             screen_pixels,
             screen_px_used,
@@ -582,6 +591,7 @@ impl Session {
             &self.console,
             self.dev,
             &self.targets,
+            &self.sprite_shaders,
             &self.input_bridge,
             &self.game_id,
             &self.sfx,

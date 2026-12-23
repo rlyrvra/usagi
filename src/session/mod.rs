@@ -420,6 +420,10 @@ struct Session {
     /// The named render-target registry (P3.1). The owners Vec carries the
     /// unload-on-drop handles; declared before `rl` per the invariant.
     targets: std::rc::Rc<std::cell::RefCell<crate::core::targets::TargetRegistry>>,
+    /// The per-sprite shader pool (P3.3). Loaded `Shader` handles live for
+    /// the session (no unload); declared before `rl` per the invariant.
+    sprite_shaders:
+        std::rc::Rc<std::cell::RefCell<crate::core::sprite_shaders::SpriteShaderRegistry>>,
     /// The shader-chain intermediates (P3.2). GPU resources: declared
     /// before `rl`. Created lazily the first frame a chain runs; sized to
     /// the chain length.

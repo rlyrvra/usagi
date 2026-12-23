@@ -1078,3 +1078,34 @@ function gfx.target_px(name, x, y) end
 ---`gfx.shader_uniform`.
 ---@param names table|nil  array of shader names, or nil to clear
 function gfx.shader_chain(names) end
+
+---Queues a per-sprite shader load (P3.3): `shaders/<name>.fs` with the
+---`_es` platform fallback, optional `<name>.vs`. Applied next frame (the
+---same deferral as `gfx.target_new`); failures log and leave the pool
+---untouched. Pool entries live for the session.
+---@param name string  shader name under `shaders/`
+function gfx.sprite_shader_load(name) end
+
+---Binds a loaded sprite shader to everything drawn between here and
+---`gfx.sprite_shader_set(nil)` - the engine's BeginShaderMode equivalent,
+---across immediate draws, the vb fast path, shapes, and text. The scope
+---persists across frames (the frame-end drop resets the GL binding so the
+---engine overlays stay clean) and survives target switches (program state
+---is context-global); F5 clears it. Errors when the name is not loaded
+---yet (`sprite_shader_load` applies next frame).
+---@param name string|nil  shader name, or nil to end the scope
+function gfx.sprite_shader_set(name) end
+
+---Sends a uniform to the ACTIVE sprite shader, or (3-arg form) to a
+---loaded shader by name - the same additive routing as
+---`gfx.shader_uniform`. Values: a number or a 2/3/4-number table.
+---Custom shaders name their sampler `texture0` and may declare
+---`uniform mat4 mvp` (the batch sets it per flush).
+---@param a string    uniform name (or shader name in the 3-arg form)
+---@param b number|table  value (or uniform name in the 3-arg form)
+---@param c number|table|nil  value in the 3-arg form
+function gfx.sprite_shader_uniform(a, b, c) end
+
+---The active sprite shader name, or nil (read-back).
+---@return string|nil name
+function gfx.sprite_shader_active() end

@@ -32,7 +32,7 @@ pub enum ShaderValue {
 }
 
 impl ShaderValue {
-    fn apply(self, shader: &mut Shader, loc: i32) {
+    pub(crate) fn apply(self, shader: &mut Shader, loc: i32) {
         if loc < 0 {
             return;
         }
@@ -334,7 +334,13 @@ impl ShaderManager {
 }
 
 /// Returns the key that hit alongside its bytes, so reload stats the same file.
-fn read_with_fallback(vfs: &dyn VirtualFs, name: &str, ext: &str) -> Option<(String, Vec<u8>)> {
+/// Shared with the per-sprite shader registry (P3.3), which loads through the
+/// same `_es`-fallback rules but into its own session-lifetime pool.
+pub(crate) fn read_with_fallback(
+    vfs: &dyn VirtualFs,
+    name: &str,
+    ext: &str,
+) -> Option<(String, Vec<u8>)> {
     let primary = primary_key(name, ext);
     if let Some(bytes) = vfs.read_file(&primary) {
         return Some((primary, bytes));
@@ -346,7 +352,7 @@ fn read_with_fallback(vfs: &dyn VirtualFs, name: &str, ext: &str) -> Option<(Str
     None
 }
 
-fn file_mtime(vfs: &dyn VirtualFs, key: &str) -> Option<SystemTime> {
+pub(crate) fn file_mtime(vfs: &dyn VirtualFs, key: &str) -> Option<SystemTime> {
     vfs.file_mtime(key)
 }
 

@@ -50,6 +50,15 @@ thread_local! {
     /// re-binds the parent explicitly instead of relying on nesting).
     static TARGET_STACK: RefCell<Vec<ffi::RenderTexture2D>> =
         const { RefCell::new(Vec::new()) };
+    /// Per-sprite shader state (P3.3): the ACTIVE shader's `(id, locs)` while
+    /// a `gfx.sprite_shader_set` scope is live, `None` otherwise. The vb fast
+    /// path reads it per flush (its own draw binds this instead of the default
+    /// shader); immediate rlgl draws pick it up through the tracked program.
+    /// `bind`/`unbind` apply immediately when a draw scope is live; the
+    /// DrawScope entry re-binds and the drop resets to the default so the
+    /// engine's overlay draws stay clean. The STATE persists across frames
+    /// (like the camera); F5 clears it.
+    static SPRITE_SHADER: Cell<Option<SpriteShaderBinding>> = const { Cell::new(None) };
 }
 
 /// World-to-screen offset in game pixels (P2.1). Integer type is the
@@ -66,6 +75,15 @@ pub struct Camera {
 pub struct CameraStack {
     stack: Vec<Camera>,
     current: Camera,
+}
+
+/// The per-sprite shader's raw GL binding: the program id plus its uniform
+/// locations pointer (copied out of the registry's `Shader`, which outlives
+/// the binding - the pool never unloads). Copy type, Cell-friendly.
+#[derive(Clone, Copy)]
+pub(crate) struct SpriteShaderBinding {
+    pub(crate) id: u32,
+    pub(crate) locs: *mut i32,
 }
 
 impl CameraStack {
@@ -123,6 +141,9 @@ impl DrawScope {
         // module header). Identity offset = identity matrix, the historical
         // path bit-for-bit.
         cam_apply();
+        // Re-bind the per-sprite shader scope for the new frame (the drop
+        // reset it to the default so overlays stay clean).
+        sprite_shader_rebind_if_active();
         TARGET_STACK.with(|s| {
             let mut s = s.borrow_mut();
             s.clear();
@@ -149,6 +170,11 @@ impl Drop for DrawScope {
         // the frame (the guard's EndTextureMode below already restores the
         // default framebuffer - dropping the stack just resets the state).
         TARGET_STACK.with(|s| s.borrow_mut().clear());
+        // The sprite shader binding resets to the default for the same
+        // reason (flash/transition/fps draw in RT pixels under the default
+        // program), but the STATE stays - the next scope entry re-binds it,
+        // exactly like the camera.
+        sprite_shader_reset_binding();
     }
 }
 
@@ -413,4 +439,80 @@ pub fn target_end() -> Result<bool, mlua::Error> {
 /// Frame-end state reset (the DrawScope drop calls this).
 pub fn targets_frame_reset() {
     TARGET_STACK.with(|s| s.borrow_mut().clear());
+}
+
+// ---------------------------------------------------------------------------
+// Per-sprite shader (P3.3)
+//
+// `gfx.sprite_shader_set` scopes a loaded named shader to emit-time draws -
+// the engine's BeginShaderMode/EndShaderMode equivalent. The registry (session
+// side) owns the Shader handles; this module holds the raw `(id, locs)`
+// binding in a thread-local so the vb fast path and the immediate draws share
+// one fact. BeginShaderMode/EndShaderMode are literally rlSetShader calls in
+// raylib (rcore.c), and rlSetShader flushes the pending batch when the program
+// changes - so consecutive same-shader draws stay batched and the switch point
+// is the only flush. The binding behaves like the camera: applied at DrawScope
+// entry, reset at drop (overlays draw under the default), state persists across
+// frames, F5 clears.
+// ---------------------------------------------------------------------------
+
+unsafe extern "C" {
+    fn rlSetShader(id: u32, locs: *mut i32);
+    fn rlGetShaderIdDefault() -> u32;
+    fn rlGetShaderLocsDefault() -> *mut i32;
+}
+
+fn sprite_shader_apply(b: SpriteShaderBinding) {
+    unsafe { rlSetShader(b.id, b.locs) };
+}
+
+fn sprite_shader_apply_default() {
+    unsafe { rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault()) };
+}
+
+/// `gfx.sprite_shader_set(name)` entry: stores the binding and applies it now
+/// when a draw scope is live (outside `_draw` it takes effect at the next
+/// scope entry). Batch flushes on the program change - that is the scope's
+/// only batching cost.
+pub fn sprite_shader_bind(id: u32, locs: *mut i32) {
+    let b = SpriteShaderBinding { id, locs };
+    SPRITE_SHADER.with(|c| c.set(Some(b)));
+    if FRAME_DRAW.with(|c| c.get()).is_some() {
+        sprite_shader_apply(b);
+    }
+}
+
+/// `gfx.sprite_shader_set(nil)` / F5 reset entry: clears the binding and
+/// restores the default program when a draw scope is live. Always safe to
+/// call (nil-safe cleanup semantics).
+pub fn sprite_shader_unbind() {
+    SPRITE_SHADER.with(|c| c.set(None));
+    if FRAME_DRAW.with(|c| c.get()).is_some() {
+        sprite_shader_apply_default();
+    }
+}
+
+/// DrawScope entry hook: re-binds the active scope for the new frame.
+fn sprite_shader_rebind_if_active() {
+    SPRITE_SHADER.with(|c| {
+        if let Some(b) = c.get() {
+            sprite_shader_apply(b);
+        }
+    });
+}
+
+/// DrawScope drop hook: back to the default program so the engine's overlay
+/// draws (flash, transition, fps) stay clean. The stored state survives.
+fn sprite_shader_reset_binding() {
+    SPRITE_SHADER.with(|c| {
+        if c.get().is_some() {
+            sprite_shader_apply_default();
+        }
+    });
+}
+
+/// The live binding for the vb fast path's flush (and any other site that
+/// draws through its own program): `Some` while the scope is active.
+pub(crate) fn sprite_shader_current() -> Option<SpriteShaderBinding> {
+    SPRITE_SHADER.with(|c| c.get())
 }

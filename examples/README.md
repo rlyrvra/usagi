@@ -119,6 +119,7 @@ First hour: read top to bottom.
 | Example | What it teaches | Key APIs | Level |
 | --- | --- | --- | --- |
 | `render_target/` | Named render targets: minimap + portal pair drawn into offscreen buffers, blitted at any size, linear vs point A/B, clip + target composition | `gfx.target_new`, `gfx.target_begin`, `gfx.target_draw` | medium |
+| `sprite_shader/` | Per-sprite shaders: a wave scope on the right column while the left stands still (the A/B IS the lesson), strength uniform cycling, and a constant-color smoke probe that proves the quad went through the custom program | `gfx.sprite_shader_load`, `gfx.sprite_shader_set`, `gfx.sprite_shader_uniform` | medium |
 | `dandelion.lua` | GPU particle system authored through the dandelion library | `gfx.gpu_part_*` | advanced |
 | `dandelion_gpu/` | The same pool driven by declarative defs + emitters | `gfx.gpu_part_*` | advanced |
 | `dandelion_2/`, `dandelion_3/`, `dandelion_4/` | Playground iterations over the pool (A/B against the original, effects) | `gfx.gpu_part_*` | advanced |

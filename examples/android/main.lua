@@ -1157,6 +1157,18 @@ local function run_draw_probes()
     gfx.shader_set(nil)
     return true
   end)
+
+  -- per-sprite shader (P3.3): load queues (drains at frame end); the
+  -- set/uniform/clear sequence runs deferred in _update once the load has
+  -- landed - same pattern as the deferred sfx.is_playing poll.
+  probe("draw", "gfx.sprite_shader_load", function()
+    gfx.sprite_shader_load("probe")
+    return true
+  end)
+  State.sprite_shader_poll = {
+    slot = #ROWS + 1,
+    deadline = State.frame_count + 30,
+  }
 end
 
 -- ---------------------------------------------------------------------------
@@ -1191,6 +1203,34 @@ function _update(dt)
         "not observed in ~5s (cold HAL); play/stop passed")
       State.sfx_poll = nil
     end
+  end
+  -- Deferred sprite-shader probe (armed in run_draw_probes): the load
+  -- drains at the end of the arming frame, so set/uniform/readback/clear
+  -- run once the next frame arrives. Readback must name the scope.
+  if State.sprite_shader_poll then
+    local p = State.sprite_shader_poll
+    if gfx.sprite_shader_set then
+      local ok, err = pcall(function()
+        gfx.sprite_shader_set("probe")
+        gfx.sprite_shader_uniform("u_time", 0.5)
+        return gfx.sprite_shader_active()
+      end)
+      if ok and err == "probe" then
+        record_at(p.slot, "draw", "gfx.sprite_shader_set/uniform", "pass",
+          "scope + uniform + readback")
+      elseif ok then
+        record_at(p.slot, "draw", "gfx.sprite_shader_set/uniform", "fail",
+          "active=" .. tostring(err))
+      else
+        record_at(p.slot, "draw", "gfx.sprite_shader_set/uniform", "fail",
+          tostring(err))
+      end
+      pcall(function() gfx.sprite_shader_set(nil) end)
+    elseif State.frame_count >= p.deadline then
+      record_at(p.slot, "draw", "gfx.sprite_shader_set/uniform", "skip",
+        "API absent (pre-P3.3 build)")
+    end
+    State.sprite_shader_poll = nil
   end
   -- BTN1 / tap flips pages after the suite has run.
   if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(1)) then

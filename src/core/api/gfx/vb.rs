@@ -356,13 +356,31 @@ unsafe fn flush(tex_id: u32) {
                 0,
             );
             let mvp = matrix_multiply(&rlGetMatrixModelview(), &rlGetMatrixProjection());
+            // The active sprite shader (P3.3) replaces the default program
+            // for this run; consecutive same-shader draws stay batched
+            // because the program only changes at the scope's bind/unbind
+            // points.
+            let sprite_active = crate::core::draw_context::sprite_shader_current();
+            let (sid, slocs) = match sprite_active {
+                Some(b) => (b.id, b.locs),
+                None => (st.shader_id, st.locs),
+            };
             rlEnableVertexArray(st.vao);
-            rlSetShader(st.shader_id, st.locs);
-            rlEnableShader(st.shader_id);
-            rlSetUniformMatrix(*st.locs.add(LOC_MATRIX_MVP), mvp);
+            rlSetShader(sid, slocs);
+            rlEnableShader(sid);
+            let mvp_loc = *slocs.add(LOC_MATRIX_MVP);
+            if mvp_loc >= 0 {
+                rlSetUniformMatrix(mvp_loc, mvp);
+            }
             rlDrawVertexArray(0, (st.quads * VERTS_PER_QUAD) as i32);
             rlDisableVertexArray();
-            rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
+            // Restore the tracked state, not blanket-default: an active
+            // sprite shader scope must survive this flush for the draws
+            // after it.
+            match sprite_active {
+                Some(b) => rlSetShader(b.id, b.locs),
+                None => rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault()),
+            }
             rlSetTexture(0);
         }
         st.quads = 0;
