@@ -17,6 +17,7 @@ mod clip;
 mod console;
 mod draw;
 mod errors;
+mod evolved;
 mod guards;
 mod i18n;
 mod nav;
