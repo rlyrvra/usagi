@@ -1,12 +1,14 @@
--- editor_lib.lua (v1.0)
+-- editor_lib.lua (v1.1)
 --
--- The pure level-model helpers behind the native editor attempt
+-- The pure level-model helpers behind the native editor
 -- (examples/impactjs/editor.lua, docs/0108-native-editor.md). The level
 -- shape is Weltmeister's (docs/0105): layers[{name, width, height,
 -- tilesize, tilesetName?, tiles}] with 1-based tile ids (0 = empty) and
 -- entities[{type, x, y (CENTER coords), settings}]. Keeping the helpers
 -- pure (no gfx/input) lets the headless suite drive the model contract
--- while the editor itself runs windowed.
+-- while the editor itself runs windowed. v1.1 adds the undo primitives
+-- (0108 E2.3): the level model is plain data, so a snapshot is a deep
+-- copy and the ring is a plain cursor over copies.
 
 local editor_lib = {}
 
@@ -125,6 +127,62 @@ end
 function editor_lib.move_entity(ent, cx, cy)
   ent.x = math.floor(cx)
   ent.y = math.floor(cy)
+end
+
+-- === undo/redo (0108 E2.3) ===
+
+---Deep-copies plain data (tables, numbers, strings, booleans). The level
+---model is plain data by construction, so a snapshot is a full deep copy.
+local function deep_copy(v)
+  if type(v) ~= "table" then
+    return v
+  end
+  local out = {}
+  for k, val in pairs(v) do
+    out[k] = deep_copy(val)
+  end
+  return out
+end
+
+---A cursor ring of committed states. After-style: every push records the
+---level AS IT IS NOW; undo steps back through the history, redo forward.
+---`cap` bounds memory; pushing past it drops the oldest state.
+function editor_lib.ring_new(cap)
+  return { cap = cap or 40, items = {}, idx = 0 }
+end
+
+---Commits the current state: drops the redo tail (a new action invalidates
+---the redo branch), appends a deep copy, advances the cursor.
+function editor_lib.ring_push(ring, level)
+  for i = #ring.items, ring.idx + 1, -1 do
+    ring.items[i] = nil
+  end
+  ring.items[#ring.items + 1] = deep_copy(level)
+  if #ring.items > ring.cap then
+    table.remove(ring.items, 1)
+  end
+  ring.idx = #ring.items
+end
+
+---Returns a fresh deep copy of the previous state, or nil when already at
+---the first committed state. The fresh copy is the contract: undoing and
+---redoing repeatedly can never alias ring storage.
+function editor_lib.ring_undo(ring)
+  if ring.idx <= 1 then
+    return nil
+  end
+  ring.idx = ring.idx - 1
+  return deep_copy(ring.items[ring.idx])
+end
+
+---Returns a fresh deep copy of the next state, or nil when already at the
+---newest committed state.
+function editor_lib.ring_redo(ring)
+  if ring.idx >= #ring.items then
+    return nil
+  end
+  ring.idx = ring.idx + 1
+  return deep_copy(ring.items[ring.idx])
 end
 
 return editor_lib

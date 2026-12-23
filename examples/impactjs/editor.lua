@@ -1,8 +1,8 @@
 -- name = Level Editor (Weltmeister-native)
 --
--- The native in-engine editor attempt (docs/0108-native-editor.md): the
--- Weltmeister feature set folded INTO Usagi - tile paint/erase, entity
--- placement/move/delete, layer switching, camera pan, and level
+-- The native in-engine editor (docs/0108-native-editor.md): the Weltmeister
+-- feature set folded INTO Usagi - tile paint/erase, entity
+-- placement/move/delete, layer switching, camera pan, undo/redo, and level
 -- save/export, all running on the engine's own surface (gfx, input, save
 -- slots) with the Weltmeister JSON shape as the on-disk format. Level
 -- loading feeds the ig_shim demo unchanged - editor and game share the
@@ -13,14 +13,26 @@
 --   Mouse 2        erase tile (or delete an entity under MOVE/ENT)
 --   Arrows / WASD  pan the view
 --   1..4           PAINT / ERASE / ENT / MOVE
---   ENTER          save to the `editor_level` slot (+ JSON to stdout)
+--   ENTER          save: usagi.write_json straight into
+--                  data/level_test.json (dev targets); a refused write
+--                  falls back to the editor_level save slot + the stdout
+--                  JSON export
+--   CTRL+Z / Y    undo / redo - one ring step per committed action
+--                  (stroke, place, delete, drag, new level), 40 deep
 --   N              new blank level
 --   TAB            toggle the collision layer overlay
 --
--- The level persists through usagi.save (the engine's own slots); the
--- JSON export prints to stdout for copy-paste into data/level_test.json
--- (the game demo reads it via usagi.read_json). A dev-only
--- usagi.write_json(path) is the planned engine follow-up (0108).
+-- The level persists through usagi.write_json (0108 E2.2): the exact file
+-- the game demo reads via usagi.read_json, so edit -> save -> run has no
+-- conversion step. Writes are dev-only by construction - on targets that
+-- refuse them (bundle/web/shim) the save falls back to usagi.save plus
+-- the console export, the attempt's original path.
+--
+-- Reload safety is part of the save story: a write under data/ triggers
+-- the engine's data reload, which re-execs this chunk WITHOUT _init while
+-- globals survive. State is therefore a global with an existence guard
+-- (State = State or {}), never a chunk local - the session (level, ring,
+-- camera, tool) survives its own save.
 
 local lib = require("editor_lib")
 
@@ -34,7 +46,13 @@ local STRIP_H = 22
 local MODES = { "paint", "erase", "ent", "move" }
 local MODE_LABELS = { paint = "PAINT", erase = "ERASE", ent = "ENT", move = "MOVE" }
 
-local State = {}
+-- Reload-safe session state: a save under data/ re-execs this chunk
+-- WITHOUT _init (the engine's reload contract) and globals survive the
+-- re-exec, so State is a GLOBAL with an existence guard - never a chunk
+-- local, which the re-exec would reset to an empty table mid-session.
+-- (The android probe's pattern; the compile test holds _init back, so the
+-- guard is what _update sees before the first init.)
+State = State or {}
 
 local function tool_rects()
   -- Toolbar: mode buttons, then SAVE / NEW. Rebuilt per frame; hit-tested
@@ -73,6 +91,7 @@ end
 function _init()
   State = {
     level = load_or_new(),
+    ring = lib.ring_new(40), -- undo history (0108 E2.3), 40 committed states
     cam = { x = 0, y = 0 },
     mode = "paint",
     layer_idx = 1, -- 1 = tiles, 2 = collision
@@ -83,12 +102,38 @@ function _init()
     status = "level loaded",
     status_t = 2,
     last_paint = nil, -- suppress re-paint on the same cell in one drag
+    stroke_dirty = nil, -- set when a paint/erase stroke changed the level
+    drag_dirty = nil, -- set when an entity drag actually moved things
   }
+  -- The boot/load state is the ring's floor: undo can always return here.
+  lib.ring_push(State.ring, State.level)
 end
 
 local function set_status(text)
   State.status = text
   State.status_t = 2
+end
+
+local function commit()
+  -- One call per committed action: the ring records the level as it is
+  -- now, undo walks back through these states (0108 E2.3).
+  lib.ring_push(State.ring, State.level)
+end
+
+local function save_level()
+  -- The direct save (0108 E2.2): usagi.write_json writes the exact file
+  -- the game demo loads. Writes are dev-only by construction - a refused
+  -- write (bundle/web/shim) raises, and we fall back to the attempt's
+  -- original path: the save slot plus the stdout JSON export.
+  local ok, err = pcall(usagi.write_json, "level_test.json", State.level)
+  if ok then
+    set_status("saved -> data/level_test.json")
+    return
+  end
+  usagi.save("editor_level", State.level)
+  print("[editor] write refused (" .. tostring(err) .. "); saved to slot editor_level")
+  print("[editor] JSON export: " .. usagi.to_json(State.level))
+  set_status("saved to slot editor_level")
 end
 
 local function handle_toolbar(mx, my, clicked)
@@ -98,12 +143,10 @@ local function handle_toolbar(mx, my, clicked)
         State.mode = r.mode
         set_status("tool: " .. MODE_LABELS[r.mode])
       elseif r.kind == "save" then
-        usagi.save("editor_level", State.level)
-        print("[editor] saved to slot editor_level")
-        print("[editor] JSON export: " .. usagi.to_json(State.level))
-        set_status("saved (slot editor_level)")
+        save_level()
       elseif r.kind == "new" then
         State.level = lib.new_level(LEVEL_W, LEVEL_H, TILESIZE, TILESET)
+        commit()
         set_status("new blank level")
       end
       return true
@@ -163,15 +206,31 @@ function _update(dt)
   if input.key_pressed(input.KEY_TAB) then
     State.show_collision = not State.show_collision
   end
+  -- Undo/redo (0108 E2.3): one ring step per committed action. The restore
+  -- is a fresh copy, so any stale entity reference must go.
+  if input.key_held(input.KEY_LCTRL) and input.key_pressed(input.KEY_Z) then
+    local snap = lib.ring_undo(State.ring)
+    if snap then
+      State.level = snap
+      State.dragging_ent = nil
+      set_status("undo")
+    end
+  end
+  if input.key_held(input.KEY_LCTRL) and input.key_pressed(input.KEY_Y) then
+    local snap = lib.ring_redo(State.ring)
+    if snap then
+      State.level = snap
+      State.dragging_ent = nil
+      set_status("redo")
+    end
+  end
   if input.key_pressed(input.KEY_N) then
     State.level = lib.new_level(LEVEL_W, LEVEL_H, TILESIZE, TILESET)
+    commit()
     set_status("new blank level")
   end
   if input.key_pressed(input.KEY_RETURN) then
-    usagi.save("editor_level", State.level)
-    print("[editor] saved to slot editor_level")
-    print("[editor] JSON export: " .. usagi.to_json(State.level))
-    set_status("saved (slot editor_level)")
+    save_level()
   end
 
   -- Toolbar + strip consume clicks first.
@@ -188,22 +247,42 @@ function _update(dt)
   local layer = State.level.layers[State.layer_idx]
 
   if State.mode == "paint" then
+    if input.mouse_pressed(1) or input.mouse_pressed(2) then
+      State.stroke_dirty = nil
+    end
     if input.mouse_held(1) then
       local key = tx .. "," .. ty
       if State.last_paint ~= key then
         if lib.tile_set(layer, tx, ty, State.brush) then
           State.last_paint = key
+          State.stroke_dirty = true
         end
       end
     else
       State.last_paint = nil
     end
-    if input.mouse_held(2) then
-      lib.tile_set(layer, tx, ty, 0)
+    if input.mouse_held(2) and lib.tile_set(layer, tx, ty, 0) then
+      State.stroke_dirty = true
+    end
+    -- One commit per stroke (on release): undo rewinds a whole drag, not
+    -- one cell of it.
+    if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
+      State.stroke_dirty = nil
+      commit()
     end
   elseif State.mode == "erase" then
-    if input.mouse_held(1) or input.mouse_held(2) then
-      lib.tile_set(layer, tx, ty, 0)
+    if input.mouse_pressed(1) or input.mouse_pressed(2) then
+      State.stroke_dirty = nil
+    end
+    if
+      (input.mouse_held(1) or input.mouse_held(2))
+      and lib.tile_set(layer, tx, ty, 0)
+    then
+      State.stroke_dirty = true
+    end
+    if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
+      State.stroke_dirty = nil
+      commit()
     end
   elseif State.mode == "ent" then
     if clicked then
@@ -212,6 +291,7 @@ function _update(dt)
         State.dragging_ent = hit
       else
         lib.add_entity(State.level, State.ent_type, wx, wy)
+        commit()
         set_status("placed " .. State.ent_type)
       end
     end
@@ -219,6 +299,7 @@ function _update(dt)
       local hit = lib.entity_at(State.level, wx, wy)
       if hit then
         lib.remove_entity(State.level, hit)
+        commit()
         set_status("deleted " .. hit.type)
       end
     end
@@ -236,13 +317,22 @@ function _update(dt)
       local hit = lib.entity_at(State.level, wx, wy)
       if hit then
         lib.remove_entity(State.level, hit)
+        commit()
         set_status("deleted " .. hit.type)
       end
     end
   end
   if State.dragging_ent and input.mouse_held(1) then
+    local before_x, before_y = State.dragging_ent.x, State.dragging_ent.y
     lib.move_entity(State.dragging_ent, wx, wy)
+    if State.dragging_ent.x ~= before_x or State.dragging_ent.y ~= before_y then
+      State.drag_dirty = true
+    end
   elseif State.dragging_ent and not input.mouse_held(1) then
+    if State.drag_dirty then
+      State.drag_dirty = nil
+      commit()
+    end
     State.dragging_ent = nil
   end
 end
@@ -376,6 +466,6 @@ function _draw()
   local wx, wy = screen_to_world(mx, my)
   gfx.text(math.floor(wx) .. "," .. math.floor(wy),
     usagi.GAME_W - 40, TOOLBAR_H + 2, gfx.COLOR_LIGHT_GRAY)
-  gfx.text("[editor] pan arrows/WASD - 1..4 tools - ENTER save - N new",
+  gfx.text("[editor] pan arrows/WASD - 1..4 tools - ENTER save - CTRL+Z undo",
     4, usagi.GAME_H - 10, gfx.COLOR_LIGHT_GRAY)
 end
