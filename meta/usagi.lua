@@ -87,6 +87,18 @@ function usagi.read_json(path) end
 ---@return string
 function usagi.read_text(path) end
 
+---Dev-only write of a UTF-8 string into the project's `data/` dir
+---(docs/0108 E2.2). Same path rules as `usagi.read_text`: forward
+---slashes, under `data/`, no `..` escapes; missing parent dirs are
+---created. Returns `true` on success, raises on refusal — bundled /
+---web builds have no project dir to write into, so shipped builds
+---always error here (the API is for dev tools like the level editor,
+---not for save games; use `usagi.save` for player data).
+---@param path string   forward-slash path under `data/`, e.g. `"notes/ideas.txt"`
+---@param text string   UTF-8 bytes written as-is
+---@return boolean ok
+function usagi.write_text(path, text) end
+
 ---Serializes a Lua table to a pretty-printed JSON string. Shares its
 ---shape validator with `usagi.save`, so the same rules apply: keys
 ---must be all strings or a dense `1..n` integer array; functions,
@@ -98,6 +110,19 @@ function usagi.read_text(path) end
 ---@param t table   table to serialize
 ---@return string json  pretty-printed JSON
 function usagi.to_json(t) end
+
+---Dev-only write of a Lua table as a JSON file into the project's
+---`data/` dir (docs/0108 E2.2). Serialization shares the shape
+---validator with `usagi.to_json` / `usagi.save` (all-string keys or
+---dense `1..n` arrays; no functions, userdata, NaN, or cycles), so
+---`usagi.read_json(path)` reads back exactly what this wrote — the
+---level editor's SAVE is this call, and the game loads the same file
+---unchanged. Same path rules as `usagi.write_text`; returns `true` on
+---success, raises on refusal (bundled/web) or a shape error.
+---@param path string  forward-slash path under `data/`, e.g. `"levels/01.json"`
+---@param t table      table to serialize
+---@return boolean ok
+function usagi.write_json(path, t) end
 
 ---Register a custom row on the pause menu's Top view, between
 ---Continue and Settings. Up to 3 items can be registered; calls past

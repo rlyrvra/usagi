@@ -213,6 +213,39 @@ local function run_init_probes()
     return true, ("%d bytes"):format(#s)
   end)
 
+  -- The dev-only writers (0108 E2.2): on-device the FS-backed backend is
+  -- the app's private dir, so the round trip is legal here and proves the
+  -- write path end to end. The escape row proves the guard refuses '..'.
+  probe("init", "usagi.write_text", function()
+    local ok = usagi.write_text("probe_write.txt", "written on " .. tostring(usagi.PLATFORM))
+    if ok ~= true then
+      return false, "returned " .. tostring(ok)
+    end
+    local s = usagi.read_text("probe_write.txt")
+    if type(s) ~= "string" or not s:find("written on") then
+      return false, "read-back mismatch"
+    end
+    return true, "round-trip ok"
+  end)
+  probe("init", "usagi.write_json", function()
+    local ok = usagi.write_json("probe_write.json", { probe = "android", n = 42, arr = { 1, 2 } })
+    if ok ~= true then
+      return false, "returned " .. tostring(ok)
+    end
+    local t = usagi.read_json("probe_write.json")
+    if type(t) ~= "table" or t.n ~= 42 or t.arr[2] ~= 2 or t.probe ~= "android" then
+      return false, "read-back mismatch"
+    end
+    return true, "round-trip ok"
+  end)
+  probe("init", "usagi.write_json_refuses_escapes", function()
+    local ok, err = pcall(usagi.write_json, "../escape.json", {})
+    if ok or type(err) ~= "string" or not err:find("write_json") then
+      return false, "escape not refused"
+    end
+    return true, "refused"
+  end)
+
   -- pause-menu registration (no cap reached: 1 of 3)
   probe("init", "usagi.menu_item", function()
     usagi.menu_item("Probe: toggle", function()

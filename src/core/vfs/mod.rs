@@ -64,6 +64,18 @@ pub trait VirtualFs {
     fn file_mtime(&self, _rel: &str) -> Option<SystemTime> {
         None
     }
+    /// Dev-only write under the project root (`usagi.write_json` /
+    /// `usagi.write_text`, docs/0108 E2.2). Default: refused. Bundles are
+    /// immutable and web/Android have no project dir, so every backend that
+    /// cannot honor a write keeps this default and the API errors at the
+    /// Lua boundary; only the disk backend overrides it. New backends opt
+    /// IN to writes — they never inherit them.
+    fn write_file(&self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(
+            "writes are not supported on this target (bundled/web builds have no project dir)"
+                .to_string(),
+        )
+    }
     /// Directory to recursively watch for hot-reload events, or None for
     /// backends without a filesystem. Default None — `maybe_reload_assets`
     /// early-returns when this is None, so non-Fs backends silently skip

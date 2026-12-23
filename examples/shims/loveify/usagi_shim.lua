@@ -2811,6 +2811,24 @@ function usagi.read_text(path)
   return data
 end
 
+-- The writers (docs/0108 E2.2) refuse here on purpose: the engine only
+-- honors them on the disk-backed vfs (dev runs), and a LOVE host cannot
+-- write into a game's source dir either — love.filesystem.write lands in
+-- the save identity, not the project `data/`, so a "working" write would
+-- silently diverge from what the engine (and read_json above) read back.
+-- Refusing loudly keeps shim parity honest: the API exists, the contract
+-- (dev-only) is enforced, and a game that needs player data uses
+-- usagi.save, which the shim implements below.
+function usagi.write_json(path, t)
+  safe_rel_path(path, "usagi.write_json")
+  error("usagi.write_json: data writes are dev-only and unsupported under the loveify shim (LOVE source dirs are read-only; use usagi.save for player data)", 2)
+end
+
+function usagi.write_text(path, s)
+  safe_rel_path(path, "usagi.write_text")
+  error("usagi.write_text: data writes are dev-only and unsupported under the loveify shim (LOVE source dirs are read-only; use usagi.save for player data)", 2)
+end
+
 -- --- usagi save / load / read ---
 
 -- save.json lives in the per-game identity dir. love.filesystem.write

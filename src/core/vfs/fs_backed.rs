@@ -285,6 +285,24 @@ impl VirtualFs for FsBacked {
             .ok()
     }
 
+    /// The one backend that can honor a write (docs/0108 E2.2): the same
+    /// `safe_rel_path` guard as `read_file`, missing parent dirs created so
+    /// `data/sub/dir/level.json` just works, then a plain fs write. The
+    /// write lands under the watched root, so the running session's data
+    /// reload picks it up — the editor's save-then-continue story.
+    fn write_file(&self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        if !safe_rel_path(rel) {
+            return Err(format!(
+                "unsafe path \"{rel}\" (absolute, backslash, or '..' escape)"
+            ));
+        }
+        let full = self.root.join(rel);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&full, bytes).map_err(|e| format!("{}: {e}", full.display()))
+    }
+
     fn supports_reload(&self) -> bool {
         true
     }
