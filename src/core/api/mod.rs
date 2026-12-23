@@ -32,6 +32,7 @@ pub mod input;
 pub mod music;
 pub mod sfx;
 pub mod shader;
+pub mod slab;
 pub mod usagi;
 pub mod usagi_console;
 
@@ -259,6 +260,12 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/i18n.lua")
         .eval()?;
     lua.globals().set("i18n", i18n_table)?;
+
+    // Slab (docs/0108 E2.7): the vendored immediate-mode GUI + its love
+    // backend. Registers package.preload entries (`slab` and friends) and
+    // the `love` global (runtime/slab_bridge.lua). Draw-free at boot —
+    // headless callers and the contract test boot it with no GL context.
+    slab::register_slab(lua)?;
     Ok(())
 }
 

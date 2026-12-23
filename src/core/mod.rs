@@ -24,6 +24,8 @@ pub mod platform;
 pub mod preprocess;
 pub mod recolor;
 pub mod shader;
+pub mod slab_modules;
+pub use slab_modules::SLAB_MODULES;
 pub mod splash;
 pub mod sprite_shaders;
 pub mod targets;
