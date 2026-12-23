@@ -247,3 +247,65 @@ fn editor_lib_layer_ops_contract() {
     .exec()
     .unwrap();
 }
+
+#[test]
+fn editor_lib_inspector_fields_contract() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload(&lua, "editor_lib", impact_src("editor_lib"));
+    lua.load(
+        r##"
+        local lib = require("editor_lib")
+
+        -- The registry publishes fields for the palette's types; unknown
+        -- types fall back to an empty form.
+        assert(#lib.fields_for("Player") >= 3, "Player has a form")
+        assert(#lib.fields_for("Coin") >= 2, "Coin has a form")
+        assert(#lib.fields_for("Ghost") == 0, "unknown types have no form")
+
+        -- field_value: unset keys resolve to the default (inherited), and
+        -- the override flag marks explicit settings.
+        local ent = lib.add_entity(lib.new_level(4, 3, 8, nil), "Player", 16, 24)
+        local jump = lib.fields_for("Player")[1]
+        assert(jump.key == "jump" and jump.default == 240, "the jump field shape")
+        local v, override = lib.field_value(ent, jump)
+        assert(v == 240 and not override, "unset key reads the class default")
+        ent.settings.jump = 300
+        local v2, override2 = lib.field_value(ent, jump)
+        assert(v2 == 300 and override2, "explicit settings win")
+
+        -- field_step: numbers step and clamp at both ends; a non-number
+        -- settings value falls back to the default before stepping.
+        assert(lib.field_step(ent, jump, 1) == 310, "+step")
+        assert(lib.field_step(ent, jump, -1) == 300, "-step")
+        ent.settings.jump = 400
+        assert(lib.field_step(ent, jump, 1) == 400, "max clamps")
+        ent.settings.jump = 80
+        assert(lib.field_step(ent, jump, -1) == 80, "min clamps")
+        ent.settings.jump = "bogus"
+        assert(lib.field_step(ent, jump, 1) == 250, "bad value falls back to default then steps")
+
+        -- field_step on a synthetic enum: cycles with wraparound, unknown
+        -- current values start at the first entry.
+        local skin = { key = "skin", kind = "enum", values = { "gold", "gem", "bone" }, default = "gold" }
+        assert(lib.field_step(ent, skin, 1) == "gem", "enum +1")
+        assert(lib.field_step(ent, skin, 1) == "bone", "enum +1 again")
+        assert(lib.field_step(ent, skin, 1) == "gold", "enum wraps")
+        assert(lib.field_step(ent, skin, -1) == "bone", "enum wraps backwards")
+        ent.settings.skin = "mystery"
+        assert(lib.field_step(ent, skin, 1) == "gem", "unknown current starts the cycle")
+
+        -- Bools toggle regardless of direction; reset UN-OVERRIDES (the
+        -- key goes nil so the class value shows through again).
+        local flip = { key = "flip", kind = "bool", default = false }
+        assert(lib.field_step(ent, flip, 1) == true, "nil toggles to true")
+        assert(lib.field_step(ent, flip, -1) == false, "true toggles to false")
+        ent.settings.jump = 333
+        lib.field_reset(ent, jump)
+        assert(ent.settings.jump == nil, "reset removes the override key")
+        assert(lib.field_value(ent, jump), "value falls back after reset")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}

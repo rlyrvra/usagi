@@ -147,7 +147,10 @@ fn ig_shim_sim_facade_fragments_and_game_round_trip() {
               },
               entities = {
                 { type = "Walker", x = 40, y = 100, settings = {} },
-                { type = "Coin", x = 90, y = 100, settings = {} },
+                -- The editor inspector writes settings (0108 E2.5): a
+                -- per-entity size override + a game-read value fragment.
+                { type = "Coin", x = 90, y = 100,
+                  settings = { w = 20, h = 20, value = 3 } },
               },
             })
           end,
@@ -177,6 +180,15 @@ fn ig_shim_sim_facade_fragments_and_game_round_trip() {
         assert(E.get(ev, F.pos_x) == 34, "pos_x fragment carries the centered spawn x")
         assert(E.get(ev, F.size_x) == 12, "size_x fragment carries the class default")
         assert(E.get(ev, F.health) == 10, "scalar default landed in a fragment")
+
+        -- The inspector's settings fragments (0108 E2.5): the Coin's w/h
+        -- override the class size at spawn (centered on 20 now), and the
+        -- game-read value lands on the instance through the settings merge.
+        local coin_ev = ig.entity_id(coin)
+        assert(E.get(coin_ev, F.size_x) == 20, "settings.w overrides the class size")
+        assert(E.get(coin_ev, F.size_y) == 20, "settings.h overrides the class size")
+        assert(E.get(coin_ev, F.pos_x) == 80, "the bigger box re-centers: 90 - 20/2")
+        assert(coin.value == 3, "the value fragment rides the settings merge")
 
         -- The facade proxy reads THROUGH the ECS: mutate the fragment, read
         -- the facade; mutate the facade, read the fragment.
