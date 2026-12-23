@@ -619,3 +619,7 @@ the manual checklist above, on the commit hashes listed in each section.
 | Per-sprite shaders | 58-59 | | | |
 | ImpactJS shim + plans | 60-61 | | | |
 | Palette themes | 63-65 | | | |
+| ECS adoption (evolved.lua) | 66-68 | | | |
+| ig_shim v2.0 (ECS re-home) | 69-71 | | | |
+| Font parity (ig.Font real metrics) | 72-74 | | | |
+| Native editor attempt (0108) | 75-77 | | | |
