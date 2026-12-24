@@ -122,11 +122,15 @@ pub(crate) fn register_targets(
                 let h = tex.height as f32;
                 d.draw_texture_pro(
                     &tex,
+                    // Negative height: the FBO texture stores its rows
+                    // bottom-up, so a positive source rect blits the target
+                    // upside-down (the same convention the engine's own
+                    // RT-to-window blit uses).
                     Rectangle {
                         x: 0.0,
                         y: 0.0,
                         width: w,
-                        height: h,
+                        height: -h,
                     },
                     Rectangle {
                         x,
@@ -193,9 +197,16 @@ pub(crate) fn register_targets(
         let image = weak
             .load_image()
             .map_err(|e| mlua::Error::external(format!("gfx.target_px: readback failed: {e}")))?;
-        let idx = y * image.width + x;
         let data = image.get_image_data();
-        if idx < 0 || (idx as usize) >= data.len() || x < 0 || y < 0 {
+        // The readback's rows run GL-bottom-up while the draw coordinates are
+        // top-down (the same flip Pixels::from_render_texture applies for
+        // get_px), so row 0 of the raw image is the target's BOTTOM row.
+        let row = image.height - 1 - y;
+        if x < 0 || y < 0 || row < 0 || x >= image.width || row >= image.height {
+            return Ok((0, 0, 0, 0));
+        }
+        let idx = row * image.width + x;
+        if (idx as usize) >= data.len() {
             return Ok((0, 0, 0, 0));
         }
         let c = data[idx as usize];

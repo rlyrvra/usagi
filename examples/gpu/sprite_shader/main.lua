@@ -47,6 +47,7 @@ function _update(dt)
     if State.scope_on then
       gfx.sprite_shader_set("wave")
       gfx.sprite_shader_uniform("u_strength", STRENGTHS[State.strength_idx])
+      gfx.sprite_shader_uniform("u_time", usagi.elapsed)
     else
       gfx.sprite_shader_set(nil)
     end
@@ -114,6 +115,13 @@ function _draw()
   if scope_on and gfx.sprite_shader_active() == nil and State.scope_on then
     gfx.sprite_shader_set("wave")
     gfx.sprite_shader_uniform("u_strength", STRENGTHS[State.strength_idx])
+  end
+  if scope_on and gfx.sprite_shader_active() ~= nil then
+    -- The wobble is time-driven: feed the live clock every frame (the smoke
+    -- pins u_time=0.5, so respect that phase while it runs).
+    if State.smoke_phase ~= "draw_red" then
+      gfx.sprite_shader_uniform("u_time", usagi.elapsed)
+    end
   end
   if scope_on then
     for i = 0, 3 do

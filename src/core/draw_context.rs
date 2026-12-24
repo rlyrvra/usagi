@@ -537,11 +537,26 @@ pub fn target_begin(rt: ffi::RenderTexture2D) -> Result<(), mlua::Error> {
 /// `gfx.target_end` entry: pops the stack and re-binds the parent. Returns
 /// true when the camera must be re-applied (the parent is the main RT).
 pub fn target_end() -> Result<bool, mlua::Error> {
-    let popped = TARGET_STACK.with(|s| s.borrow_mut().pop());
-    match popped {
-        Some(parent) => {
+    // Pop the target we are closing, then RE-BIND THE NEW TOP — the parent
+    // frame. Re-entering the popped RT instead left the projection, viewport
+    // and rlgl framebuffer size at the CLOSED target's values, so every draw
+    // after `gfx.target_end` (the blit included) rendered into the closed
+    // target with its matrices — the render_target example's black screen.
+    let closed = TARGET_STACK.with(|s| s.borrow_mut().pop());
+    match closed {
+        Some(_) => {
             flush_and_leave_texture_mode();
-            enter_texture_mode(parent);
+            let parent = TARGET_STACK.with(|s| s.borrow().last().copied());
+            match parent {
+                Some(p) => enter_texture_mode(p),
+                // The stack bottom (the main RT) is pushed by DrawScope::set
+                // and never popped by Lua, so this arm is unreachable through
+                // the Lua surface; the frame guard would restore the binding
+                // anyway. End the texture mode to leave a consistent state.
+                None => unsafe {
+                    ffi::EndTextureMode();
+                },
+            }
             // The bottom of the stack is the main RT: reapply its camera.
             let is_main = TARGET_STACK.with(|s| s.borrow().len() == 1);
             if is_main {

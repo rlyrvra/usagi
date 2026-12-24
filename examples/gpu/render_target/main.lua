@@ -62,16 +62,16 @@ function _update(dt)
     State.soft = not State.soft
   end
 
-  -- Smoke self-run: paint a known pixel into the target, blit it, verify.
+  -- Smoke self-run: the minimap blit (in _draw) carries a known RED rect at
+  -- target (10,10)-(17,17), which lands on screen at (260,30)-(267,37).
+  -- get_px reads frame N-1 and only latches its TTL on the first call, so
+  -- prime it from frame 2 and verify at frame 14.
   if State.smoke then
     State.smoke_frame = State.smoke_frame + 1
-    if State.smoke_frame == 12 then
-      -- The minimap target's (30, 30) was drawn RED this frame; the blit
-      -- places the 64x64 target at screen (250, 20), so the pixel shows
-      -- at (250 + 30, 20 + 30) = (280, 50). get_px reads frame N-1.
-      gfx.target_draw("minimap", 250, 20)
+    if State.smoke_frame >= 2 and State.smoke_frame < 14 then
+      gfx.get_px(264, 34)
     elseif State.smoke_frame == 14 then
-      local _, _, _, on_screen = gfx.get_px(280, 50)
+      local _, _, _, on_screen = gfx.get_px(264, 34)
       if on_screen == gfx.COLOR_RED then
         log("PASS: target content blitted at the offset")
       else
