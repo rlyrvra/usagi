@@ -20,11 +20,13 @@
 -- before _update: with `fixed_update` set the seam steps per fixed step, so
 -- the follow feel is frame-rate independent for free.
 --
--- Platform notes: pure translation, no zoom/rotation in v1 (they are RT
--- modelview changes too, but the blit/view-transform path needs them first -
--- deferred in docs/0002). `effect.screen_shake` composes cleanly: camera
--- translates inside the RT, shake offsets the blit afterwards. `gfx.clip_*`
--- scissors in RT pixels and is unaffected by the camera.
+-- Platform notes: v3.0 adds ZOOM (camera.set_zoom / the camera.zoom mirror):
+-- the modelview scales the world, screen = (world - offset) * zoom, so the
+-- view covers GAME_W / zoom world pixels. zoom != 1 trades the pixel grid
+-- for view coverage (tools, HD2D); pixel-perfect games stay at 1.0.
+-- `effect.screen_shake` composes cleanly: camera translates inside the RT,
+-- shake offsets the blit afterwards. `gfx.clip_*` scissors in RT pixels and
+-- is unaffected by the camera.
 --
 -- The engine-side closures (native_*) register onto this table right after
 -- eval; they error helpfully if the engine half is missing (a shimmed build).
@@ -36,6 +38,16 @@ local camera = {}
 -- and these are mirrors.
 camera.x = 0
 camera.y = 0
+-- The view scale mirror (1.0 = one world pixel per game pixel). Read it;
+-- change it through camera.set_zoom.
+camera.zoom = 1.0
+
+-- The effective view size in world pixels at the current zoom (the follow
+-- and bounds math all speak this).
+local function view_size()
+  local z = camera.zoom
+  return (usagi.GAME_W or 320) / z, (usagi.GAME_H or 180) / z
+end
 
 -- Follow state. Plain table: dumpable, reload-editable, no closures.
 -- follow = { target = t, deadzone = {w, h}, lerp = 0..1, fresh = bool }
@@ -59,6 +71,7 @@ local floor = math.floor
 local function cam_sync()
   camera.x, camera.y = camera.native_offset()
   view.x, view.y = camera.x, camera.y
+  camera.zoom = camera.native_zoom()
 end
 
 -- Pushes the fractional view into the engine (floored) and refreshes the
@@ -75,7 +88,7 @@ local function clamp_bounds(vx, vy)
   if not bounds then
     return vx, vy
   end
-  local gw, gh = usagi.GAME_W or 320, usagi.GAME_H or 180
+  local gw, gh = view_size()
   if bounds.w < gw then
     vx = bounds.x + (bounds.w - gw) / 2
   else
@@ -100,7 +113,7 @@ local function tick_follow(dt)
   if type(tx) ~= "number" or type(ty) ~= "number" then
     error("camera.follow: target must have numeric x and y fields", 3)
   end
-  local gw, gh = usagi.GAME_W or 320, usagi.GAME_H or 180
+  local gw, gh = view_size()
   if follow.fresh then
     -- First tick of a follow: snap the view center onto the target, don't
     -- lerp across the whole world.
@@ -210,12 +223,24 @@ function camera.bounds(bx, by, bw, bh)
   bounds = { x = bx, y = by, w = bw, h = bh }
 end
 
---- Screen (RT/game-pixel) point -> world point; two returns.
+--- Sets the view scale: 1.0 = one world pixel per game pixel, 2.0 halves
+--- the coverage (zoomed in), 0.5 doubles it. Clamped to 0.05..20. zoom != 1
+--- trades the pixel grid for coverage - the engine scales the modelview.
+function camera.set_zoom(z)
+  if type(z) ~= "number" or z ~= z or z <= 0 then
+    error("camera.set_zoom(z): z must be a number > 0", 2)
+  end
+  camera.native_set_zoom(z)
+  camera.zoom = camera.native_zoom()
+end
+
+--- Screen (RT/game-pixel) point -> world point; two returns. Inverse of the
+--- modelview: screen = (world - offset) * zoom.
 function camera.screen_to_world(sx, sy)
   if type(sx) ~= "number" or type(sy) ~= "number" then
     error("camera.screen_to_world(sx, sy): both arguments must be numbers", 2)
   end
-  return sx + camera.x, sy + camera.y
+  return sx / camera.zoom + camera.x, sy / camera.zoom + camera.y
 end
 
 --- World point -> screen point (inverse of screen_to_world); two returns.
@@ -223,7 +248,7 @@ function camera.world_to_screen(wx, wy)
   if type(wx) ~= "number" or type(wy) ~= "number" then
     error("camera.world_to_screen(wx, wy): both arguments must be numbers", 2)
   end
-  return wx - camera.x, wy - camera.y
+  return (wx - camera.x) * camera.zoom, (wy - camera.y) * camera.zoom
 end
 
 --- Internal: the seam tick entry (follow math). Registered below.

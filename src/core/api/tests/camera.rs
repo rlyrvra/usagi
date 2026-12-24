@@ -31,7 +31,7 @@ fn default_offset_is_identity() {
     camera_reset();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 0, y: 0 }
+        crate::core::draw_context::Camera { x: 0, y: 0, zoom: 1.0 }
     );
 }
 
@@ -41,13 +41,13 @@ fn set_floors_to_integers() {
     cam_set(10.7, -3.2);
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 10, y: -4 }
+        crate::core::draw_context::Camera { x: 10, y: -4, zoom: 1.0 }
     );
     // Integer input is bit-exact.
     cam_set(160.0, 90.0);
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 160, y: 90 }
+        crate::core::draw_context::Camera { x: 160, y: 90, zoom: 1.0 }
     );
     camera_reset();
 }
@@ -60,12 +60,12 @@ fn push_set_pop_roundtrip() {
     cam_set(-30.0, 5.0);
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: -30, y: 5 }
+        crate::core::draw_context::Camera { x: -30, y: 5, zoom: 1.0 }
     );
     cam_pop().unwrap();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 50, y: 20 }
+        crate::core::draw_context::Camera { x: 50, y: 20, zoom: 1.0 }
     );
     camera_reset();
 }
@@ -81,12 +81,12 @@ fn nested_pushes_restore_in_order() {
     cam_pop().unwrap();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 2, y: 2 }
+        crate::core::draw_context::Camera { x: 2, y: 2, zoom: 1.0 }
     );
     cam_pop().unwrap();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 1, y: 1 }
+        crate::core::draw_context::Camera { x: 1, y: 1, zoom: 1.0 }
     );
     camera_reset();
 }
@@ -111,7 +111,7 @@ fn reset_clears_stack_and_offset() {
     camera_reset();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 0, y: 0 }
+        crate::core::draw_context::Camera { x: 0, y: 0, zoom: 1.0 }
     );
     assert!(cam_pop().is_err(), "reset cleared the stack");
 }
@@ -141,14 +141,14 @@ fn lua_set_syncs_mirrors_and_engine() {
     lua.load("camera.set(42, -8)").exec().unwrap();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 42, y: -8 }
+        crate::core::draw_context::Camera { x: 42, y: -8, zoom: 1.0 }
     );
     let (x, y): (i32, i32) = lua.load("return camera.x, camera.y").eval().unwrap();
     assert_eq!((x, y), (42, -8));
     lua.load("camera.set{ x = 7, y = 9 }").exec().unwrap();
     assert_eq!(
         cam_offset(),
-        crate::core::draw_context::Camera { x: 7, y: 9 }
+        crate::core::draw_context::Camera { x: 7, y: 9, zoom: 1.0 }
     );
     camera_reset();
 }
@@ -419,4 +419,67 @@ fn engine_reset_is_invisible_to_the_mirrors_contract() {
         (0, 0),
         "pop after engine reset reads engine truth: {x},{y}"
     );
+}
+
+// --- the zoom composition (3.0) --------------------------------------------
+//
+// The modelview the engine installs is S(zoom) * T(-offset): content moves
+// OPPOSITE the camera (the device report called the +offset build "controls
+// are reversed") and the zoom pivots at the camera position. zoom=1 must
+// stay the historical pure-translation path bit-for-bit. The matrix here is
+// assertable headless; the on-GPU end is the example's USAGI_CAMERA_SMOKE.
+
+fn compose(cam: crate::core::draw_context::Camera) -> sola_raylib::ffi::Matrix {
+    use crate::core::draw_context::{matrix_multiply, matrix_scale};
+    let t = matrix_translation(-(cam.x as f32), -(cam.y as f32));
+    if cam.zoom == 1.0 {
+        t
+    } else {
+        matrix_multiply(&t, &matrix_scale(cam.zoom))
+    }
+}
+
+/// The screen point a world pixel lands on under the composed modelview:
+/// x' = m0*x + m4*y + m12 (column vectors, affine 2D).
+fn to_screen(m: &sola_raylib::ffi::Matrix, x: f32, y: f32) -> (f32, f32) {
+    (m.m0 * x + m.m4 * y + m.m12, m.m1 * x + m.m5 * y + m.m13)
+}
+
+#[test]
+fn translation_moves_content_opposite_the_camera() {
+    let m = compose(crate::core::draw_context::Camera { x: 40, y: 0, zoom: 1.0 });
+    // World (60,60) under camera (40,0) renders at screen (20,60).
+    assert_eq!(to_screen(&m, 60.0, 60.0), (20.0, 60.0));
+    // The historical path: zoom 1 composes NO scale (m0 stays 1).
+    assert_eq!(m.m0, 1.0);
+    assert_eq!(m.m12, -40.0);
+}
+
+#[test]
+fn zoom_pivots_at_the_camera_position() {
+    let m = compose(crate::core::draw_context::Camera { x: 40, y: 0, zoom: 2.0 });
+    // screen = (world - offset) * zoom: world (60,60) lands at (40,120).
+    assert_eq!(to_screen(&m, 60.0, 60.0), (40.0, 120.0));
+    // The camera position itself stays pinned at the view origin.
+    assert_eq!(to_screen(&m, 40.0, 0.0), (0.0, 0.0));
+    // The composition wrote the scale into the translation slot: m12 = s*tx.
+    assert_eq!((m.m0, m.m12), (2.0, -80.0));
+}
+
+#[test]
+fn lua_set_zoom_clamps_and_syncs_the_mirror() {
+    let lua = boot();
+    lua.load("camera.set_zoom(2.5)").exec().unwrap();
+    let z: f64 = lua.load("return camera.zoom").eval().unwrap();
+    assert_eq!(z, 2.5);
+    assert_eq!(crate::core::draw_context::cam_zoom(), 2.5);
+    // The engine-side belt clamps the degenerate values.
+    lua.load("camera.set_zoom(0.001)").exec().unwrap();
+    assert_eq!(crate::core::draw_context::cam_zoom(), 0.05);
+    lua.load("camera.set_zoom(999)").exec().unwrap();
+    assert_eq!(crate::core::draw_context::cam_zoom(), 20.0);
+    // And rejects the junk with the runtime's message.
+    let err = lua.load("camera.set_zoom(0)").exec();
+    assert!(err.is_err(), "zoom 0 must error");
+    camera_reset();
 }

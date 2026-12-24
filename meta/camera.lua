@@ -16,6 +16,17 @@ camera = {}
 ---subsystem; read these, do not write them (use `camera.set`).
 camera.x = 0
 
+---The view scale mirror (1.0 = one world pixel per game pixel). Read it;
+---change it through `camera.set_zoom`.
+camera.zoom = 1.0
+
+---Sets the view scale: 2.0 halves the visible world (zoomed in), 0.5
+---doubles it. Clamped to 0.05..20. zoom != 1 trades the pixel grid for
+---view coverage - the follow/bounds math and the world/screen transforms
+---all speak the scaled view.
+---@param z number  positive scale, clamped 0.05..20
+function camera.set_zoom(z) end
+
 ---The current view offset, in game pixels. See `camera.x`.
 camera.y = 0
 

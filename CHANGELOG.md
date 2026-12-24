@@ -32,6 +32,20 @@ Features:
   `data/level_test.json`. Library research (hand-rolled immediate UI vs
   Slab vs Tiled vs Rust GUIs) and the E2.1-E2.7 roadmap live in 0108. The
   model contract is headless-tested on both flavors.
+- Camera zoom (3.0): `camera.set_zoom(z)` plus the `camera.zoom` mirror -
+  the view scale rides the RT modelview as `S(zoom) * T(-offset)` (screen =
+  (world - offset) * zoom; the zoom pivots at the camera position). zoom != 1
+  trades the pixel grid for view coverage (tools, HD2D); pixel-perfect games
+  stay at 1.0. The follow and bounds math speak the scaled view
+  (GAME_W / zoom world pixels), and `world_to_screen` / `screen_to_world`
+  round-trip through the zoom. Two engine fixes rode in with it: the frame's
+  batch now flushes inside the draw-scope drop while the camera matrix is
+  still live (rlgl uploads the modelview uniform at flush time - clearing
+  first baked identity and the camera never reached the RT), and the
+  translation sign is -offset (the device report called the +offset build
+  "controls are reversed"). Headless: the composition matrix asserts the
+  (60,60)@cam(40,0)z2 -> (40,120) mapping; on-GPU: the camera example's
+  USAGI_CAMERA_SMOKE self-run (translation + zoom rows, both PASS).
 - `usagi.write_json(path, t)` / `usagi.write_text(path, s)` — dev-only
   writes into the project's `data/` subtree (docs/0003 P2.14, the 0108 E2.2
   engine diff): the write-side counterpart of the data readers, sharing

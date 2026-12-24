@@ -61,12 +61,31 @@ thread_local! {
     static SPRITE_SHADER: Cell<Option<SpriteShaderBinding>> = const { Cell::new(None) };
 }
 
-/// World-to-screen offset in game pixels (P2.1). Integer type is the
-/// pixel-grid contract, not an optimization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// World-to-screen offset in game pixels (P2.1) plus the view scale (the
+/// 3.0 zoom feature). Integer offset type is the pixel-grid contract, not
+/// an optimization; zoom is a plain float (zoom != 1 trades the pixel grid
+/// for view coverage - tools and HD2D want it, pixel-perfect games stay
+/// at 1.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub x: i32,
     pub y: i32,
+    /// Default 1.0, NOT 0: Camera::default() must stay the identity view.
+    /// (The derive would give 0.0; the explicit impl below fixes it.)
+    pub zoom: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { x: 0, y: 0, zoom: 1.0 }
+    }
+}
+
+impl Camera {
+    /// The identity view: no offset, no zoom.
+    fn is_identity(&self) -> bool {
+        self.x == 0 && self.y == 0 && self.zoom == 1.0
+    }
 }
 
 /// The camera push/pop stack plus the live offset. `current` starts at the
@@ -102,7 +121,11 @@ impl CameraStack {
     }
 
     fn set(&mut self, x: i32, y: i32) {
-        self.current = Camera { x, y };
+        self.current = Camera { x, y, zoom: self.current.zoom };
+    }
+
+    fn set_zoom(&mut self, zoom: f32) {
+        self.current.zoom = zoom;
     }
 
     fn offset(&self) -> Camera {
@@ -165,6 +188,21 @@ impl Drop for DrawScope {
         clip_force_end();
         // Same leak rule for the camera: the overlay draws that follow the
         // drop (flash, transition, fps) speak RT pixels, not world pixels.
+        // BUT the clear must not outrun the frame's own batch: rlglDraw
+        // uploads State.modelview as a shader uniform at FLUSH time (the
+        // matMVP glUniformMatrix4fv in rlgl.h), and this drop runs before
+        // the guard's EndTextureMode flush - clearing first bakes the
+        // identity and every camera draw of the frame renders unshifted
+        // (the 3.0 zoom debug round: cam_apply set m12=40, the blit-time
+        // readback said 0). Flush the pending vertices here, while the
+        // camera matrix is still live; the EndTextureMode flush then sees
+        // an empty batch. A live clip already flushed everything through
+        // clip_force_end (EndScissorMode flushes), so that path just pays
+        // an empty-flush no-op.
+        let live = CAM_STACK.with(|s| s.borrow().offset());
+        if !live.is_identity() {
+            unsafe { rlDrawRenderBatchActive(); }
+        }
         cam_clear_matrix();
         // And for the target stack: an unclosed target must not leak past
         // the frame (the guard's EndTextureMode below already restores the
@@ -292,6 +330,7 @@ pub fn with_draw<R>(
 
 unsafe extern "C" {
     fn rlSetMatrixModelview(view: ffi::Matrix);
+    fn rlGetMatrixModelview() -> ffi::Matrix;
 }
 
 /// Identity matrix (column-major, rlgl layout) - mirrors `MatrixIdentity()`
@@ -327,17 +366,77 @@ pub fn matrix_translation(x: f32, y: f32) -> ffi::Matrix {
     }
 }
 
+/// Uniform 2D scale (the camera zoom). m15 = 1.0 keeps the w divide.
+pub fn matrix_scale(s: f32) -> ffi::Matrix {
+    let mut m = matrix_identity();
+    m.m0 = s;
+    m.m5 = s;
+    m
+}
+
+/// 4x4 multiply, row-major (the same contraction vb.rs's helper runs; kept
+/// local because the vb module is private to the gfx surface).
+pub fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::Matrix {
+    let (l, r) = (
+        [
+            left.m0, left.m1, left.m2, left.m3, left.m4, left.m5, left.m6, left.m7, left.m8,
+            left.m9, left.m10, left.m11, left.m12, left.m13, left.m14, left.m15,
+        ],
+        [
+            right.m0, right.m1, right.m2, right.m3, right.m4, right.m5, right.m6, right.m7,
+            right.m8, right.m9, right.m10, right.m11, right.m12, right.m13, right.m14,
+            right.m15,
+        ],
+    );
+    let mut out = [0.0f32; 16];
+    for row in 0..4 {
+        for col in 0..4 {
+            out[row * 4 + col] = (0..4)
+                .map(|k| l[row * 4 + k] * r[k * 4 + col])
+                .sum();
+        }
+    }
+    ffi::Matrix {
+        m0: out[0], m1: out[1], m2: out[2], m3: out[3],
+        m4: out[4], m5: out[5], m6: out[6], m7: out[7],
+        m8: out[8], m9: out[9], m10: out[10], m11: out[11],
+        m12: out[12], m13: out[13], m14: out[14], m15: out[15],
+    }
+}
+
 /// Binds the current camera offset into rlgl's modelview. Called from
 /// `DrawScope::set` (inside texture mode, after raylib reset it to identity).
 pub fn cam_apply() {
     let cam = CAM_STACK.with(|s| s.borrow().offset());
-    let m = if cam == Camera::default() {
+    let m = if cam.is_identity() {
         matrix_identity()
     } else {
-        matrix_translation(cam.x as f32, cam.y as f32)
+        // screen = (world - offset) * zoom: the camera.x mirror and the
+        // runtime's world_to_screen both speak "the camera sits at world
+        // offset", so the modelview must translate by -offset (content
+        // moves opposite the camera - the user's device report called the
+        // +offset version "controls are reversed"). The scale composes
+        // FIRST in vertex order (M = S * T), so zoom=1 reproduces the
+        // historical bit-for-bit translation path.
+        //
+        // NOTE on the multiply operand order: the local matrix_multiply
+        // contracts raw slots row-major ([row*4+col] = sum over l[row*4+k]
+        // * r[k*4+col]), the same convention as the vb.rs helper. Read
+        // back through raylib's column-major Matrix that lands as "apply
+        // the LEFT argument first, then the RIGHT" on the vertex - so
+        // (translation, scale) here is S*T, and m12 lands at s*tx (the
+        // zoom pivots at the camera position, not the world origin). The
+        // zoom=1 path skips the multiply entirely.
+        let t = matrix_translation(-(cam.x as f32), -(cam.y as f32));
+        if cam.zoom == 1.0 {
+            t
+        } else {
+            matrix_multiply(&t, &matrix_scale(cam.zoom))
+        }
     };
     unsafe { rlSetMatrixModelview(m) };
 }
+
 
 /// Restores the identity modelview. Called from the `DrawScope` drop so the
 /// engine's own overlay draws (flash, transition, fps) stay in RT pixels.
@@ -351,6 +450,18 @@ pub fn cam_clear_matrix() {
 pub fn cam_set(x: f32, y: f32) {
     let (x, y) = (x.floor() as i32, y.floor() as i32);
     CAM_STACK.with(|s| s.borrow_mut().set(x, y));
+}
+
+/// `camera.set_zoom(z)` entry: replaces the view scale (clamped 0.05..20;
+/// the caller validates, this is the belt).
+pub fn cam_set_zoom(zoom: f32) {
+    let zoom = zoom.clamp(0.05, 20.0);
+    CAM_STACK.with(|s| s.borrow_mut().set_zoom(zoom));
+}
+
+/// The live view scale, for the `camera.zoom` mirror.
+pub fn cam_zoom() -> f32 {
+    CAM_STACK.with(|s| s.borrow().offset().zoom)
 }
 
 /// `camera.push()` entry: enter a nested view starting from the current offset.

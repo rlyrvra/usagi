@@ -307,6 +307,7 @@ Pass: gates green; default unchanged; opt-in deterministic.
 | 36 | ef304f9 | feat: camera - world-to-screen view state |
 | 37 | f07fcbb | test: camera headless coverage |
 | 38 | 3ac84f3 | docs: camera cheatsheet, guide, and changelog |
+| 111 | 2c9bc18 | feat: camera zoom - set_zoom + the zoom mirror (the scaled view) |
 
 Manual (`just example systems/camera`):
 
@@ -316,8 +317,13 @@ Manual (`just example systems/camera`):
 - [ ] `screen_to_world` / `world_to_screen` round-trip exactly, including
       with the minimap clip active.
 - [ ] Shake/offset (if exercised in the example) composes with follow.
+- [ ] Keys 4/6 zoom out/in; the follow and bounds math cover GAME_W / zoom
+      world pixels; the HUD stays screen-space at every zoom.
+- [ ] USAGI_CAMERA_SMOKE=1 self-run: translation row (world (60,60) at
+      screen (20,60) under camera (40,0)) and the zoom row (world (60,60)
+      at screen (40,120) under zoom 2) both PASS.
 
-Pass: gates green (21 camera tests + full suite); example matches.
+Pass: gates green (24 camera tests + full suite); example matches.
 
 ### 2.6 Splash screen (P2.12 — deliverable 4)
 

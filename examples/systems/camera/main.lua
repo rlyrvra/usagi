@@ -8,6 +8,8 @@
 --   BTN1 / 1 -> toggle the deadzone box visualization (20x14)
 --   BTN2 / 2 -> cycle follow mode: lerp -> tight -> manual camera.set
 --   BTN3 / 3 -> print screen_to_world under the mouse (the picking pattern)
+--   4 / 6    -> zoom out / in (the view scales; the follow covers
+--               GAME_W / zoom world pixels, bounds still clamp)
 --   Z (BTN5) -> USAGI_CAMERA_SMOKE=1 probe: shift the camera 40px and
 --               verify world content moved (gfx.get_px), HUD did not
 --
@@ -79,6 +81,17 @@ function _update(dt)
     local wx, wy = camera.screen_to_world(mx, my)
     log("mouse " .. mx .. "," .. my .. " = world " .. math.floor(wx) .. "," .. math.floor(wy))
   end
+  if input.key_pressed(input.KEY_4) or input.key_pressed(input.KEY_6) then
+    -- 4 zooms out (more world), 6 zooms in (less world).
+    local z = camera.zoom * (input.key_pressed(input.KEY_4) and 1.25 or 0.8)
+    camera.set_zoom(math.max(0.5, math.min(4, z)))
+    -- Re-aim the manual camera / follow: the view covers GAME_W / zoom
+    -- world pixels now, so clamp_bounds re-fits on the next tick.
+    if State.mode == 3 then
+      camera.set(State.px - 160 / camera.zoom, State.py - 90 / camera.zoom)
+    end
+    log("zoom " .. string.format("%.2f", camera.zoom))
+  end
 
   -- Mode 1/2 re-aim the follow target; mode 3 (manual) keeps camera.set.
   if State.mode == 1 or State.mode == 2 then
@@ -98,11 +111,13 @@ function _update(dt)
 
   -- Smoke self-run: place the camera at a known offset, then verify from
   -- the PREVIOUS frame's snapshot that world content moved (get_px reads
-  -- frame N-1). HUD text is excluded: it is drawn after the world and the
-  -- offset moves world content only in appearance.
+  -- frame N-1; the FIRST get_px of a session returns nils, so prime the
+  -- readback a few frames before the probes). HUD text is excluded.
   if State.smoke then
     State.smoke_frame = State.smoke_frame + 1
-    if State.smoke_frame == 10 then
+    if State.smoke_frame == 8 then
+      gfx.get_px(0, 0) -- prime the TTL readback
+    elseif State.smoke_frame == 10 then
       camera.follow(nil)
       camera.set(40, 0)
     elseif State.smoke_frame == 12 then
@@ -114,6 +129,20 @@ function _update(dt)
       else
         log("FAIL: moved=" .. tostring(moved) .. " before=" .. tostring(before))
         error("USAGI_CAMERA_SMOKE: world did not translate")
+      end
+    elseif State.smoke_frame == 18 then
+      -- The zoom row: 2x doubles world distances on screen. The camera
+      -- sits at (40, 0), so the world origin lands at screen (-40*2, 0);
+      -- the landmark at world (60, 60) lands at ((60-40)*2, 60*2) = (40,120).
+      camera.set_zoom(2.0)
+    elseif State.smoke_frame == 20 then
+      local _, _, _, slot = gfx.get_px(40, 120)
+      camera.set_zoom(1.0)
+      if slot == gfx.COLOR_RED then
+        log("PASS: zoom scales the view (world 60,60 at screen 40,120)")
+      else
+        log("FAIL: zoom probe got " .. tostring(slot))
+        error("USAGI_CAMERA_SMOKE: zoom did not scale the view")
       end
     end
   end
@@ -129,7 +158,8 @@ function _draw()
   -- HUD in screen space: these never move with the camera.
   gfx.text("player " .. math.floor(State.px) .. "," .. math.floor(State.py)
     .. "  cam " .. camera.x .. "," .. camera.y, 4, 4, gfx.COLOR_WHITE)
-  gfx.text("1: dz box  2: follow mode  3: pick  Z: smoke", 4, 14, gfx.COLOR_WHITE)
+  gfx.text("1: dz box  2: follow mode  3: pick  4/6: zoom ("
+    .. string.format("%.2f", camera.zoom) .. ")  Z: smoke", 4, 14, gfx.COLOR_WHITE)
   if State.show_dz then
     gfx.rect(160 - 20, 90 - 15, 40, 30, gfx.COLOR_PINK)
     gfx.rect(160 - 1, 90 - 1, 3, 3, gfx.COLOR_WHITE)
