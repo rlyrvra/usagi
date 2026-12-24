@@ -405,8 +405,11 @@ ig.AnimationSheet = Class.extend({
   end,
   draw = function(self, frame, x, y, flip_x, flip_y)
     local sx, sy = self:get_frame_rect(frame)
+    -- Impact passes flips as BOOLEANS; gfx.img_sspr's last two slots are
+    -- f32 numbers, and a raw boolean died in the wrap ("bad argument #8:
+    -- error converting Lua boolean to f32"). Normalize to 0/1.
     gfx.img_sspr(self.image.name, sx, sy, self.frameW, self.frameH,
-      math.floor(x), math.floor(y), flip_x, flip_y)
+      math.floor(x), math.floor(y), flip_x and 1 or 0, flip_y and 1 or 0)
   end,
 })
 

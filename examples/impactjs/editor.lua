@@ -54,7 +54,19 @@ local lib = require("editor_lib")
 local slab = require("slab")
 
 local LEVEL_W, LEVEL_H, TILESIZE = 40, 22, 8
-local TILESET = "tileset.png"
+-- The sprite registry keys images by FILE STEM (tileset.png loads as
+-- "tileset") - a ".png" suffix made has_img always false, so the canvas
+-- never rendered the level (the classic "paint works, nothing appears"
+-- report). Level JSON may still carry Weltmeister-style paths; img_stem
+-- below resolves them.
+local TILESET = "tileset"
+
+---gfx image names are file stems; resolve a loaded layer's tilesetName
+---("tileset.png" -> "tileset") so legacy JSON keeps rendering.
+local function img_stem(name)
+  if not name then return nil end
+  return tostring(name):match("^(.+)%.png$") or tostring(name)
+end
 local STRIP_PAGE = 8 -- brush tiles visible per strip page
 local ZOOM_MAX = 4
 
@@ -170,6 +182,11 @@ local function clamp_cam()
   State.cam.y = math.max(0, math.min(State.cam.y, LEVEL_H * TILESIZE - usagi.GAME_H / State.zoom))
 end
 
+local function set_status(text)
+  State.status = text
+  State.status_t = 2
+end
+
 local function set_zoom(z)
   State.zoom = math.max(1, math.min(ZOOM_MAX, z))
   clamp_cam()
@@ -215,11 +232,6 @@ function _init()
   -- second arg skips Slab's love.handlers interception - the bridge drives
   -- Slab through love.pump instead.
   slab.Initialize({}, true)
-end
-
-local function set_status(text)
-  State.status = text
-  State.status_t = 2
 end
 
 local function commit()
@@ -630,7 +642,11 @@ end
 ---Draws every non-empty cell of a tile layer through the sheet (zoom
 ---aware: world cell -> screen rect, sample rect stays 8px source space).
 local function draw_layer_tiles(layer)
-  if not layer.tilesetName or not gfx.has_img(layer.tilesetName) then
+  -- Legacy JSON carries Weltmeister-style "tileset.png"; the registry
+  -- keys the stem. Resolve once, then hit the image set through the stem
+  -- or nothing on this layer draws.
+  local iname = img_stem(layer.tilesetName)
+  if not iname or not gfx.has_img(iname) then
     return
   end
   if not lib.layer_visible(layer) then
@@ -648,7 +664,7 @@ local function draw_layer_tiles(layer)
         local sx, sy = tile_src(t)
         -- img_sspr_ex for the scaled destination; tint 0 is the engine's
         -- palette-independent pure white (no tint), alpha 1 is opaque.
-        gfx.img_sspr_ex(layer.tilesetName, sx, sy, TILESIZE, TILESIZE,
+        gfx.img_sspr_ex(iname, sx, sy, TILESIZE, TILESIZE,
           math.floor(tx * TILESIZE - State.cam.x) * State.zoom,
           math.floor(ty * TILESIZE - State.cam.y) * State.zoom,
           ts, ts, false, false, 0, 0, 1)
