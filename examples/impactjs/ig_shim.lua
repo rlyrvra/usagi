@@ -298,8 +298,15 @@ ig.Font = Class.extend({
     self.width, self.img_height = gfx.img_size(self.name)
     local row0 = {}
     for x = 0, self.width - 1 do
-      local r, g, b, a = gfx.get_img_px(self.name, x, 0)
-      row0[x + 1] = a or 0
+      -- get_img_px returns (r, g, b, PALETTE_SLOT) and all nils for a fully
+      -- transparent pixel - there is NO alpha in the contract. The old code
+      -- read the slot as alpha: every slot is small (< 128), so the marker
+      -- test `> 127` failed everywhere and the width map came out empty -
+      -- every ig.Font:draw silently cropped to zero glyphs (the demo's
+      -- missing score text). A marker is any OPAQUE pixel (the bake stamps
+      -- row 0 with solid ink), so presence is the alpha signal here.
+      local r = gfx.get_img_px(self.name, x, 0)
+      row0[x + 1] = (r ~= nil) and 255 or 0
     end
     local m = ig.font_metrics(self.width, self.img_height, row0)
     self.widthMap = m.widthMap
@@ -405,11 +412,16 @@ ig.AnimationSheet = Class.extend({
   end,
   draw = function(self, frame, x, y, flip_x, flip_y)
     local sx, sy = self:get_frame_rect(frame)
-    -- Impact passes flips as BOOLEANS; gfx.img_sspr's last two slots are
-    -- f32 numbers, and a raw boolean died in the wrap ("bad argument #8:
-    -- error converting Lua boolean to f32"). Normalize to 0/1.
-    gfx.img_sspr(self.image.name, sx, sy, self.frameW, self.frameH,
-      math.floor(x), math.floor(y), flip_x and 1 or 0, flip_y and 1 or 0)
+    -- gfx.img_sspr has EIGHT slots and the 8th is the trailing ALPHA
+    -- (Option<f32>) - not flips. The old `flip_x and 1 or 0` here fed the
+    -- alpha: facing right (flip_x false) drew the whole sprite at alpha 0,
+    -- the "player vanishes the moment it moves" report. img_sspr_ex is the
+    -- real flip path: flips as booleans (negative source rect), dest
+    -- size, rotation, palette tint, alpha - all explicit. Tint 0 (white)
+    -- with alpha 1 matches the plain img_sspr default exactly.
+    gfx.img_sspr_ex(self.image.name, sx, sy, self.frameW, self.frameH,
+      math.floor(x), math.floor(y), self.frameW, self.frameH,
+      flip_x == true, flip_y == true, 0, 0, 1)
   end,
 })
 
@@ -1339,6 +1351,37 @@ function ig.boot()
     end
   end
   ig.game = ig.system.gameClass()
+  -- Ported code uses Impact's JS method-call syntax on the game singleton
+  -- too: `ig.game.on_coin()` is legal JS (method-call syntax binds `this`)
+  -- but Lua's dot call passes no self, and the fn_wrap wrapper indexed the
+  -- nil (the "attempt to index a nil value (local 'self') in field
+  -- 'on_coin'" report). Bind every prototype method to the instance - the
+  -- same parity ig.input got above - walking the chain ROOT-FIRST so the
+  -- deepest override lands last (the instance's __index resolution order).
+  -- Both spellings keep working: the closure re-binds when the first arg
+  -- is already the instance (a colon call) and passes it as self
+  -- otherwise (a dot call).
+  local chain = {}
+  local p = rawget(ig.game, "_proto")
+    or (getmetatable(ig.game) and getmetatable(ig.game).__index)
+  while p do
+    table.insert(chain, 1, p)
+    local m = getmetatable(p)
+    p = m and m.__index
+  end
+  for _, proto in ipairs(chain) do
+    for name, fn in pairs(proto) do
+      if type(fn) == "function" then
+        local inst = ig.game
+        ig.game[name] = function(a1, ...)
+          if a1 == inst then
+            return fn(inst, ...)
+          end
+          return fn(inst, a1, ...)
+        end
+      end
+    end
+  end
   return ig.game
 end
 
