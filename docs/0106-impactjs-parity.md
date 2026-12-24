@@ -47,7 +47,7 @@ games want the same shim code? Then it is a subsystem, not a shim detail.
 | `ig.Font` | the shim's real bitmap-font loader (marker-row metrics, exact `widthOf`, per-glyph blits) — landed, see the staged plan | kerning tables (Impact has none; spacing is uniform) | Done — shim-side (P3) |
 | `ig.Sound`/`ig.Music` | `sfx`/`music` + buses (P2.2) | none | Done — wrappers only |
 | `ig.Timer` | `timer` (P1.1) | the shim's version mirrors Impact's time base | Shim-only |
-| Camera | `camera` (P2.1 flagship) | none — the shim rides `camera.follow` through a proxy | Done — the engine's is better than Impact's plugins |
+| Camera | `camera` (P2.1 flagship, 3.0 adds `camera.set_zoom`) | none — the shim rides `camera.follow` through a proxy | Done — the engine's is better than Impact's plugins (zoom rides the RT modelview; the follow math speaks the scaled view) |
 | Transitions / cutscene gates | `effect.transition` (P1.9), splash (P2.12) | none | Engine wins |
 | Save/state | save slots (P1.8) | none | Engine wins |
 | `ig.EntityPool` | the draw queue's pools (P1.5) | entity-level pooling is game-specific | Shim-only |
@@ -140,7 +140,7 @@ with the reason recorded:
 | `ig.Timer` (+ `ig.Timer.timers`) | ported (step_all under the shim's step) | **Ported** |
 | `ig.system` instance fields | the `ig.System` instance carries them | **Ported (3.0.0)** |
 | Impact's debug panel | the engine's console + profiler overlays replace it (the engine's own dev tools) | **Replaced** |
-| Weltmeister (the editor) | the native editor, docs/0108, complete through E2.7 (the Slab panels) | **Ported** (native) |
+| Weltmeister (the editor) | the native editor, docs/0108, complete through E2.7 (the Slab panels); the device round fixed the canvas tile blit (the brush now paints visibly) and the zoom status-line crash | **Ported** (native) |
 | Box2D integration | out of scope by design - the engine's `physics` (P2.5) is the story; ported games keep Impact's own trace via the shim | **Removed** (documented) |
 | Impact's module system (`ig.module` graph) | the engine's require chain | **Removed** (headers stay byte-compat) |
 
