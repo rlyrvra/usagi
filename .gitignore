@@ -23,3 +23,5 @@ examples/*/captures/
 
 # Don't duplicate the loveified notetris as it's basically the game
 examples/loveify/notetris
+# flavor build dirs (target is ignored; the flavor variant shadows it)
+/target-luajit/

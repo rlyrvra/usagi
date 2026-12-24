@@ -565,6 +565,15 @@ Features:
   vendored diffs keep Slab flavor-parity clean (the Lua 5.5 for-loop
   assignment, the utf8 fallback on the luajit flavor).
 
+- The Impact shim's public surface completed (docs/0106, the 3.0.0
+  audit): `ig.global` (the host global table), `ig.System` as a real
+  class `ig.main` constructs, the `ig.Loader` stub (loading belongs to
+  the engine's `preload`), and Impact's draw-order hint — `pos.z`
+  round trips on the per-entity facade proxy (no new ECS fragment) and
+  `ig.Game.sortEntities` sorts the roster by z, flagged by non-zero-z
+  spawns. Every Impact API entry is now ported or carries an explicit
+  remove/simplify row in 0106.
+
 Fixes:
 - The editor and the Impact shim's `bind` passed bare `1`/`2`/`3` to
   `input.mouse_pressed/held/released` against the engine's 0-based

@@ -246,3 +246,70 @@ fn ig_shim_sim_facade_fragments_and_game_round_trip() {
     .exec()
     .unwrap();
 }
+
+/// The completion shims (the 3.0.0 audit): ig.global, the ig.System class
+/// ig.main constructs, the ig.Loader stub, and the pos.z draw-order hint
+/// with ig.Game.sortEntities' flag contract - the last few pieces of
+/// Impact's public surface the shim did not carry yet (docs/0106).
+#[test]
+fn ig_shim_completion_global_system_loader_and_z_sort() {
+    let lua = Lua::new();
+    setup_api(&lua, false).unwrap();
+    preload_shim(&lua);
+    lua.load(
+        r##"
+        local ig = require("ig_shim")
+
+        -- ig.global is the host global table (Impact's `window`).
+        assert(ig.global == _G, "ig.global aliases the global table")
+
+        -- ig.main constructs a real ig.System instance (class surface).
+        assert(type(ig.System) == "table" and ig.System.prototype, "ig.System is a class")
+        ig.main("#canvas", nil, 42, 320, 180, 2)
+        assert(ig.system.width == 320 and ig.system.height == 180, "System carries the size")
+        assert(ig.system.fps == 42 and math.abs(ig.system.tick - 1 / 42) < 1e-9, "System carries fps/tick")
+        assert(ig.system.scale == 2, "System carries the scale")
+
+        -- The Loader stub: records, load/end flip done, no second pipeline.
+        local loader = ig.Loader(function() end)
+        assert(loader.done == false, "the Loader starts unfinished")
+        loader:load()
+        assert(loader.done == true, "load completes immediately (the engine owns loading)")
+
+        -- pos.z: the draw-order hint round trips without an ECS fragment.
+        Zig = ig.Entity.extend({
+          size = { x = 4, y = 4 },
+          gravityFactor = 0,
+          init = function(self, x, y, settings)
+            self.parent(x, y, settings)
+            if settings and settings.z then
+              self.pos.z = settings.z
+            end
+          end,
+        })
+        local game = ig.Game()
+        local high = game:spawnEntity("Zig", 8, 0, {})
+        local again = game:spawnEntity("Zig", 16, 0, {})
+        assert(high.pos.z == 0, "z defaults to 0")
+
+        -- A post-spawn write round trips on the proxy (ports that reach in
+        -- after spawnEntity get the real value back).
+        high.pos.z = 5
+        assert(high.pos.z == 5, "the z hint round trips")
+        high.pos.z = 0
+
+        -- The flag contract: a non-zero z AT SPAWN (the Impact flow - init
+        -- reads settings) flips the sort; the next update reorders the
+        -- roster; a zero-z spawn pays nothing.
+        local low = game:spawnEntity("Zig", 0, 0, { z = 5 })
+        assert(game._doSortEntities == true, "the non-zero z flipped the sort flag")
+        game:update()
+        assert(game.entities[1] == high and game.entities[2] == again
+          and game.entities[3] == low,
+          "the roster sorted by z (z=0 draws first, z=5 last)")
+        assert(game._doSortEntities == false, "the sort cleared its flag")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}

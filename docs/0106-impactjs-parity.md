@@ -111,3 +111,38 @@ five friction points, ranked:
 - The shim's faithful physics port measurably loses to `physics` (P2.5)
   on the same level -> the shim re-implements on usagi's body model
   instead of its own trace.
+
+## The completeness audit (3.0.0, patch 103)
+
+The full ImpactJS public API surface (impactjs.com/documentation) checked
+against the shim, row by row - every entry is ported, or removed/simplified
+with the reason recorded:
+
+| Impact surface | The shim / engine | Status |
+| --- | --- | --- |
+| `ig.Class` (extend/inject) | the shim's closure Class | **Ported** |
+| `ig.module` / `.requires` / `.defines` | accepted as no-op headers (the engine's own require chain replaces the loader) | **Simplified** (byte-compat: module heads paste in) |
+| `ig.main(canvasId, game, fps, w, h, scale, cb)` | records and constructs `ig.System`; `ig.boot()` (from the demo's `_init`) starts | **Ported** (boot ownership differs - the engine owns the run loop) |
+| `ig.System` | a real class now: `ig.main` builds the instance (`width/height/fps/tick/scale/gameClass`) | **Ported (3.0.0)** - was an anonymous table |
+| `ig.Loader` | a stub: records `(gameClass, resources)`, `load()`/`end()` flip `done` - loading belongs to the engine's `preload` API | **Simplified** (no second loading pipeline; `onLoaded` hook fires on load) |
+| `ig.global` | aliases the Lua global table (`_G`), Impact's `window` | **Ported (3.0.0)** |
+| `ig.Game` (spawnEntity/removeEntity/getEntityByName/getEntitiesByType/loadLevel/update/draw) | full port over the ECS; loadLevel takes the Weltmeister JSON shape | **Ported** |
+| `ig.Game.sortEntities` + `pos.z` | the draw-order hint: z lives on the per-entity facade proxy (rawset/rawget, not an ECS fragment); a non-zero z at spawn flips `_doSortEntities`, `update` sorts by z, `sortEntities(true)` forces | **Ported (3.0.0)** |
+| `ig.Entity` (physics/trace, type/checkAgainst/collides, health/receiveDamage/kill, anims, flip, touches, standing) | the faithful port, fragment-backed through the facade (docs/0107) | **Ported** |
+| `ig.EntityPool` | the draw queue's pools (P1.5); entity pooling is game-specific | **Simplified** |
+| `ig.Input` (bind/unbind/state/pressed/released/mouse) | full port incl. Impact action names; DOT-call bound singletons | **Ported** |
+| `ig.Map` / `ig.CollisionMap` (trace) / `ig.BackgroundMap` (repeat, preRender) | ported; trace semantics documented in 0105 | **Ported** |
+| `ig.Animation` / `ig.AnimationSheet` | ported (per-entity objects, the Impact ownership model) | **Ported** |
+| `ig.Image` | ported over `gfx` images | **Ported** |
+| `ig.Font` | real bitmap-font metrics (the marker-row scan, `ig.font_metrics`) | **Ported** |
+| `ig.Sound` / `ig.Music` | ported over the engine's audio buses | **Ported** |
+| `ig.SoundManager` | internal to Impact's stack - no port surface | **Removed** (internal) |
+| `ig.Timer` (+ `ig.Timer.timers`) | ported (step_all under the shim's step) | **Ported** |
+| `ig.system` instance fields | the `ig.System` instance carries them | **Ported (3.0.0)** |
+| Impact's debug panel | the engine's console + profiler overlays replace it (the engine's own dev tools) | **Replaced** |
+| Weltmeister (the editor) | the native editor, docs/0108, complete through E2.7 (the Slab panels) | **Ported** (native) |
+| Box2D integration | out of scope by design - the engine's `physics` (P2.5) is the story; ported games keep Impact's own trace via the shim | **Removed** (documented) |
+| Impact's module system (`ig.module` graph) | the engine's require chain | **Removed** (headers stay byte-compat) |
+
+The audit's additions are headless-tested
+(`ig_shim_completion_global_system_loader_and_z_sort`) on both flavors.

@@ -738,3 +738,21 @@ the manual checklist above, on the commit hashes listed in each section.
 | Editor layers + zoom | 85-87 | | | |
 | Editor entity inspector | 88-90 | | | |
 | Editor ergonomics (resize/rect/autotile) | 91-92 | | | |
+
+## The shim-completion series — the Impact surface audit (patch 103)
+
+The last four pieces of Impact's public API the shim lacked, the
+headless lock, and the 0106 row-by-row audit table.
+
+| # | Commit | What |
+| --- | --- | --- |
+| 103 | (this commit) | feat: the shim completion - ig.global, ig.System, ig.Loader, the pos.z draw-order hint + the test + the 0106 audit table |
+
+Manual:
+
+- [ ] `ig.main` still boots the demo (`just example impactjs`): the
+      System instance carries width/height/fps/scale; the game runs.
+- [ ] `ig.global` reaches the globals; the Loader stub boots without a
+      second pipeline.
+- [ ] Entities spawned with a settings z draw in z order (the shim's
+      roster sorts at update); zero-z ports pay nothing.

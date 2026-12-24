@@ -31,6 +31,11 @@
 
 local ig = {}
 
+-- === ig.global ===
+-- Impact games reach the host environment through ig.global (the window
+-- object on the web). The engine's global table is the honest equivalent.
+ig.global = _G
+
 -- === ig.Class ===
 --
 -- Impact's inheritance: extend to subclass, inject to mutate, and
@@ -752,11 +757,20 @@ local proxy_mt = {
   __index = function(t, k)
     if k == "x" then return E.get(t._ev, t._fx) end
     if k == "y" then return E.get(t._ev, t._fy) end
+    if k == "z" then return rawget(t, "_z") or 0 end
     return nil
   end,
   __newindex = function(t, k, v)
     if k == "x" then E.set(t._ev, t._fx, v) return end
     if k == "y" then E.set(t._ev, t._fy, v) return end
+    if k == "z" then
+      -- Impact's z is a draw-order hint, not a physics fragment: it lives
+      -- on the proxy (per entity, survives via the facade), never the ECS.
+      -- rawset/rawget: the proxy's own metatable must not intercept the
+      -- hint slot's storage (a plain indexed write would re-enter here).
+      rawset(t, "_z", v)
+      return
+    end
   end,
 }
 
@@ -1090,6 +1104,11 @@ ig.Game = Class.extend({
     if ent.name then
       self.namedEntities[ent.name] = ent
     end
+    -- Impact's draw-order hint: any entity with a non-zero z flips the
+    -- sort flag for the next update (ig.Game.sortEntities' contract).
+    if ent.pos and ent.pos.z ~= 0 then
+      self._doSortEntities = true
+    end
     return ent
   end,
 
@@ -1138,7 +1157,20 @@ ig.Game = Class.extend({
     return self.namedEntities[name]
   end,
 
+  sortEntities = function(self, force)
+    -- Impact's Game.sortEntities: draw order follows pos.z. Sorting runs
+    -- only when a non-zero z appeared since the last sort (or force) so
+    -- plain ports pay nothing.
+    if force or self._doSortEntities then
+      table.sort(self.entities, function(a, b)
+        return (a.pos and a.pos.z or 0) < (b.pos and b.pos.z or 0)
+      end)
+      self._doSortEntities = false
+    end
+  end,
+
   update = function(self)
+    self:sortEntities()
     -- 1. The per-entity update pass: ONE evolved query over living
     --    entities, facades from the chunk components, Impact's update()
     --    contract per instance. The roster (this step's ECS view) doubles
@@ -1245,25 +1277,45 @@ ig._in_iteration = false
 -- scale, loadCallback). On usagi the window/config already exist; ig.main
 -- records the class and ig.boot() (from the demo's _init) instantiates it.
 
-ig.system = {
-  width = 0,
-  height = 0,
-  fps = 60,
-  tick = 1 / 60,
-  scale = 1,
-}
+ig.System = Class.extend({
+  init = function(self, _canvas, GameClass, fps, width, height, scale)
+    self.width = width or usagi.GAME_W
+    self.height = height or usagi.GAME_H
+    self.fps = fps or 60
+    self.tick = 1 / self.fps
+    self.scale = scale or 1
+    self.gameClass = GameClass
+  end,
+})
 
 ig.game = nil
 ig.input = nil
 
 function ig.main(_canvas, GameClass, fps, width, height, scale, _loadCallback)
-  ig.system.width = width or usagi.GAME_W
-  ig.system.height = height or usagi.GAME_H
-  ig.system.fps = fps or 60
-  ig.system.tick = 1 / (fps or 60)
-  ig.system.scale = scale or 1
-  ig.system.gameClass = GameClass
+  ig.system = ig.System(_canvas, GameClass, fps, width, height, scale)
 end
+
+-- === ig.Loader (simplified) ===
+-- Impact preloads its resources before boot; usagi's engine owns loading
+-- (the `preload` API resolves assets lazily). The shim's Loader records
+-- the constructor arguments and lets ig.boot() start the game right away,
+-- so ported boot code keeps its shape without a second loading pipeline.
+ig.Loader = Class.extend({
+  init = function(self, gameClass, _resources)
+    self.gameClass = gameClass
+    self.done = false
+  end,
+  load = function(self)
+    -- No second loading pass: the engine's preload path handles it.
+    self.done = true
+    if self.onLoaded then
+      self:onLoaded()
+    end
+  end,
+  ["end"] = function(self)
+    self.done = true
+  end,
+})
 
 -- Called from the demo's _init (the engine owns the real boot sequence).
 function ig.boot()
