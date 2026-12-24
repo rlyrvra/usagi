@@ -330,7 +330,6 @@ pub fn with_draw<R>(
 
 unsafe extern "C" {
     fn rlSetMatrixModelview(view: ffi::Matrix);
-    fn rlGetMatrixModelview() -> ffi::Matrix;
 }
 
 /// Identity matrix (column-major, rlgl layout) - mirrors `MatrixIdentity()`
