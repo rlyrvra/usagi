@@ -61,7 +61,7 @@ pub fn register_console_api(lua: &Lua, console: &Rc<RefCell<Console>>, dev: bool
             }
             sink.borrow_mut().push_line(&parts.join("\t"));
             // Stdout keeps flowing (the log is the source of truth).
-            let _ = original.call::<()>(LuaMultiValue::from_iter(args.into_iter()));
+            let _ = original.call::<()>(LuaMultiValue::from_iter(args));
             Ok(())
         })?;
         lua.globals().set("print", shim)?;

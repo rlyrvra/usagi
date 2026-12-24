@@ -703,7 +703,7 @@ thread_local! {
     /// free unloads explicitly while the context is alive, and process exit
     /// lets the OS reclaim — the engine's own GL-singleton contract (vb.rs,
     /// the font atlas, the stock programs).
-    static POOLS: RefCell<Vec<Option<ManuallyDrop<Pool>>>> = RefCell::new(Vec::new());
+    static POOLS: RefCell<Vec<Option<ManuallyDrop<Pool>>>> = const { RefCell::new(Vec::new()) };
     /// The default handle (1-based): the most recent successful init.
     static ACTIVE: Cell<usize> = const { Cell::new(0) };
 }
@@ -1150,7 +1150,7 @@ fn pool_spawn(idx: usize, specs: Vec<[f32; KIN_FLOATS]>) -> LuaResult<u32> {
     let mut spawned = 0u32;
     POOLS.with(|p| {
         let mut slot = p.borrow_mut();
-        let Some(pool) = slot[idx].as_mut().map(|m| &mut **m) else {
+        let Some(pool) = slot[idx].as_deref_mut() else {
             return Err(mlua::Error::external(
                 "gfx.gpu_part_spawn: no pool — call gfx.gpu_part_init first",
             ));

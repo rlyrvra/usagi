@@ -417,7 +417,9 @@ fn bez2_points(x1: f32, y1: f32, cx: f32, cy: f32, x2: f32, y2: f32) -> Vec<Vect
         .collect()
 }
 
-/// Cubic bezier samples (two control points).
+/// Cubic bezier samples (two control points). Argument lists mirror the
+/// Lua surface positionally on purpose, so 8 params is the shape here.
+#[allow(clippy::too_many_arguments)]
 fn bez3_points(
     x1: f32,
     y1: f32,
@@ -521,7 +523,6 @@ fn draw_elli_fill(x: f32, y: f32, rx: f32, ry: f32, slot: Slot, alpha: Alpha) ->
     let tint = shape_color(slot, alpha);
     with_draw(|d| {
         d.draw_ellipse(x.round() as i32, y.round() as i32, rx, ry, tint);
-        ()
     })?;
     Ok(())
 }
@@ -560,7 +561,6 @@ fn draw_pie_fill(x: f32, y: f32, r: f32, a0: f32, a1: f32, slot: Slot, alpha: Al
             RING_SEGS,
             tint,
         );
-        ()
     })?;
     Ok(())
 }
@@ -578,6 +578,7 @@ fn draw_pie(x: f32, y: f32, r: f32, a0: f32, a1: f32, slot: Slot, alpha: Alpha) 
 
 /// Thick sector stroke: the closed arc+center path through the centered
 /// stroker (the miter clamp handles the two sharp corners at the center).
+#[allow(clippy::too_many_arguments)]
 fn draw_pie_ex(
     x: f32,
     y: f32,
@@ -598,6 +599,7 @@ fn draw_pie_ex(
 }
 
 /// Annulus sector via DrawRing: the centered arc stroke.
+#[allow(clippy::too_many_arguments)]
 fn draw_arc_ex(
     x: f32,
     y: f32,
@@ -623,7 +625,6 @@ fn draw_arc_ex(
             RING_SEGS,
             tint,
         );
-        ()
     })?;
     Ok(())
 }
@@ -631,6 +632,7 @@ fn draw_arc_ex(
 /// Rounded-rect stroke INWARD (the proposal's carve-out: the band stays
 /// inside (x, y, w, h)): the nominal outline + the outline inset by the
 /// full thickness, filled as one ring.
+#[allow(clippy::too_many_arguments)]
 fn draw_rrect_ex(
     x: f32,
     y: f32,
@@ -710,7 +712,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         let tint = shape_color(c, a);
         with_draw(|d| {
             d.draw_ellipse_lines(x.round() as i32, y.round() as i32, rx, ry, tint);
-            ()
         })?;
         Ok(())
     })?;
@@ -742,7 +743,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
             let tint = shape_color(c, a);
             with_draw(|d| {
                 d.draw_ellipse_lines(x.round() as i32, y.round() as i32, rx, ry, tint);
-                ()
             })?;
         }
         Ok(())
@@ -1086,7 +1086,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 12,
                 tint,
             );
-            ()
         })?;
         Ok(())
     })?;
@@ -1106,7 +1105,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 12,
                 tint,
             );
-            ()
         })?;
         Ok(())
     })?;
@@ -1140,7 +1138,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                     12,
                     tint,
                 );
-                ()
             })?;
         }
         Ok(())
@@ -1167,7 +1164,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                     12,
                     tint,
                 );
-                ()
             })?;
         }
         Ok(())
