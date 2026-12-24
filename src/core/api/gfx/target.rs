@@ -71,11 +71,17 @@ pub(crate) fn register_targets(
     )?;
     gfx_tbl.set(
         "target_new",
+        // Tags cover the REQUIRED args only (the wrap contract): opts is a
+        // trailing Option, so the 3-arg form gfx.target_new("minimap", 64, 64)
+        // must pass the validator - a concrete 4th tag made it mandatory and
+        // every opts-less call died with "bad argument #4 (table expected,
+        // got nil)" on both flavors (the render_target example was the
+        // symptom). Mirrors shader_uniform's all-`any` shape.
         wrap(
             lua,
             new_fn,
             "gfx.target_new",
-            &["string", "number", "number", "table"],
+            &["string", "number", "number"],
         )?,
     )?;
 
@@ -138,12 +144,26 @@ pub(crate) fn register_targets(
     )?;
     gfx_tbl.set(
         "target_draw",
+        // alpha is a trailing Option (the doc line above says `alpha?`) - the
+        // 3-arg form must pass; a concrete 4th tag made it required.
         wrap(
             lua,
             draw_fn,
             "gfx.target_draw",
-            &["string", "number", "number", "number"],
+            &["string", "number", "number"],
         )?,
+    )?;
+
+    // gfx.target_exists(name) - bool. The creation queue applies next
+    // frame, so games need a cheap readiness probe before target_begin
+    // (the render_target example's first _draw died on the deferral).
+    let has_targets = Rc::clone(targets);
+    let has_fn = lua.create_function(move |_, name: String| {
+        Ok(has_targets.borrow().get(&name).is_some())
+    })?;
+    gfx_tbl.set(
+        "target_exists",
+        wrap(lua, has_fn, "gfx.target_exists", &["string"])?,
     )?;
 
     // gfx.target_size(name) - (w, h); errors name the target set.

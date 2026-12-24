@@ -1057,6 +1057,13 @@ function gfx.target_end() end
 ---@param alpha? number  opacity 0..1
 function gfx.target_draw(name, x, y, alpha) end
 
+---True when the named target exists in the registry (creation is
+---deferred: `gfx.target_new` applies next frame, so gate the first
+---`gfx.target_begin` on this).
+---@param name string  the registry name
+---@return boolean
+function gfx.target_exists(name) end
+
 ---The named target's `(width, height)`. Errors name the registry when
 ---the target does not exist.
 ---@param name string  the registry name

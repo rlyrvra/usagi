@@ -204,3 +204,52 @@ fn wrap_short_call_still_names_missing_nonany_index() {
         "expected the named-index short-arg rejection, got: {s}"
     );
 }
+
+#[test]
+fn wrap_tags_cover_required_args_only_trailing_option_passes() {
+    // The gfx.target_new / gfx.target_draw shape: a raw closure whose
+    // trailing slot is an mlua Option (opts table / alpha), with tags that
+    // cover only the REQUIRED prefix. The 3-arg call must pass the
+    // validator on both flavors and land with the Option filled as None.
+    // Both bindings used to carry a concrete tag for the optional slot,
+    // which made it mandatory: every opts-less target_new died with
+    // "bad argument #4 (table expected, got nil)" (the render_target
+    // example, both flavors). Locks the wrap contract: tags.len() is the
+    // REQUIRED arity; trailing Options ride the validator's trailing `...`.
+    let lua = Lua::new();
+    install_wrap_helper(&lua).unwrap();
+    let raw = lua
+        .create_function(|_, (a, b, c, opts): (LuaString, f32, f32, Option<LuaTable>)| {
+            Ok(format!(
+                "{}|{}|{}|{}",
+                a.to_string_lossy(),
+                b,
+                c,
+                opts.is_none()
+            ))
+        })
+        .unwrap();
+    let wrapped = wrap(&lua, raw, "test.target_new", &["string", "number", "number"]).unwrap();
+    lua.globals().set("tnew", wrapped).unwrap();
+    let got: String = lua
+        .load("return tnew('minimap', 64, 64)")
+        .eval()
+        .expect("the 3-arg form against a 3-tag/4-tuple wrap must pass");
+    assert!(got.contains("minimap") && got.contains("true"), "got: {got}");
+    // The 4-arg form still validates its typed prefix.
+    let got: String = lua
+        .load("return tnew('soft', 64, 64, { filter = 'linear' })")
+        .eval()
+        .unwrap();
+    assert!(got.contains("false"), "got: {got}");
+    // And a bad REQUIRED arg still errors with the index named.
+    let err = lua
+        .load("tnew('x', 'not-a-number', 64)")
+        .exec()
+        .expect_err("bad #2 must be rejected");
+    let s = err.to_string();
+    assert!(
+        s.contains("argument #2") && s.contains("number expected"),
+        "expected the named-index type rejection, got: {s}"
+    );
+}
