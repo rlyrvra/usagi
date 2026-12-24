@@ -71,22 +71,11 @@ impl Session {
             self.diag
                 .set_enabled(self.debug_overlay == super::DebugOverlay::Profiler);
         }
-        // Console toggle (P2.4): Ctrl + the configured key, so a plain key
-        // never collides with game bindings. Dev builds only (the toggle is
-        // the dev gate; the module exists everywhere for the shared print
-        // buffer).
-        if self.dev
-            && self.console_key_code > 0
-            && self
-                .input_bridge
-                .state
-                .get()
-                .key_pressed(self.console_key_code)
-            && (self.rl.is_key_down(KeyboardKey::KEY_LEFT_CONTROL)
-                || self.rl.is_key_down(KeyboardKey::KEY_RIGHT_CONTROL))
-        {
-            self.console.borrow_mut().toggle();
-        }
+        // Console toggle (P2.4): moved into frame.rs AFTER the input sample
+        // - it reads the RAW snapshot, not this swallowed bridge state. The
+        // old path here read last frame's swallowed state, and while the
+        // console was open the capture had already stripped the toggle key's
+        // pressed edge: the console opened once and could never close.
         // Caps Lock counts as ctrl: users remap caps to ctrl at the OS level,
         // but raylib/GLFW often sees the raw scancode and misses the remap.
         let ctrl_held = self.rl.is_key_down(KeyboardKey::KEY_LEFT_CONTROL)

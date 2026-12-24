@@ -189,8 +189,34 @@ impl Session {
         );
         let console_open = self.console.borrow().is_open();
         let capture_swallow = self.pause.open || self.pause.just_closed() || console_open;
+        // The console owns the keys while it is open: the line editor and the
+        // Ctrl+key toggle must see the RAW presses. The swallow's job is to
+        // keep typed keys from Lua, not to starve the console - masking the
+        // toggle key into the snapshot stripped its pressed edge before the
+        // toggle or the editor ever saw it, so the console opened once and
+        // could never be closed (nor typed into). `raw` is the pre-swallow
+        // snapshot; the Lua bridge below still gets the swallowed one.
+        let raw = sampled;
         self.input_swallow.update(&sampled, capture_swallow);
         self.input_swallow.apply(&mut sampled);
+        // Console toggle (P2.4): Ctrl + the configured key, read from the RAW
+        // snapshot this frame (dev builds only; the toggle is the dev gate).
+        // The old path read last frame's swallowed bridge state, one frame
+        // late AND edge-stripped while open. The toggle key is excluded from
+        // the editor below and stripped from the Lua snapshot, so the toggle
+        // press never reaches either.
+        let ctrl_down = self.rl.is_key_down(KeyboardKey::KEY_LEFT_CONTROL)
+            || self.rl.is_key_down(KeyboardKey::KEY_RIGHT_CONTROL);
+        if self.dev
+            && self.console_key_code > 0
+            && raw.key_pressed(self.console_key_code)
+            && ctrl_down
+        {
+            self.console.borrow_mut().toggle();
+        }
+        // The gate below must match the state the toggle just produced (the
+        // opening press opens the console THIS frame).
+        let console_open = self.console.borrow().is_open();
         self.input_bridge.state.set(sampled);
         // After this frame's pressed/released reads.
         self.axis_edges.snapshot(&self.rl);
@@ -228,12 +254,15 @@ impl Session {
             // The console gate (P2.4): _update is paused (same gate as the
             // pause menu; hitstop semantics unchanged), _draw keeps running
             // so the world stays visually alive behind the buffer. Typed
-            // keys were sampled above; feed them to the line editor here
-            // (after the swallow, before the eval) and run the eval seam.
+            // keys were sampled above; feed the RAW snapshot to the line
+            // editor here (the swallow masks them from Lua, not from the
+            // console) and run the eval seam. The console key itself is
+            // never a character: it belongs to the toggle.
+            let console_key = self.console_key_code;
             let submitted = self
                 .console
                 .borrow_mut()
-                .handle_keys(|code| sampled.key_pressed(code));
+                .handle_keys(|code| code != console_key && raw.key_pressed(code));
             if let Some(line) = submitted {
                 self.console_eval(&line);
             }
