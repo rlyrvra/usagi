@@ -223,6 +223,150 @@ function gfx.tri_fill(x1, y1, x2, y2, x3, y3, color, alpha) end
 ---@param entries table<{number, number, number, number, number, number, integer, number?}>
 function gfx.tris_fill(entries) end
 
+-- Path shapes (the 3.0 primitives proposal). Shared rules:
+--   * Coordinates are game-space pixels; `color` is a gfx.COLOR_* slot.
+--   * `alpha` is 0..1, default 1. A shape never blends over itself
+--     (no darker joints or seams when alpha < 1).
+--   * Angles are radians. 0 points +x; positive turns clockwise (y is
+--     down). Arcs sweep from a0 to a1; a sweep of 2*pi or more is a
+--     full turn, and a1 <= a0 draws nothing.
+--   * Strokes on curves and paths are centered on the nominal edge.
+--     Rounded rects stroke inward, staying inside (x, y, w, h).
+--   * Zero or negative size or thickness draws nothing.
+--   * Batches take one entry per shape, fields in the singular's order.
+
+---Flat point list: {x1, y1, x2, y2, ...}. A trailing unpaired value is ignored.
+---@alias Usagi.Points number[]
+
+---Stroked triangle (fills the missing _ex).
+function gfx.tri_ex(x1, y1, x2, y2, x3, y3, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, number, number, integer, number?]>
+function gfx.tris_ex(entries) end
+
+---Ellipse: center (x, y), radii rx and ry.
+---@param x number
+---@param y number
+---@param rx number
+---@param ry number
+---@param color integer
+---@param alpha? number
+function gfx.elli(x, y, rx, ry, color, alpha) end
+function gfx.elli_fill(x, y, rx, ry, color, alpha) end
+function gfx.elli_ex(x, y, rx, ry, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, integer, number?]>
+function gfx.ellis(entries) end
+---@param entries table<[number, number, number, number, integer, number?]>
+function gfx.ellis_fill(entries) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.ellis_ex(entries) end
+
+---Polyline: open path, needs 2+ points.
+---@param points Usagi.Points
+---@param color integer
+---@param alpha? number
+function gfx.polyline(points, color, alpha) end
+---Mitered joins (beveled when very sharp), flat end caps.
+function gfx.polyline_ex(points, thickness, color, alpha) end
+---@param entries table<[Usagi.Points, integer, number?]>
+function gfx.polylines(entries) end
+---@param entries table<[Usagi.Points, number, integer, number?]>
+function gfx.polylines_ex(entries) end
+
+---Polygon: closed path, needs 3+ points, either winding.
+---@param points Usagi.Points  do not repeat the first point at the end
+---@param color integer
+---@param alpha? number
+function gfx.poly(points, color, alpha) end
+---Convex or concave. Self-intersecting input is undefined.
+function gfx.poly_fill(points, color, alpha) end
+function gfx.poly_ex(points, thickness, color, alpha) end
+---@param entries table<[Usagi.Points, integer, number?]>
+function gfx.polys(entries) end
+---@param entries table<[Usagi.Points, integer, number?]>
+function gfx.polys_fill(entries) end
+---@param entries table<[Usagi.Points, number, integer, number?]>
+function gfx.polys_ex(entries) end
+
+---Regular polygon: `sides` >= 3, first vertex at angle `rotation`.
+function gfx.ngon(x, y, r, sides, rotation, color, alpha) end
+function gfx.ngon_fill(x, y, r, sides, rotation, color, alpha) end
+function gfx.ngon_ex(x, y, r, sides, rotation, thickness, color, alpha) end
+---@param entries table<[number, number, number, integer, number, integer, number?]>
+function gfx.ngons(entries) end
+---@param entries table<[number, number, number, integer, number, integer, number?]>
+function gfx.ngons_fill(entries) end
+---@param entries table<[number, number, number, number, integer, number, number?]>
+function gfx.ngons_ex(entries) end
+
+---Arc: curve only. `arc_ex` with a large thickness makes ring segments.
+---@param x number
+---@param y number
+---@param r number
+---@param a0 number  start angle
+---@param a1 number  end angle
+---@param color integer
+---@param alpha? number
+function gfx.arc(x, y, r, a0, a1, color, alpha) end
+function gfx.arc_ex(x, y, r, a0, a1, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.arcs(entries) end
+---@param entries table<[number, number, number, number, number, number, integer, number?]>
+function gfx.arcs_ex(entries) end
+
+---Pie: arc closed through the center.
+function gfx.pie(x, y, r, a0, a1, color, alpha) end
+function gfx.pie_fill(x, y, r, a0, a1, color, alpha) end
+function gfx.pie_ex(x, y, r, a0, a1, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.pies(entries) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.pies_fill(entries) end
+---@param entries table<[number, number, number, number, number, number, integer, number?]>
+function gfx.pies_ex(entries) end
+
+---Rounded rect: radius clamps to min(w, h) / 2; 0 is a sharp rect.
+---@param x number
+---@param y number
+---@param w number
+---@param h number
+---@param radius number
+---@param color integer
+---@param alpha? number
+function gfx.rrect(x, y, w, h, radius, color, alpha) end
+function gfx.rrect_fill(x, y, w, h, radius, color, alpha) end
+function gfx.rrect_ex(x, y, w, h, radius, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.rrects(entries) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.rrects_fill(entries) end
+---@param entries table<[number, number, number, number, number, number, integer, number?]>
+function gfx.rrects_ex(entries) end
+
+---Capsule: all points within r of the segment. Equal ends give a circle.
+function gfx.capsule(x1, y1, x2, y2, r, color, alpha) end
+function gfx.capsule_fill(x1, y1, x2, y2, r, color, alpha) end
+function gfx.capsule_ex(x1, y1, x2, y2, r, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.capsules(entries) end
+---@param entries table<[number, number, number, number, number, integer, number?]>
+function gfx.capsules_fill(entries) end
+---@param entries table<[number, number, number, number, number, number, integer, number?]>
+function gfx.capsules_ex(entries) end
+
+---Bezier: quadratic (one control point) and cubic (two).
+function gfx.bez2(x1, y1, cx, cy, x2, y2, color, alpha) end
+function gfx.bez2_ex(x1, y1, cx, cy, x2, y2, thickness, color, alpha) end
+function gfx.bez3(x1, y1, c1x, c1y, c2x, c2y, x2, y2, color, alpha) end
+function gfx.bez3_ex(x1, y1, c1x, c1y, c2x, c2y, x2, y2, thickness, color, alpha) end
+---@param entries table<[number, number, number, number, number, number, integer, number?]>
+function gfx.bez2s(entries) end
+---@param entries table<[number, number, number, number, number, number, number, integer, number?]>
+function gfx.bez2s_ex(entries) end
+---@param entries table<[number, number, number, number, number, number, number, number, integer, number?]>
+function gfx.bez3s(entries) end
+---@param entries table<[number, number, number, number, number, number, number, number, number, integer, number?]>
+function gfx.bez3s_ex(entries) end
+
 --- Draw an individual sprite from `sprites/<name>.png` at its native
 --- size. Missing names silently no-op (matches `gfx.spr`).
 --- @param name string

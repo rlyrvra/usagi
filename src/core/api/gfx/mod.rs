@@ -30,6 +30,7 @@ mod buffer;
 mod draw;
 mod gpu;
 mod palette;
+mod paths;
 pub(crate) mod particles;
 mod query;
 mod rlgl;
@@ -72,6 +73,7 @@ pub(crate) struct GfxCtx<'a> {
 pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
     query::register(lua, gfx_tbl, ctx)?;
     shape::register(lua, gfx_tbl, ctx)?;
+    paths::register(lua, gfx_tbl, ctx)?;
     text::register(lua, gfx_tbl, ctx)?;
     draw::register(lua, gfx_tbl, ctx)?;
     // Engine-owned draw buffers, both backends (see buffer.rs for the
