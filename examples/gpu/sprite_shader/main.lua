@@ -54,6 +54,12 @@ function _update(dt)
   if input.key_pressed(input.KEY_2) or input.pressed(input.BTN2) then
     State.strength_idx = (State.strength_idx % #STRENGTHS) + 1
     if State.scope_on then
+      -- The uniform needs an ACTIVE scope: State survives a reload but the
+      -- shader scope does not, so BTN2 before the scope is re-established
+      -- errored ("no sprite shader is active"). Mirror the _draw guard.
+      if gfx.sprite_shader_active() == nil then
+        gfx.sprite_shader_set("wave")
+      end
       gfx.sprite_shader_uniform("u_strength", STRENGTHS[State.strength_idx])
     end
   end

@@ -50,10 +50,10 @@ end
 
 function _update(dt)
   local speed = 90 * dt
-  if input.down(input.LEFT) then State.px = State.px - speed end
-  if input.down(input.RIGHT) then State.px = State.px + speed end
-  if input.down(input.UP) then State.py = State.py - speed end
-  if input.down(input.DOWN) then State.py = State.py + speed end
+  if input.held(input.LEFT) then State.px = State.px - speed end
+  if input.held(input.RIGHT) then State.px = State.px + speed end
+  if input.held(input.UP) then State.py = State.py - speed end
+  if input.held(input.DOWN) then State.py = State.py + speed end
   State.px = math.max(0, math.min(WORLD_W, State.px))
   State.py = math.max(0, math.min(WORLD_H, State.py))
 

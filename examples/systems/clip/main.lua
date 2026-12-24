@@ -26,6 +26,7 @@ function _init()
     State.smoke = (os.getenv("USAGI_CLIP_SMOKE") ~= nil)
     State.smoke_frame = 0
     State.smoke_result = nil
+    State.x, State.y = 160, 90 -- the minimap blip's world position
   end
 end
 
@@ -47,6 +48,10 @@ local function draw_world()
 end
 
 function _update(dt)
+  -- The minimap blip orbits the world so the clipped panel shows motion.
+  State.x = 160 + math.cos(usagi.elapsed * 0.8) * 140
+  State.y = 90 + math.sin(usagi.elapsed * 0.8) * 70
+
   if input.key_pressed(input.KEY_1) or input.pressed(input.BTN1) then
     State.minimap = not State.minimap
   end

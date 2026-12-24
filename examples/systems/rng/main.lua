@@ -13,17 +13,9 @@
 -- The log names the seed behind the current stream. Reload mid-run: the
 -- stream (plain data in State) keeps going where it left off.
 
-function _init()
-  State = State or {}
-  State.log = State.log or {}
-  if not State.rng then
-    State.rng = rng.new(42)
-    State.seed_label = "seed 42 (pinned)"
-    State.bookmark = nil
-    reroll()
-  end
-end
-
+-- Helpers BEFORE _init: _init calls reroll(), and a file-scope local is
+-- only an upvalue for functions defined AFTER it - defining these below
+-- _init made the call a GLOBAL lookup and _init died on a nil 'reroll'.
 local function log(text)
   table.insert(State.log, 1, text)
   if #State.log > 4 then table.remove(State.log) end
@@ -49,6 +41,17 @@ local function reroll()
   State.draw3 = {}
   for i = 1, 3 do
     State.draw3[i] = r:pick(State.deck)
+  end
+end
+
+function _init()
+  State = State or {}
+  State.log = State.log or {}
+  if not State.rng then
+    State.rng = rng.new(42)
+    State.seed_label = "seed 42 (pinned)"
+    State.bookmark = nil
+    reroll()
   end
 end
 

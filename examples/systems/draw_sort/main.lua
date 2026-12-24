@@ -40,25 +40,32 @@ local function log(text)
 end
 
 -- Custom handlers are State KEYS resolved at flush (dump-safe, reload-safe).
-function draw_tree(entry)
+-- They MUST live on State: the queue entries below pass `owner = State`,
+-- and the flush resolves `owner[key]` - a bare global is not a State field,
+-- so the old global definitions errored at flush ("custom key 'draw_tree'
+-- is nil on the owner table"). State is initialized at file top so the
+-- definitions below can attach before _init ever runs.
+State = State or {}
+
+function State.draw_tree(entry)
   local p = entry.prop
   -- Trunk + canopy; the y the entry was queued with governs the sort.
   gfx.rect_fill(p.x - 2, p.y - 10, 4, 12, gfx.COLOR_BROWN)
   gfx.circ_fill(p.x, p.y - 12, 8, gfx.COLOR_DARK_GREEN)
 end
 
-function draw_rock(entry)
+function State.draw_rock(entry)
   local p = entry.prop
   gfx.rect_fill(p.x - 5, p.y - 5, 10, 7, gfx.COLOR_DARK_GRAY)
 end
 
-function draw_hero(entry)
+function State.draw_hero(entry)
   -- Shadow on the floor layer is queued separately; the body is a circle.
   gfx.circ_fill(entry.x, entry.y - 6, 6, gfx.COLOR_RED)
   gfx.rect_fill(entry.x - 2, entry.y - 2, 4, 6, gfx.COLOR_DARK_BLUE)
 end
 
-function draw_hero_aura(entry)
+function State.draw_hero_aura(entry)
   gfx.circ(entry.hero.x, entry.hero.y - 6, 10, gfx.COLOR_YELLOW, 0.6)
 end
 
@@ -91,11 +98,10 @@ local function queue_scene()
     x = State.x, y = State.y, layer = "world", y = State.y,
   })
 
-  -- FX: the aura rides a custom key on globals (State is global, so
-  -- owner can be omitted).
+  -- The aura rides a custom key resolved against State like the rest.
   if State.aura then
     draw.queue({
-      kind = "custom", key = "draw_hero_aura",
+      kind = "custom", key = "draw_hero_aura", owner = State,
       hero = { x = State.x, y = State.y },
       layer = "fx", z = 5,
     })
@@ -114,8 +120,8 @@ end
 
 function _update(dt)
   local dx, dy = 0, 0
-  if input.down(input.LEFT) then dx = -1 elseif input.down(input.RIGHT) then dx = 1 end
-  if input.down(input.UP) then dy = -1 elseif input.down(input.DOWN) then dy = 1 end
+  if input.held(input.LEFT) then dx = -1 elseif input.held(input.RIGHT) then dx = 1 end
+  if input.held(input.UP) then dy = -1 elseif input.held(input.DOWN) then dy = 1 end
   State.x = util.clamp(State.x + dx * 60 * dt, 8, 312)
   State.y = util.clamp(State.y + dy * 60 * dt, 30, 170)
 

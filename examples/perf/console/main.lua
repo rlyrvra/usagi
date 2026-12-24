@@ -14,6 +14,12 @@
 -- heal. The eval seam itself is exercised headlessly in
 -- core/api/tests/console.rs; the console UI is a human tool.
 
+-- State exists at file top: the State.heal / State.hurt command handlers
+-- below are TOP-LEVEL definitions that index State at exec time (before
+-- _init ever runs). Defining State only inside _init made the two handler
+-- definitions crash the chunk load.
+State = State or {}
+
 function _init()
   State = State or {}
   State.log = State.log or {}

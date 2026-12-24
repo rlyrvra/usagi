@@ -78,9 +78,10 @@ function _update(dt)
   end
 
   -- Query under the cursor, once per frame. Candidates = broad phase;
-  -- the refined overlap check is the caller's job.
-  State.mx = input.mouse_x()
-  State.my = input.mouse_y()
+  -- the refined overlap check is the caller's job. input.mouse() returns
+  -- the (x, y) pair - the old input.mouse_x / input.mouse_y calls never
+  -- existed and died on a nil field.
+  State.mx, State.my = input.mouse()
   State.candidates = spatial.query_rect(State.grid, {
     x = State.mx - 24, y = State.my - 24, w = 48, h = 48,
   })

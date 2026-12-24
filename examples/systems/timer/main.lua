@@ -14,6 +14,20 @@
 -- identity). The _init registration below is the documented pattern for
 -- per-session timers: _init runs on boot and F5 only, never on reloads.
 
+-- Helpers BEFORE _init: the timer callbacks below close over them. A
+-- file-scope local defined after _init is not an upvalue of _init's
+-- closure - the fired timer resolved 'log' as a GLOBAL and died on nil
+-- two seconds in.
+local function log(text)
+  table.insert(State.log, 1, text)
+  if #State.log > 6 then table.remove(State.log) end
+  print(text)
+end
+
+local function fire(text)
+  log(text .. "  (t=" .. string.format("%.2f", usagi.elapsed) .. ")")
+end
+
 function _init()
   State = State or {}
   State.log = State.log or {}
@@ -23,16 +37,6 @@ function _init()
       log("session timer fired (registered in _init)")
     end)
   end
-end
-
-local function log(text)
-  table.insert(State.log, 1, text)
-  if #State.log > 6 then table.remove(State.log) end
-  print(text)
-end
-
-local function fire(text)
-  log(text .. "  (t=" .. string.format("%.2f", usagi.elapsed) .. ")")
 end
 
 function _update(dt)

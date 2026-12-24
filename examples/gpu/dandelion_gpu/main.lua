@@ -345,6 +345,11 @@ function _draw(dt)
   -- interactive toggle must not touch the field there.
   if not smoke.active then
     if attractor_on and has_compute then
+      -- Declarative per-frame field: CLEAR then ADD. The add call appends
+      -- to the active set, so re-adding every frame without the clear hit
+      -- the 8-attractor cap eight frames after the toggle ("at most 8
+      -- attractors are active at once").
+      gfx.gpu_part_attractor_clear()
       gfx.gpu_part_attractor(usagi.GAME_W / 2, usagi.GAME_H - 60, -90, 70)
     elseif not attractor_on then
       gfx.gpu_part_attractor_clear()

@@ -45,8 +45,8 @@ end
 
 function _update(dt)
   local dx, dy = 0, 0
-  if input.down(input.LEFT) then dx = -1 elseif input.down(input.RIGHT) then dx = 1 end
-  if input.down(input.UP) then dy = -1 elseif input.down(input.DOWN) then dy = 1 end
+  if input.held(input.LEFT) then dx = -1 elseif input.held(input.RIGHT) then dx = 1 end
+  if input.held(input.UP) then dy = -1 elseif input.held(input.DOWN) then dy = 1 end
   State.x = util.clamp(State.x + dx * 50 * dt, 8, 312)
   State.y = util.clamp(State.y + dy * 50 * dt, 40, 160)
 

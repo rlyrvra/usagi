@@ -17,6 +17,11 @@
 -- Reload mid-run: machines live in State, so playback position survives;
 -- F5 resets.
 
+-- State exists before _init so the top-level on_complete handler below can
+-- attach to it (the machine resolves the key against its owner at fire
+-- time, and its owner is State).
+State = State or {}
+
 function _init()
   State = State or {}
   State.log = State.log or {}
@@ -63,8 +68,8 @@ end
 
 function _update(dt)
   local dx, dy = 0, 0
-  if input.down(input.LEFT) then dx = -1 elseif input.down(input.RIGHT) then dx = 1 end
-  if input.down(input.UP) then dy = -1 elseif input.down(input.DOWN) then dy = 1 end
+  if input.held(input.LEFT) then dx = -1 elseif input.held(input.RIGHT) then dx = 1 end
+  if input.held(input.UP) then dy = -1 elseif input.held(input.DOWN) then dy = 1 end
 
   local moving = (dx ~= 0 or dy ~= 0)
   if moving then
@@ -111,7 +116,10 @@ function _update(dt)
 end
 
 -- on_complete target: the explosion calls State.boom_done when it ends.
-function boom_done()
+-- It must live ON State (the machine's owner), not as a bare global: the
+-- key resolves against the owner table at fire time, and a global is not
+-- a field of State.
+function State.boom_done()
   log("explosion finished (on_complete fired)")
   anim.halt(State.boom)
   State.boom = nil

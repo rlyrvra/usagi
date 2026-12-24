@@ -85,6 +85,13 @@ end
 function _draw()
   gfx.clear(gfx.COLOR_BLACK)
 
+  -- target_new is DEFERRED (applied next frame), so the first _draw must
+  -- gate on readiness or target_begin errors ("no target 'minimap'").
+  if not gfx.target_exists("minimap") then
+    gfx.text("targets warming up (next frame)...", 4, 4, gfx.COLOR_WHITE)
+    return
+  end
+
   -- The minimap target: the world redrawn at 64x64, with the player dot.
   gfx.target_begin("minimap")
   gfx.clear(gfx.COLOR_BLACK)

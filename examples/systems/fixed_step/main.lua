@@ -36,6 +36,16 @@
 -- BTN1 fires a 2-second stepped timer so you can watch the game clock;
 -- the HUD shows steps/second, both clocks, and the live alpha.
 
+-- Helper BEFORE _init: the timer callback below closes over it. A
+-- file-scope local defined after _init is not an upvalue of _init's
+-- closure - the call resolved as a GLOBAL and the fired timer died on a
+-- nil 'log' two game-seconds in.
+local function log(text)
+  table.insert(State.log, 1, text)
+  if #State.log > 4 then table.remove(State.log) end
+  print(text)
+end
+
 function _init()
   State = State or {}
   State.log = State.log or {}
@@ -53,12 +63,6 @@ function _init()
       log("stepped timer fired (2.0 game seconds)")
     end)
   end
-end
-
-local function log(text)
-  table.insert(State.log, 1, text)
-  if #State.log > 4 then table.remove(State.log) end
-  print(text)
 end
 
 function _update(dt)

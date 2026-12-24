@@ -121,21 +121,16 @@ end
 -- local bit = require("bit")
 -- local rshift = bit.rshift
 
--- local function median_inplace(xs)
---   table.sort(xs)
---   local n = #xs
---   if n % 2 == 1 then return xs[rshift(n + 1, 1)] end
---   local i = rshift(n, 1)
---   return 0.5 * (xs[i] + xs[i + 1])
--- end
-
--- lua55
--- local function median_inplace(xs)
---   table.sort(xs)
---   local n = #xs
---   if n % 2 == 1 then return xs[(n + 1) // 2] end
---   return 0.5 * (xs[n // 2] + xs[n // 2 + 1])
--- end
+-- One median for BOTH flavors (math.floor instead of the luajit-only
+-- rshift / the lua55-only // operator). The restructure left both
+-- variants commented out, so run_one died on a nil median_inplace.
+local function median_inplace(xs)
+  table.sort(xs)
+  local n = #xs
+  if n % 2 == 1 then return xs[math.floor((n + 1) / 2)] end
+  local i = math.floor(n / 2)
+  return 0.5 * (xs[i] + xs[i + 1])
+end
 
 local function run_one(name)
   local fn = WORK[name]
