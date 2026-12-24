@@ -1096,11 +1096,18 @@ function gfx.image_unbind(unit) end
 ---closed-form base as an additive displacement. On Android/web/gles the
 ---whole surface raises catchable errors and `particles` is false — degrade
 ---with the CPU fallback (dandelion.lua, gfx.pxs).
----Example: `examples/gpu/dandelion_gpu`.
----@param cap integer  pool size 1..=100000 (whole number; draw cost scales
----                    with the cap, not the alive count)
----@return boolean ok
-function gfx.gpu_part_init(cap) end
+---Example: `examples/gpu/dandelion_gpu`, `examples/gpu/gpu_part_expansion`.
+---v2: init RETURNS a pool HANDLE (1-based) and pushes a NEW pool (up to 8
+---live) instead of replacing the old one; the trailing opts table sets the
+---pool's blend and clock: `{ blend = "alpha"|"add", time_scale = n }` —
+---"add" makes the pool glow (additive), time_scale 0 freezes it and 0.5
+---runs slow-mo. Every other call takes a trailing optional handle and
+---defaults to the pool init'd last.
+---@param cap integer   pool size 1..=100000 (whole number; draw cost scales
+---                     with the cap, not the alive count)
+---@param opts? table   { blend = "alpha"|"add", time_scale = number }
+---@return integer handle  1-based; pass it to the other calls' trailing arg
+function gfx.gpu_part_init(cap, opts) end
 
 ---Spawns particles from spec table(s) and returns the count accepted. Pass
 ---one spec or an array of specs; a completely empty table errors (the
@@ -1120,30 +1127,65 @@ function gfx.gpu_part_init(cap) end
 ---  shape         "square" | "disc" | "ring" | "spark" ("square")
 ---  ring_w        ring stroke px, min 1 (1)
 ---  flicker       0..1 alpha sparkle per particle (0)
+---v2 fields — the spawn helpers (a burst is one call, not 500 tables):
+---  count         clones the spec N times, sweeping the helpers below (1)
+---  angle         direction in radians, 0 = +x, clockwise on screen; with
+---                `spread` the clones sweep the cone evenly (0)
+---  spread        cone width in radians (0)
+---  speed         px/s; number or {min, max} (jittered per clone); DERIVES
+---                vx/vy when present (no default — absent keeps vx/vy)
+---  life          also accepts {min, max} for per-clone jitter (1)
+---  delay         seconds before birth; the particle waits invisible
+---                until the clock passes now+delay (0)
+---v2 fields — turbulence (stateless, vertex-shader-safe):
+---  turb          px amplitude of a sine swirl keyed on age (0)
+---  turb_freq     swirl frequency Hz (2)
+---  ease          0 linear, 1 smoothstep, 2 ease-out, 3 ease-in — the
+---                curve for size/rot/color/alpha lerps (0)
 ---"spark" stretches along the CURRENT velocity (hot core cooling out);
 ---motion must be expressible as (vx, vy, ax, ay, drag) — per-frame chunk
 ---wiggle stays in CPU systems like dandelion.lua.
----@param specs table  one spec or an array of specs
+---@param specs table        one spec or an array of specs
+---@param pool? integer      1-based handle from gpu_part_init (default:
+---                          the pool init'd last)
 ---@return integer count
-function gfx.gpu_part_spawn(specs) end
+function gfx.gpu_part_spawn(specs, pool) end
 
 ---Number of particles whose life has not expired. Counts the pool's CPU
 ---mirror; call it when you need the number, not every frame.
+---@param pool? integer  1-based handle (default: the pool init'd last)
 ---@return integer alive
-function gfx.gpu_part_count() end
+function gfx.gpu_part_count(pool) end
 
 ---Kills every particle immediately (slots keep their ring cursor) and
 ---clears the attractor displacement state. Attractors themselves stay —
 ---use `gfx.gpu_part_attractor_clear` for those.
-function gfx.gpu_part_clear() end
+---@param pool? integer  1-based handle (default: the pool init'd last)
+function gfx.gpu_part_clear(pool) end
 
 ---Draws the whole pool as ONE instanced call inside `_draw`, like every
 ---other gfx draw. Painter's order is yours: call it where your layering
----wants the particles. On GL 4.3 builds this also advances the attractor
+---wants the particles — one pool per layer position (dust behind, sparks
+---in front). On GL 4.3 builds this also advances the attractor
 ---simulation (one dispatch when attractors are active, barriers included).
-function gfx.gpu_part_draw() end
+---@param pool? integer  1-based handle (default: the pool init'd last)
+function gfx.gpu_part_draw(pool) end
 
----Adds one attractor force field and returns the active count. Positive
+---Changes a pool's time scale live: 0 freezes (hitstop), 0.5 slow-mo,
+---1 restores. The closed-form integration reads the scale at draw, so
+---pausing and resuming cost nothing and stay consistent with the clock.
+---@param scale number   finite >= 0
+---@param pool? integer  1-based handle (default: the pool init'd last)
+function gfx.gpu_part_time_scale(scale, pool) end
+
+---Unloads a pool's GL objects and holes the handle (init reuses freed
+---slots). At most 8 pools are live at once.
+---@param pool? integer  1-based handle (default: the pool init'd last)
+function gfx.gpu_part_free(pool) end
+
+---Adds one attractor force field to a pool and returns its STABLE id —
+---v2: re-aim it with `gpu_part_attractor_set`, free the slot with
+---`gpu_part_attractor_remove` (later ids keep their numbers). Positive
 ---`strength` attracts, negative repels; `radius` 0 means infinite range,
 ---otherwise the force falls off linearly to zero at the radius edge.
 ---Requires the compute layer (gfx.gpu_caps().compute); errors naming the
@@ -1152,12 +1194,29 @@ function gfx.gpu_part_draw() end
 ---@param y number         field center y
 ---@param strength number  px/s^2 at the center, signed
 ---@param radius number    falloff radius, 0 = infinite
----@return integer active
-function gfx.gpu_part_attractor(x, y, strength, radius) end
+---@param pool? integer    1-based handle (default: the pool init'd last)
+---@return integer id     stable; reuse in set/remove
+function gfx.gpu_part_attractor(x, y, strength, radius, pool) end
+
+---Re-aims an existing attractor (follow the cursor or a player without
+---rebuilding the set). Errors on an unknown id.
+---@param id integer       the id gpu_part_attractor returned
+---@param x number         new field center x
+---@param y number         new field center y
+---@param strength number  new strength (signed)
+---@param radius number    new falloff radius
+---@param pool? integer    1-based handle (default: the pool init'd last)
+function gfx.gpu_part_attractor_set(id, x, y, strength, radius, pool) end
+
+---Frees an attractor slot (holes: later ids keep their numbers).
+---@param id integer       the id gpu_part_attractor returned
+---@param pool? integer    1-based handle (default: the pool init'd last)
+function gfx.gpu_part_attractor_remove(id, pool) end
 
 ---Removes every attractor field. Particles keep their accumulated
 ---displacement; the state decays as the particles expire.
-function gfx.gpu_part_attractor_clear() end
+---@param pool? integer  1-based handle (default: the pool init'd last)
+function gfx.gpu_part_attractor_clear(pool) end
 
 ---Begins a scissor clip inside the current render target, in game pixels.
 ---Stack depth 1: a second begin before clip_end is a catchable error. The
