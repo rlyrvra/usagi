@@ -648,6 +648,11 @@ Manual:
 - [ ] The shader rows pass on both flavors: `gfx.shader_uniform("u_time", 0.5)`
       (2-arg) and the deferred `gfx.sprite_shader_set/uniform` sequence.
 - [ ] `gfx.clip_begin/clip_end` reports PASS from the draw section.
+- [ ] The full probe completes on BOTH flavors: lua55 `done: 123 pass,
+      0 fail, 0 warn, 1 skip`; luajit the same `123 pass, 0 fail` (the
+      first fully-green luajit probe run - earlier attempts drowned in
+      the reload storm; headless stdout to a pipe is block-buffered, so
+      run it line-buffered or the tail hides past 4 KB).
 
 ## The E2.7 editor series — the Slab panels + the input-constant fixes (patches 99-101)
 
