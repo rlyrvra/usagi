@@ -551,7 +551,41 @@ Features:
   fraction, reset; `core/config/tests.rs`: fraction/decimal parsing,
   invalid values, frontmatter, merge precedence).
 
+- The editor's forms moved onto the E2.7 Slab backend (docs/0108, the
+  roadmap's final milestone): Slab (MIT, pure Lua) vendored at
+  `runtime/slab/` behind a `love` bridge pointed at `gfx`/`input`, the
+  ENT palette, the LAYER list (visibility checkboxes + ADD/DEL/UP/DN +
+  W/H map resizers), and the INSP inspector (NumbersOnly text inputs
+  committing exact values through `editor_lib.field_set`, name-click
+  reset, bool checkboxes, enum combos, delete/reset-all) as floating
+  windows over the canvas; the brush strip stays hand-rolled. The editor
+  stands its own input down while a panel has it (keys under
+  `IsAnyInputFocused`, clicks/wheel under per-frame window rects).
+  `examples/ui/slab_tour` is the bridge's living manual; two marked
+  vendored diffs keep Slab flavor-parity clean (the Lua 5.5 for-loop
+  assignment, the utf8 fallback on the luajit flavor).
+
 Fixes:
+- The editor and the Impact shim's `bind` passed bare `1`/`2`/`3` to
+  `input.mouse_pressed/held/released` against the engine's 0-based
+  constants (`MOUSE_LEFT` is 0): every editor "left click" was a
+  right-click (INSP selection, ENT placement and MOVE grabbing silently
+  never fired on desktop) and the shim's Impact `mouse1/mouse2/mouse3`
+  bindings were shifted one button down. All sites now pass
+  `input.MOUSE_LEFT/MOUSE_RIGHT/MOUSE_MIDDLE`. Found by driving the
+  editor under Xvfb + XTEST — keys and motion worked, clicks never did.
+- The editor's ENTER-save referenced `input.KEY_RETURN`, a constant that
+  does not exist in the engine's key table (`KEY_ENTER` is the name), so
+  the line errored every frame from the first boot of the editor
+  example. Now `KEY_ENTER`. The editor's `usagi.conf` also sets
+  `pause_menu = false`: the pause overlay owns ENTER on desktop and was
+  eating both the save and the inspector's commit.
+- The vendored Slab required `utf8` unconditionally — absent on the
+  luajit flavor (Lua 5.1, and safe mode refuses C loads), so every Slab
+  boot failed there while lua55 passed. The marked vendored diff reads
+  `package.loaded['utf8']` (nil on luajit) and the single call site (a
+  one-character cursor backstep) falls back to byte-wise movement,
+  exact for the engine's ASCII bitmap font.
 - The luajit flavor rejected every 2-arg `gfx.shader_uniform(name, value)` /
   `gfx.sprite_shader_uniform(name, value)` call at the validator ("bad
   argument #3 ... any expected, got nil"): the luajit wrap helper checked

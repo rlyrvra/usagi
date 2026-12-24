@@ -648,6 +648,35 @@ Manual:
 - [ ] The shader rows pass on both flavors: `gfx.shader_uniform("u_time", 0.5)`
       (2-arg) and the deferred `gfx.sprite_shader_set/uniform` sequence.
 - [ ] `gfx.clip_begin/clip_end` reports PASS from the draw section.
+
+## The E2.7 editor series — the Slab panels + the input-constant fixes (patches 99-101)
+
+The editor's ENT/LAYER/INSP forms move onto the vendored Slab backend,
+plus two real bugs the scripted editor drive surfaced.
+
+| # | Commit | What |
+| --- | --- | --- |
+| 99 | c5039c7 | feat: E2.7 - the Slab backend (the vendored tree + the love bridge) |
+| 100 | 1abdd59 | test: the Slab headless contract |
+| 101 | (this series' tail) | feat: the editor panels on Slab + the input-constant fixes |
+
+Manual:
+
+- [ ] The editor boots to a clean canvas; keys 1..6 switch tools; the
+      ENT palette, the LAYER list, and the INSP window render in the
+      active palette (quantized through the bridge).
+- [ ] INSP: click the Player - the window retitles to "Inspect Player"
+      with the registry's fields; type 300 into jump, ENTER, SAVE - the
+      status reports the save, the data reload re-executes without
+      losing State, and `data/level_test.json` gains `jump: 300`.
+- [ ] Typing into a field swallows the editor hotkeys (wasd does not pan,
+      1..6 do not switch tools) until the commit or a click elsewhere.
+- [ ] Clicks and the wheel over a panel never reach the canvas; the
+      toolbar SAVE still clicks while a panel floats over it.
+- [ ] LAYER: the checkboxes toggle visibility, the name click activates,
+      ADD/DEL/UP/DN respect the collision and last-layer guards.
+- [ ] `examples/ui/slab_tour` runs: windows drag, the slider keeps its
+      value (the modified-return pattern), trees/combos/checkboxes draw.
 - [ ] A full probe run logs 0 `reloaded` lines (was: hundreds on Linux).
 - [ ] A real edit still reloads: change a value in main.lua, watch the one
       reload line, behavior follows. Save a syntax error: the reload skips

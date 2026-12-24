@@ -1,7 +1,7 @@
 # The Native Editor — Weltmeister, Folded Into Usagi
 
-Status: Active — Maintainers. Written: v2.5.0; completed through E2.6 in
-the 3.0.0 cycle (E2.7 on trigger).
+Status: Active — Maintainers. Written: v2.5.0; completed through E2.7 in
+the 3.0.0 cycle — the editor is the finished Weltmeister port.
 Builds on: `0105-impactjs-shim.md` (the shim + the level format),
 `0106-impactjs-parity.md` (the porting plan; the P2 authoring story), and
 `0107-ecs-evolved.md` (the entity vocabulary the editor edits). The
@@ -42,9 +42,9 @@ the tools (console, profiler, pause menu) already are:
 | Weltmeister (Impact's editor) | The native counterpart | Status |
 | --- | --- | --- |
 | Tile layer painting (paint/erase, brush from the tileset) | `editor.lua` paint/erase modes, the sheet-paged brush strip, SHIFT+drag rectangle fill with a live outline preview | **Landed (E2.6)** |
-| Multiple layers + the collision layer | the LAYER tool: `[ ]`/buttons switch, ADD/DEL (collision protected, last-layer protected), UP/DN reorder, V / click-VIS visibility (`visible` field, editor-view-only) | **Landed (E2.4)** |
-| Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt)** |
-| Entity settings form (Weltmeister's per-class fields) | the INSP tool: `editor_lib.ENTITY_FIELDS` registry (jump/accelGround/value/w-h for the demo), click-to-select, name-click reset (un-override), < > steppers; each edit commits to the ring | **Landed (E2.5)** |
+| Multiple layers + the collision layer | the LAYER tool: `[ ]` switch + the E2.7 Slab panel (visibility checkboxes, click-name-to-activate, ADD/DEL with collision and last-layer protected, UP/DN reorder, W/H map-resize steppers), V visibility shortcut | **Landed (E2.4 + E2.7)** |
+| Entity placement (arbitrary classes + settings form) | entity palette (`editor_lib.ENTITY_PALETTE`, the E2.7 Slab window), center-coord placement, sizes from `editor_lib.ENTITY_SIZES` | **Landed (attempt + E2.7)** |
+| Entity settings form (Weltmeister's per-class fields) | the INSP tool: `editor_lib.ENTITY_FIELDS` registry, click-to-select, then the E2.7 Slab inspector - NumbersOnly text inputs (exact entry, ENTER commits through `field_set`), name-click reset (un-override), delete + reset-all; each edit commits to the ring | **Landed (E2.5 + E2.7)** |
 | Entity move/resize | grab-and-drag move; resize = settings w/h steppers, honored in-editor by `entity_box` and at spawn by the shim (a real size write through the facade proxy) | **Landed (E2.5)** |
 | Level save/export (Weltmeister writes level JS) | `usagi.write_json` writes `data/level_test.json` directly (P2.14, dev-only by construction); refused targets fall back to the save slot + stdout export | **Landed** |
 | Load existing levels | `usagi.read_json("level_test.json")` (the demo's level) | **Landed (attempt)** |
@@ -160,9 +160,24 @@ canvas, steppers) has not outgrown hand-rolling.
   the collision layer reads as connected shapes). The editor: SHIFT+drag
   rect fill with a live preview, and W-/W+/H-/H+ steppers in the LAYER
   strip, each step committed.
-- **E2.7 — Slab adoption (on trigger).** If the widget vocabulary grows
-  past hand-rolling, port Slab's backend to `gfx` (pure Lua, MIT, no
-  native deps). Not triggered as of the 3.0.0 bump.
+- **E2.7 — Slab adoption (DONE, patches 99-101).** The trigger fired
+  exactly where the research table predicted: exact numeric entry,
+  dropdowns, checkboxes, and scrollable lists were past what rects+lines
+  can soundly do. Slab (MIT, pure Lua) is vendored at `runtime/slab/`
+  behind a `love` bridge (`runtime/slab_bridge.lua`, the draw/input
+  backend pointed at `gfx`/`input`); the editor's ENT palette, LAYER
+  list, and INSP inspector run as floating Slab windows while the
+  toolbar and the brush strip stay hand-rolled (sprite thumbnails are
+  the one form rects+lines still do better). The panels settle first in
+  `_update` and the editor stands its own input down while a panel has
+  it: keys under `IsAnyInputFocused`, clicks and wheel under per-frame
+  window rects. The inspector commits exact values through
+  `editor_lib.field_set` on ENTER; the tour example
+  (`examples/ui/slab_tour`) doubles as the bridge's living manual. Two
+  marked vendored diffs keep the tree flavor-parity clean: the Lua 5.5
+  for-loop assignment in Dialog.lua and the utf8 fallback in Input.lua
+  (the luajit flavor has no utf8 module; the single call site falls back
+  to a byte-wise backstep, exact for the ASCII bitmap font).
 
 ## What would change our mind
 
@@ -174,4 +189,5 @@ canvas, steppers) has not outgrown hand-rolling.
   format-conversion route may graduate to a supported `usagi tileconvert`
   CLI subcommand instead of editor features.
 - If hand-rolled UI starts leaking editor logic into draw code (the
-  console/profiler boundary), E2.7's Slab trigger fires early.
+  console/profiler boundary), E2.7's Slab trigger fires early. (It did —
+  the vocabulary outgrew rects+lines and E2.7 landed.)
