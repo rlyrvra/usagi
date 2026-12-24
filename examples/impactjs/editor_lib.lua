@@ -32,6 +32,11 @@ editor_lib.ENTITY_FIELDS = {
   Player = {
     { key = "jump", kind = "number", min = 80, max = 400, step = 10, default = 240 },
     { key = "accelGround", kind = "number", min = 100, max = 900, step = 20, default = 480 },
+    -- gravityFactor / bounciness are the facade's real fragment-backed
+    -- scalars (ig_shim maps them onto gravity_factor / bounciness), so the
+    -- E2.7 inspector edits actual physics values, not demo stubs.
+    { key = "gravityFactor", kind = "number", min = 0, max = 10, step = 1, default = 1 },
+    { key = "bounciness", kind = "number", min = 0, max = 1, step = 0.05, default = 0 },
     { key = "w", kind = "number", min = 4, max = 64, step = 2, default = 12 },
     { key = "h", kind = "number", min = 4, max = 64, step = 2, default = 14 },
   },
@@ -352,6 +357,43 @@ end
 function editor_lib.field_reset(ent, field)
   ent.settings[field.key] = nil
   return field.default
+end
+
+---Writes an exact value (the Slab inspector's text-input path, 0108 E2.7):
+---numbers parse tonumber-tolerant and clamp to [min, max]; enums accept a
+---member name (a non-member refuses); bools coerce; nil removes the
+---override (the reset semantics). Returns the stored value, or nil when
+---the write is refused. Commits land in the editor's undo ring at the
+---call site, same as field_step.
+function editor_lib.field_set(ent, field, value)
+  if field.kind == "number" then
+    local v = tonumber(value)
+    if v == nil then
+      return nil
+    end
+    if field.min and v < field.min then
+      v = field.min
+    end
+    if field.max and v > field.max then
+      v = field.max
+    end
+    ent.settings[field.key] = v
+    return v
+  elseif field.kind == "enum" then
+    for _, name in ipairs(field.values or {}) do
+      if value == name then
+        ent.settings[field.key] = name
+        return name
+      end
+    end
+    return nil
+  elseif value == nil then
+    ent.settings[field.key] = nil
+    return field.default
+  else
+    ent.settings[field.key] = value == true or value == "true"
+    return ent.settings[field.key]
+  end
 end
 
 -- === ergonomics (0108 E2.6) ===

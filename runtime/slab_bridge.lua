@@ -376,15 +376,35 @@ local function norm_path(p)
   return s
 end
 
+local function image_handle(stem, w, h)
+  -- The love image contract Slab's Image widget relies on: at least
+  -- :getWidth/:getHeight (+ :release etc. as no-ops). A nil stem (dummy)
+  -- draws nothing but still answers the measurement calls.
+  return {
+    _kind = "image",
+    stem = stem,
+    w = w,
+    h = h,
+    dummy = stem == nil,
+    getWidth = function() return w end,
+    getHeight = function() return h end,
+    getDimensions = function() return w, h end,
+    setWrap = function() end,
+    setFilter = function() end,
+    release = function() end,
+    isReleased = function() return false end,
+  }
+end
+
 local function image_for_path(path)
   local p = norm_path(path)
   for suffix, stem in pairs(SLAB_TEXTURES) do
     if p:sub(-#suffix) == suffix then
       if gfx.has_img(stem) then
         local iw, ih = gfx.img_size(stem)
-        return { _kind = "image", stem = stem, w = iw, h = ih }
+        return image_handle(stem, iw, ih)
       end
-      return { _kind = "image", stem = nil, w = 1, h = 1, dummy = true }
+      return image_handle(nil, 1, 1)
     end
   end
   -- A project asset path: the stem after the last slash, extension stripped
@@ -392,9 +412,9 @@ local function image_for_path(path)
   local stem = p:match("([^/]+)%.[^%.%/]+$") or p:match("([^/]+)$")
   if stem and gfx.has_img(stem) then
     local iw, ih = gfx.img_size(stem)
-    return { _kind = "image", stem = stem, w = iw, h = ih }
+    return image_handle(stem, iw, ih)
   end
-  return { _kind = "image", stem = nil, w = 1, h = 1, dummy = true }
+  return image_handle(nil, 1, 1)
 end
 
 -- ---------------------------------------------------------------------------
@@ -604,7 +624,7 @@ graphics.newImage = function(path_or_data)
     return image_for_path(path_or_data)
   end
   -- ImageData (the invisible-cursor path): a transparent dummy.
-  return { _kind = "image", stem = nil, w = 1, h = 1, dummy = true }
+  return image_handle(nil, 1, 1)
 end
 
 graphics.newText = function(font, text)
@@ -669,13 +689,16 @@ graphics.draw = function(drawable, b, c, d, e, f, g)
   if drawable == nil or drawable._kind == nil then return end
   if drawable._kind == "image" then
     if type(b) == "table" and b._kind == "quad" then
-      -- (img, quad, transform): the transform carries x/y/rot/scale.
+      -- (img, quad, transform): the transform carries x/y/rot/scale —
+      -- the scale is the Image widget's W/H ratio, so the destination
+      -- size honors it (a 50px icon at 0.2 scale draws 10px, not 50).
       local t = c and c.m or new_matrix(0, 0, 0, 1, 1)
       local x, y = t.tx, t.ty
       local q = b
       if drawable.stem then
         gfx.img_sspr_ex(drawable.stem, q.x, q.y, q.w, q.h,
-          x, y, q.w, q.h, false, false, 0, current_slot(), current_alpha())
+          x, y, q.w * t.a, q.h * t.d, false, false, 0,
+          current_slot(), current_alpha())
       end
     else
       local x = b or 0

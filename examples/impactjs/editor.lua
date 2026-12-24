@@ -15,12 +15,15 @@
 --   SHIFT+drag     rectangle fill with the brush (or erase, mouse 2)
 --   Arrows / WASD  pan the view
 --   1..6           PAINT / ERASE / ENT / MOVE / LAYER / INSP
---   LAYER          ADD/DEL/UP/DN + the W-/W+/H-/H+ map-resize steppers
---                  (overlap preserved, entities clamped, each step undoable)
---   INSP           click an entity, then step its fragment fields in the
---                  strip (settings merge onto the spawn: jump,
---                  accelGround, value; w/h resize the collision box); click
---                  a field's name to un-override it back to the class value
+--   ENT/LAYER/INSP the forms live in floating Slab windows (0108 E2.7):
+--                  the entity palette; the layer list with visibility
+--                  checkboxes, ADD/DEL/UP/DN and the W/H map-resize
+--                  steppers; and the inspector - exact number entry via
+--                  text inputs (ENTER commits), name-click reset, delete.
+--                  Typing into a field swallows the editor hotkeys until
+--                  the commit or a click elsewhere releases the input
+--   PAINT/ERASE    keep the hand-rolled brush strip (sprite thumbnails -
+--                  the one form rects+lines still does better than Slab)
 --   ENTER          save: usagi.write_json straight into
 --                  data/level_test.json (dev targets); a refused write
 --                  falls back to the editor_level save slot + the stdout
@@ -48,6 +51,7 @@
 -- camera, tool) survives its own save.
 
 local lib = require("editor_lib")
+local slab = require("slab")
 
 local LEVEL_W, LEVEL_H, TILESIZE = 40, 22, 8
 local TILESET = "tileset.png"
@@ -74,6 +78,33 @@ local MODE_LABELS = {
 -- (The android probe's pattern; the compile test holds _init back, so the
 -- guard is what _update sees before the first init.)
 State = State or {}
+
+-- The E2.7 Slab panels (ENT/LAYER/INSP): their windows are drawn in _draw
+-- and their on-screen rects recorded there; _update consults the set below
+-- so the canvas never paints through a panel. Also the keyboard guards:
+-- while a Slab text input has focus the editor's shortcuts stand down
+-- (typing "wasd" into a field must not pan the camera).
+local panel_rects = {}
+
+---True when the point sits inside any recorded Slab window rect.
+local function panel_hit(px, py)
+  for _, r in ipairs(panel_rects) do
+    if px >= r.x and px < r.x + r.w and py >= r.y and py < r.y + r.h then
+      return true
+    end
+  end
+  return false
+end
+
+---input.key_pressed, standing down while a Slab text input has focus.
+local function key_pressed(key)
+  return not slab.IsAnyInputFocused() and input.key_pressed(key)
+end
+
+---input.key_held, standing down while a Slab text input has focus.
+local function key_held(key)
+  return not slab.IsAnyInputFocused() and input.key_held(key)
+end
 
 ---The tileset's grid: columns x rows of TILESIZE cells, from gfx.img_size.
 ---8x1 (the demo sheet) is the fallback when the image is missing.
@@ -178,6 +209,12 @@ function _init()
   }
   -- The boot/load state is the ring's floor: undo can always return here.
   lib.ring_push(State.ring, State.level)
+
+  -- The Slab runtime (0108 E2.7): idempotent (an internal Initialized
+  -- guard), so an F5 full reload re-initializing here is a no-op. The
+  -- second arg skips Slab's love.handlers interception - the bridge drives
+  -- Slab through love.pump instead.
+  slab.Initialize({}, true)
 end
 
 local function set_status(text)
@@ -288,91 +325,13 @@ local function resize_map(dw, dh)
 end
 
 local function handle_strip(mx, my, clicked)
-  -- The LAYER tool's strip: prev / name+vis / next / up / down / add / del.
-  if State.mode == "layer" then
-    local buttons = {
-      { x = 4, w = 14, label = "<" },
-      { x = 20, w = 64, label = nil }, -- the active layer's name + vis
-      { x = 86, w = 14, label = ">" },
-      { x = 102, w = 22, label = "UP" },
-      { x = 126, w = 22, label = "DN" },
-      { x = 150, w = 26, label = "ADD" },
-      { x = 178, w = 26, label = "DEL" },
-      { x = 206, w = 20, label = "W-" },
-      { x = 227, w = 20, label = "W+" },
-      { x = 248, w = 20, label = "H-" },
-      { x = 269, w = 20, label = "H+" },
-    }
-    if not clicked then
-      return true
-    end
-    local layer = State.level.layers[State.layer_idx]
-    if point_in(buttons[1], mx, my) then
-      cycle_layer(-1)
-    elseif point_in(buttons[2], mx, my) then
-      toggle_layer_visible()
-    elseif point_in(buttons[3], mx, my) then
-      cycle_layer(1)
-    elseif point_in(buttons[4], mx, my) then
-      reorder_layer(-1)
-    elseif point_in(buttons[5], mx, my) then
-      reorder_layer(1)
-    elseif point_in(buttons[6], mx, my) then
-      add_layer()
-    elseif point_in(buttons[7], mx, my) then
-      remove_layer()
-    elseif point_in(buttons[8], mx, my) then
-      resize_map(-4, 0)
-    elseif point_in(buttons[9], mx, my) then
-      resize_map(4, 0)
-    elseif point_in(buttons[10], mx, my) then
-      resize_map(0, -4)
-    elseif point_in(buttons[11], mx, my) then
-      resize_map(0, 4)
-    end
+  -- The brush strip is the last hand-rolled form (0108 E2.7): sprite
+  -- thumbnails for PAINT/ERASE. The ENT/LAYER/INSP forms moved into the
+  -- Slab windows; their strip rows are inert click sinks now (the canvas
+  -- never paints through the strip band).
+  if State.mode ~= "paint" and State.mode ~= "erase" then
     return true
   end
-  -- The INSP tool's strip: the selected entity's fragment form.
-  if State.mode == "insp" then
-    local ent = State.inspect_ent
-    if clicked and ent then
-      local fields = lib.fields_for(ent.type)
-      for i, field in ipairs(fields) do
-        local r = { x = 4 + (i - 1) * 74, y = STRIP_Y + 2, w = 72, h = 12 }
-        if point_in(r, mx, my) then
-          if mx >= r.x + r.w - 24 and mx < r.x + r.w - 12 then
-            lib.field_step(ent, field, -1)
-            commit()
-            set_status(field.key .. " -")
-          elseif mx >= r.x + r.w - 12 then
-            lib.field_step(ent, field, 1)
-            commit()
-            set_status(field.key .. " +")
-          else
-            lib.field_reset(ent, field)
-            commit()
-            set_status(field.key .. " reset (class value)")
-          end
-          return true
-        end
-      end
-    end
-    return true
-  end
-  if State.mode == "ent" then
-    if clicked then
-      for i, name in ipairs(lib.ENTITY_PALETTE) do
-        local r = { x = 4 + (i - 1) * 60, y = STRIP_Y + 2, w = 56, h = 12 }
-        if point_in(r, mx, my) then
-          State.ent_type = name
-          set_status("entity: " .. name)
-          return true
-        end
-      end
-    end
-    return true
-  end
-  -- Paint/erase/move: the brush strip, paged through the sheet.
   if clicked then
     for i = 1, STRIP_PAGE do
       local id = State.brush_page * STRIP_PAGE + i
@@ -416,73 +375,88 @@ local function handle_toolbar(mx, my, clicked)
 end
 
 function _update(dt)
+  -- The E2.7 Slab panels settle FIRST: pump the frame's input into Slab,
+  -- run its update, then read Slab's fresh focus state - the guards below
+  -- stand the editor's own input down while a panel has it.
+  love.pump(dt, slab)
+  slab.Update(dt)
+
   State.status_t = math.max(0, State.status_t - dt)
   local mx, my = input.mouse()
   clamp_layer_idx()
 
+  -- The pointer inside a Slab window belongs to the panel: clicks, held
+  -- paints, and the wheel never reach the canvas through it (the rect set
+  -- is one frame stale - a non-event in immediate mode).
+  local over_panel = panel_hit(mx, my)
+
   -- Camera pan: WASD/arrows, one tile per press or held scroll.
-  local pan = 4 * (input.key_held(input.KEY_LSHIFT) and 4 or 1)
-  if input.key_held(input.KEY_W) or input.key_held(input.KEY_UP) then
+  local pan = 4 * (key_held(input.KEY_LSHIFT) and 4 or 1)
+  if key_held(input.KEY_W) or key_held(input.KEY_UP) then
     State.cam.y = State.cam.y - pan * dt * 60
   end
-  if input.key_held(input.KEY_DOWN) then
+  if key_held(input.KEY_DOWN) then
     State.cam.y = State.cam.y + pan * dt * 60
   end
-  if input.key_held(input.KEY_A) or input.key_held(input.KEY_LEFT) then
+  if key_held(input.KEY_A) or key_held(input.KEY_LEFT) then
     State.cam.x = State.cam.x - pan * dt * 60
   end
-  if input.key_held(input.KEY_D) or input.key_held(input.KEY_RIGHT) then
+  if key_held(input.KEY_D) or key_held(input.KEY_RIGHT) then
     State.cam.x = State.cam.x + pan * dt * 60
   end
   clamp_cam()
 
   -- Mode hotkeys.
-  if input.key_pressed(input.KEY_1) then State.mode = "paint" end
-  if input.key_pressed(input.KEY_2) then State.mode = "erase" end
-  if input.key_pressed(input.KEY_3) then State.mode = "ent" end
-  if input.key_pressed(input.KEY_4) then State.mode = "move" end
-  if input.key_pressed(input.KEY_5) then State.mode = "layer" end
-  if input.key_pressed(input.KEY_6) then State.mode = "insp" end
-  if input.key_pressed(input.KEY_TAB) then
+  if key_pressed(input.KEY_1) then State.mode = "paint" end
+  if key_pressed(input.KEY_2) then State.mode = "erase" end
+  if key_pressed(input.KEY_3) then State.mode = "ent" end
+  if key_pressed(input.KEY_4) then State.mode = "move" end
+  if key_pressed(input.KEY_5) then State.mode = "layer" end
+  if key_pressed(input.KEY_6) then State.mode = "insp" end
+  if key_pressed(input.KEY_TAB) then
     State.show_collision = not State.show_collision
   end
 
   -- Zoom (0108 E2.4): +/- keys and the wheel; the view re-clamps.
-  if input.key_pressed(input.KEY_EQUAL) then
+  if key_pressed(input.KEY_EQUAL) then
     set_zoom(State.zoom + 1)
   end
-  if input.key_pressed(input.KEY_MINUS) then
+  if key_pressed(input.KEY_MINUS) then
     set_zoom(State.zoom - 1)
   end
   local scroll = input.mouse_scroll()
-  if scroll > 0 then
-    set_zoom(State.zoom + 1)
-  elseif scroll < 0 then
-    set_zoom(State.zoom - 1)
+  -- The wheel scrolls a hovered Slab window; only zoom when the pointer
+  -- is over the canvas (0108 E2.7).
+  if not over_panel then
+    if scroll > 0 then
+      set_zoom(State.zoom + 1)
+    elseif scroll < 0 then
+      set_zoom(State.zoom - 1)
+    end
   end
 
   -- Layers (0108 E2.4): [ ] switch, V visibility.
-  if input.key_pressed(input.KEY_LBRACKET) then
+  if key_pressed(input.KEY_LBRACKET) then
     cycle_layer(-1)
   end
-  if input.key_pressed(input.KEY_RBRACKET) then
+  if key_pressed(input.KEY_RBRACKET) then
     cycle_layer(1)
   end
-  if input.key_pressed(input.KEY_V) then
+  if key_pressed(input.KEY_V) then
     toggle_layer_visible()
   end
 
   -- Brush pages: , .
-  if input.key_pressed(input.KEY_COMMA) then
+  if key_pressed(input.KEY_COMMA) then
     cycle_brush_page(-1)
   end
-  if input.key_pressed(input.KEY_PERIOD) then
+  if key_pressed(input.KEY_PERIOD) then
     cycle_brush_page(1)
   end
 
   -- Undo/redo (0108 E2.3): one ring step per committed action. The restore
   -- is a fresh copy, so any stale entity reference must go.
-  if input.key_held(input.KEY_LCTRL) and input.key_pressed(input.KEY_Z) then
+  if key_held(input.KEY_LCTRL) and key_pressed(input.KEY_Z) then
     local snap = lib.ring_undo(State.ring)
     if snap then
       State.level = snap
@@ -492,7 +466,7 @@ function _update(dt)
       set_status("undo")
     end
   end
-  if input.key_held(input.KEY_LCTRL) and input.key_pressed(input.KEY_Y) then
+  if key_held(input.KEY_LCTRL) and key_pressed(input.KEY_Y) then
     local snap = lib.ring_redo(State.ring)
     if snap then
       State.level = snap
@@ -502,19 +476,20 @@ function _update(dt)
       set_status("redo")
     end
   end
-  if input.key_pressed(input.KEY_N) then
+  if key_pressed(input.KEY_N) then
     State.level = lib.new_level(LEVEL_W, LEVEL_H, TILESIZE, TILESET)
     State.layer_idx = 1
     commit()
     set_status("new blank level")
   end
-  if input.key_pressed(input.KEY_RETURN) then
+  if key_pressed(input.KEY_ENTER) then
     save_level()
   end
 
-  -- Toolbar + strip consume clicks first.
-  local clicked = input.mouse_pressed(1)
-  local right_pressed = input.mouse_pressed(2)
+  -- Toolbar + strip consume clicks first; clicks over a Slab window never
+  -- leave the panel (0108 E2.7).
+  local clicked = not over_panel and input.mouse_pressed(input.MOUSE_LEFT)
+  local right_pressed = not over_panel and input.mouse_pressed(input.MOUSE_RIGHT)
   if handle_toolbar(mx, my, clicked) or my < TOOLBAR_H then
     return
   end
@@ -529,10 +504,10 @@ function _update(dt)
   if State.mode == "paint" and visible then
     -- SHIFT+drag = rectangle fill (0108 E2.6): press anchors the corner,
     -- the release fills with the brush (left) or erases (right).
-    if input.key_held(input.KEY_LSHIFT) and input.mouse_pressed(1) then
-      State.rect_drag = { ax = tx, ay = ty, id = State.brush, btn = 1 }
-    elseif input.key_held(input.KEY_LSHIFT) and input.mouse_pressed(2) then
-      State.rect_drag = { ax = tx, ay = ty, id = 0, btn = 2 }
+    if key_held(input.KEY_LSHIFT) and input.mouse_pressed(input.MOUSE_LEFT) then
+      State.rect_drag = { ax = tx, ay = ty, id = State.brush, btn = input.MOUSE_LEFT }
+    elseif key_held(input.KEY_LSHIFT) and input.mouse_pressed(input.MOUSE_RIGHT) then
+      State.rect_drag = { ax = tx, ay = ty, id = 0, btn = input.MOUSE_RIGHT }
     elseif State.rect_drag then
       if not input.mouse_held(State.rect_drag.btn) then
         local n = lib.fill_rect(layer, State.rect_drag.ax, State.rect_drag.ay, tx, ty,
@@ -544,10 +519,10 @@ function _update(dt)
         end
       end
     else
-      if input.mouse_pressed(1) or input.mouse_pressed(2) then
+      if input.mouse_pressed(input.MOUSE_LEFT) or input.mouse_pressed(input.MOUSE_RIGHT) then
         State.stroke_dirty = nil
       end
-      if input.mouse_held(1) then
+      if not over_panel and input.mouse_held(input.MOUSE_LEFT) then
         local key = tx .. "," .. ty
         if State.last_paint ~= key then
           if lib.tile_set(layer, tx, ty, State.brush) then
@@ -558,27 +533,27 @@ function _update(dt)
       else
         State.last_paint = nil
       end
-      if input.mouse_held(2) and lib.tile_set(layer, tx, ty, 0) then
+      if not over_panel and input.mouse_held(input.MOUSE_RIGHT) and lib.tile_set(layer, tx, ty, 0) then
         State.stroke_dirty = true
       end
       -- One commit per stroke (on release): undo rewinds a whole drag, not
       -- one cell of it.
-      if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
+      if State.stroke_dirty and (input.mouse_released(input.MOUSE_LEFT) or input.mouse_released(input.MOUSE_RIGHT)) then
         State.stroke_dirty = nil
         commit()
       end
     end
   elseif State.mode == "erase" and visible then
-    if input.mouse_pressed(1) or input.mouse_pressed(2) then
+    if input.mouse_pressed(input.MOUSE_LEFT) or input.mouse_pressed(input.MOUSE_RIGHT) then
       State.stroke_dirty = nil
     end
     if
-      (input.mouse_held(1) or input.mouse_held(2))
+      ((not over_panel and input.mouse_held(input.MOUSE_LEFT)) or (not over_panel and input.mouse_held(input.MOUSE_RIGHT)))
       and lib.tile_set(layer, tx, ty, 0)
     then
       State.stroke_dirty = true
     end
-    if State.stroke_dirty and (input.mouse_released(1) or input.mouse_released(2)) then
+    if State.stroke_dirty and (input.mouse_released(input.MOUSE_LEFT) or input.mouse_released(input.MOUSE_RIGHT)) then
       State.stroke_dirty = nil
       commit()
     end
@@ -637,13 +612,13 @@ function _update(dt)
       end
     end
   end
-  if State.dragging_ent and input.mouse_held(1) then
+  if State.dragging_ent and input.mouse_held(input.MOUSE_LEFT) then
     local before_x, before_y = State.dragging_ent.x, State.dragging_ent.y
     lib.move_entity(State.dragging_ent, wx, wy)
     if State.dragging_ent.x ~= before_x or State.dragging_ent.y ~= before_y then
       State.drag_dirty = true
     end
-  elseif State.dragging_ent and not input.mouse_held(1) then
+  elseif State.dragging_ent and not input.mouse_held(input.MOUSE_LEFT) then
     if State.drag_dirty then
       State.drag_dirty = nil
       commit()
@@ -786,62 +761,200 @@ local function draw_brush_strip()
     152, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
 end
 
----The INSP form: one box per field of the selected entity's type - name
----(click = reset to the class value), effective value (dim when
----inherited), and < > steppers. Without a selection, a hint.
-local function draw_insp_strip()
-  local ent = State.inspect_ent
-  if not ent then
-    gfx.text("click an entity to inspect its fragments (INSP)", 4, STRIP_Y + 5,
-      gfx.COLOR_LIGHT_GRAY)
-    return
-  end
-  local fields = lib.fields_for(ent.type)
-  if #fields == 0 then
-    gfx.text(ent.type .. " publishes no fields - extend editor_lib.ENTITY_FIELDS", 4,
-      STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
-    return
-  end
-  for i, field in ipairs(fields) do
-    local r = { x = 4 + (i - 1) * 74, y = STRIP_Y + 2, w = 72, h = 12 }
-    gfx.rect_fill(r.x, r.y, r.w, r.h, gfx.COLOR_DARK_PURPLE)
-    local v, override = lib.field_value(ent, field)
-    gfx.text(field.key, r.x + 2, r.y + 3, gfx.COLOR_LIGHT_GRAY)
-    gfx.text(tostring(v), r.x + 2, r.y + 9, override and gfx.COLOR_WHITE or gfx.COLOR_DARK_GRAY)
-    gfx.text("<", r.x + r.w - 22, r.y + 3, gfx.COLOR_WHITE)
-    gfx.text(">", r.x + r.w - 10, r.y + 3, gfx.COLOR_WHITE)
-  end
-  gfx.text("click name: reset", 4 + #fields * 74 + 4, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
+-- === the Slab panels (0108 E2.7) ===
+
+---The panels' buttons: Slab's upstream 75px MINWIDTH assumes desktop
+---windows - at the game's 320px width they would fill half a panel - so
+---every editor button passes an explicit W through this wrapper.
+local function ed_button(label, w)
+  return slab.Button(label, { W = w or 30 })
 end
 
-local function draw_layer_strip()
-  local buttons = {
-    { x = 4, w = 14, label = "<" },
-    { x = 20, w = 64, label = nil },
-    { x = 86, w = 14, label = ">" },
-    { x = 102, w = 22, label = "UP" },
-    { x = 126, w = 22, label = "DN" },
-    { x = 150, w = 26, label = "ADD" },
-    { x = 178, w = 26, label = "DEL" },
-    { x = 206, w = 20, label = "W-" },
-    { x = 227, w = 20, label = "W+" },
-    { x = 248, w = 20, label = "H-" },
-    { x = 269, w = 20, label = "H+" },
-  }
-  local layer = State.level.layers[State.layer_idx]
-  local vis = lib.layer_visible(layer)
-  -- Name + visibility state.
-  local name_r = buttons[2]
-  gfx.rect_fill(name_r.x, STRIP_Y + 2, name_r.w, 12,
-    vis and gfx.COLOR_DARK_PURPLE or gfx.COLOR_DARK_GRAY)
-  gfx.text(State.layer_idx .. ":" .. tostring(layer.name), name_r.x + 2, STRIP_Y + 5, gfx.COLOR_WHITE)
-  gfx.text(vis and "VIS" or "OFF", name_r.x + name_r.w - 16, STRIP_Y + 5,
-    vis and gfx.COLOR_GREEN or gfx.COLOR_PINK)
-  for _, r in ipairs(buttons) do
-    if r.label then
-      gfx.rect_fill(r.x, STRIP_Y + 2, r.w, 12, gfx.COLOR_DARK_PURPLE)
-      gfx.text(r.label, r.x + 2, STRIP_Y + 5, gfx.COLOR_WHITE)
+---Records the window being built (call inside its BeginWindow block) into
+---the guard set. GetWindowPosition is the frame origin - the title bar sits
+---INSIDE it - so the pad is border slop only; a bigger pad would eat the
+---toolbar row the windows float over.
+local function record_panel_rect()
+  local x, y = slab.GetWindowPosition()
+  local w, h = slab.GetWindowSize()
+  panel_rects[#panel_rects + 1] = { x = x - 4, y = y - 4, w = w + 8, h = h + 8 }
+end
+
+---One inspector row: the field name (click = un-override back to the class
+---value), then the kind's control - a text input for numbers (ENTER
+---commits the exact value through field_set), a combo for enums, a
+---checkbox for bools. The name draws selected while an explicit override
+---exists; every commit lands in the undo ring at the call site.
+local function draw_field_row(ent, field)
+  local v, override = lib.field_value(ent, field)
+  if slab.TextSelectable(field.key, { IsSelected = override }) then
+    lib.field_reset(ent, field)
+    commit()
+    set_status(field.key .. " reset (class value)")
+  end
+  slab.SameLine()
+  if field.kind == "enum" then
+    if slab.BeginComboBox("f_" .. field.key, { Selected = tostring(v), W = 60 }) then
+      for _, name in ipairs(field.values or {}) do
+        if slab.MenuItem(name) then
+          local stored = lib.field_set(ent, field, name)
+          if stored ~= nil then
+            commit()
+            set_status(field.key .. " = " .. tostring(stored))
+          end
+        end
+      end
+      slab.EndComboBox()
     end
+  elseif field.kind == "bool" then
+    if slab.CheckBox(v == true, "", { Id = "f_" .. field.key }) then
+      local stored = lib.field_step(ent, field, 1)
+      commit()
+      set_status(field.key .. " = " .. tostring(stored))
+    end
+  else
+    -- The exact-entry path the hand-rolled strip never had: type the
+    -- value, ENTER commits (clamped to min/max by field_set). While the
+    -- input has focus Slab keeps the buffer and the editor's hotkeys stand
+    -- down; unfocused, the buffer re-syncs to the effective value.
+    if slab.Input("f_" .. field.key, {
+        Text = tostring(v),
+        NumbersOnly = true,
+        ReturnOnText = false,
+        MinNumber = field.min,
+        MaxNumber = field.max,
+        NoDrag = true, -- the stepper is the - / + buttons; a plain click
+        -- must not nudge the value (Slab's drag-to-step fires on jitter)
+        W = 44,
+      }) then
+      local stored = lib.field_set(ent, field, slab.GetInputText())
+      if stored ~= nil then
+        commit()
+        set_status(field.key .. " = " .. tostring(stored))
+      else
+        set_status(field.key .. ": not a number")
+      end
+    end
+  end
+end
+
+---The INSP tool's form: the selected entity's fragment fields, one row
+---each (the window scrolls when a type publishes many), with delete and
+---reset-all on the header. Without a selection, the window teaches the
+---interaction.
+local function draw_insp_window()
+  local ent = State.inspect_ent
+  local fields = ent and lib.fields_for(ent.type) or {}
+  if slab.BeginWindow("ed_insp", {
+      Title = ent and ("Inspect " .. ent.type) or "Inspector",
+      X = 168, Y = 20, AutoSizeWindow = false, W = 146, H = 158,
+    }) then
+    record_panel_rect()
+    if not ent then
+      slab.Text("click an entity to")
+      slab.Text("edit its fields")
+      slab.EndWindow()
+      return
+    end
+    if ed_button("delete", 52) then
+      lib.remove_entity(State.level, ent)
+      commit()
+      State.inspect_ent = nil
+      set_status("deleted " .. ent.type)
+      slab.EndWindow()
+      return
+    end
+    slab.SameLine()
+    if ed_button("reset all", 64) then
+      for _, field in ipairs(fields) do
+        lib.field_reset(ent, field)
+      end
+      commit()
+      set_status("all fields reset (class values)")
+    end
+    slab.Separator()
+    if #fields == 0 then
+      slab.Text("no fields - extend")
+      slab.Text("editor_lib.ENTITY_FIELDS")
+    else
+      for _, field in ipairs(fields) do
+        draw_field_row(ent, field)
+      end
+    end
+    slab.EndWindow()
+  end
+end
+
+---The LAYER tool's form: one row per layer (topmost last, matching the
+---draw order) with a visibility checkbox and the name (click = make
+---active), then ADD/DEL/UP/DN and the W/H map-resize steppers. Collision
+---and the last layer stay protected - lib refuses and the status shows it.
+local function draw_layers_window()
+  if slab.BeginWindow("ed_layers", {
+      Title = "Layers", X = 170, Y = 20, AutoSizeWindow = false, W = 146, H = 158,
+    }) then
+    record_panel_rect()
+    for i, l in ipairs(State.level.layers) do
+      local vis = lib.layer_visible(l)
+      -- Name first, checkbox after: the selected-name highlight fill draws
+      -- over a leading checkbox (painter's order - TextSelectable's bg is
+      -- later in the frame's command queue).
+      if slab.TextSelectable(tostring(l.name), { IsSelected = i == State.layer_idx }) then
+        State.layer_idx = i
+        set_status("layer " .. i .. ": " .. tostring(l.name))
+      end
+      slab.SameLine()
+      if slab.CheckBox(vis, "", { Id = "vis_" .. tostring(i) }) then
+        lib.set_layer_visible(l, not vis)
+        commit()
+        set_status("layer " .. tostring(l.name) .. (vis and " hidden" or " shown"))
+      end
+    end
+    slab.Separator()
+    if ed_button("ADD") then add_layer() end
+    slab.SameLine()
+    if ed_button("DEL") then remove_layer() end
+    if ed_button("UP") then reorder_layer(-1) end
+    slab.SameLine()
+    if ed_button("DN") then reorder_layer(1) end
+    slab.Separator()
+    slab.Text("map resize")
+    if ed_button("W-") then resize_map(-4, 0) end
+    slab.SameLine()
+    if ed_button("W+") then resize_map(4, 0) end
+    if ed_button("H-") then resize_map(0, -4) end
+    slab.SameLine()
+    if ed_button("H+") then resize_map(0, 4) end
+    slab.EndWindow()
+  end
+end
+
+---The ENT tool's palette: one selectable row per registered class.
+local function draw_palette_window()
+  if slab.BeginWindow("ed_ent", {
+      Title = "Entities", X = 6, Y = 20, AutoSizeWindow = false, W = 92, H = 64,
+    }) then
+    record_panel_rect()
+    for _, name in ipairs(lib.ENTITY_PALETTE) do
+      if slab.TextSelectable(name, { IsSelected = State.ent_type == name }) then
+        State.ent_type = name
+        set_status("entity: " .. name)
+      end
+    end
+    slab.EndWindow()
+  end
+end
+
+---Draws the mode's Slab panel (if any). Runs at the end of _draw, before
+---slab.Draw's flush; the window rects land in the guard set _update reads.
+local function draw_slab_panels()
+  panel_rects = {}
+  if State.mode == "ent" then
+    draw_palette_window()
+  elseif State.mode == "layer" then
+    draw_layers_window()
+  elseif State.mode == "insp" then
+    draw_insp_window()
   end
 end
 
@@ -884,20 +997,18 @@ function _draw()
     gfx.text(r.label, r.x + 2, r.y + 3, active and gfx.COLOR_BLACK or gfx.COLOR_WHITE)
   end
 
-  -- Bottom strip: brush tiles / entity palette / layer picker / form.
+  -- Bottom strip: brush tiles for PAINT/ERASE, tool hints elsewhere (the
+  -- ENT/LAYER/INSP forms live in the Slab windows above - 0108 E2.7).
   gfx.rect_fill(0, STRIP_Y, usagi.GAME_W, usagi.GAME_H - STRIP_Y, gfx.COLOR_DARK_BLUE)
   if State.mode == "ent" then
-    for i, name in ipairs(lib.ENTITY_PALETTE) do
-      local r = { x = 4 + (i - 1) * 60, y = STRIP_Y + 2, w = 56, h = 12 }
-      local active = State.ent_type == name
-      gfx.rect_fill(r.x, r.y, r.w, r.h, active and gfx.COLOR_GREEN or gfx.COLOR_DARK_PURPLE)
-      gfx.text(name, r.x + 2, r.y + 3, active and gfx.COLOR_BLACK or gfx.COLOR_WHITE)
-    end
-    gfx.text("click canvas: place / grab - mouse 2: delete", 130, STRIP_Y + 5, gfx.COLOR_LIGHT_GRAY)
+    gfx.text("palette panel - click: place, mouse 2: delete",
+      4, STRIP_Y - 9, gfx.COLOR_LIGHT_GRAY)
   elseif State.mode == "layer" then
-    draw_layer_strip()
+    gfx.text("layers in the panel - [ ] cycle, V visibility",
+      4, STRIP_Y - 9, gfx.COLOR_LIGHT_GRAY)
   elseif State.mode == "insp" then
-    draw_insp_strip()
+    gfx.text("inspector panel - click an entity, ENTER commits",
+      4, STRIP_Y - 9, gfx.COLOR_LIGHT_GRAY)
   else
     draw_brush_strip()
   end
@@ -910,6 +1021,13 @@ function _draw()
   gfx.text(math.floor(wx) .. "," .. math.floor(wy)
     .. (State.zoom > 1 and ("  " .. State.zoom .. "x") or ""),
     usagi.GAME_W - 48, TOOLBAR_H + 2, gfx.COLOR_LIGHT_GRAY)
-  gfx.text("[editor] 1..6 tools - +/- zoom - SHIFT+drag rect - ENTER save - CTRL+Z undo",
+  gfx.text("[editor] 1..6 tools - ENTER save - CTRL+Z undo",
     4, usagi.GAME_H - 10, gfx.COLOR_LIGHT_GRAY)
+
+  -- The E2.7 Slab panels draw LAST: the overlay above the editor's own
+  -- picture. The widget calls record their window rects for _update's
+  -- guards, then Slab flushes, then the bridge clears its frame state.
+  draw_slab_panels()
+  slab.Draw()
+  love.reset_frame()
 end

@@ -489,9 +489,9 @@ ig.Input = Class.extend({
     self.actions = {}
   end,
   state = function(self, action)
-    if action == "mouse1" then return input.mouse_held(1) end
-    if action == "mouse2" then return input.mouse_held(2) end
-    if action == "mouse3" then return input.mouse_held(3) end
+    if action == "mouse1" then return input.mouse_held(input.MOUSE_LEFT) end
+    if action == "mouse2" then return input.mouse_held(input.MOUSE_RIGHT) end
+    if action == "mouse3" then return input.mouse_held(input.MOUSE_MIDDLE) end
     for key, list in pairs(self.bindings) do
       if type(key) == "number" and input.key_held(key) then
         for _, a in ipairs(list) do
@@ -509,7 +509,7 @@ ig.Input = Class.extend({
     return false
   end,
   pressed = function(self, action)
-    if action == "mouse1" then return input.mouse_pressed(1) end
+    if action == "mouse1" then return input.mouse_pressed(input.MOUSE_LEFT) end
     for key, list in pairs(self.bindings) do
       if type(key) == "number" and input.key_pressed(key) then
         for _, a in ipairs(list) do

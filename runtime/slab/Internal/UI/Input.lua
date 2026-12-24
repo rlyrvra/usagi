@@ -48,7 +48,12 @@ local Stats = require(SLAB_PATH .. '.Internal.Core.Stats')
 local Style = require(SLAB_PATH .. '.Style')
 local Text = require(SLAB_PATH .. '.Internal.UI.Text')
 local Tooltip = require(SLAB_PATH .. '.Internal.UI.Tooltip')
-local UTF8 = require('utf8')
+-- USAGI VENDORED DIFF (flavor parity): `require('utf8')` breaks the
+-- LuaJIT flavor (Lua 5.1 has no utf8 module and safe mode refuses C
+-- loads). The table lives in package.loaded on the Lua 5.4/5.5 flavors;
+-- the luajit flavor reads nil and the single call site below falls back
+-- to byte-wise movement - exact for the engine's ASCII bitmap font.
+local UTF8 = package.loaded['utf8']
 local Utility = require(SLAB_PATH .. '.Internal.Core.Utility')
 local Window = require(SLAB_PATH .. '.Internal.UI.Window')
 
@@ -113,7 +118,9 @@ local function GetDisplayCharacter(Data, Pos)
 	local Result = ''
 
 	if Data ~= nil and Pos > 0 and Pos < len(Data) then
-		local Offset = UTF8.offset(Data, -1, Pos + 1)
+		-- USAGI VENDORED DIFF (flavor parity): UTF8 is nil on the luajit
+		-- flavor; byte-wise backstep then, which is exact for ASCII.
+		local Offset = UTF8 and UTF8.offset(Data, -1, Pos + 1) or Pos
 		Result = sub(Data, Offset, Pos)
 
 		if Result == nil then
