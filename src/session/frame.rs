@@ -559,7 +559,16 @@ impl Session {
         // and the chain's final output replaces the main RT as the blit
         // source (shake and the view transform compose with the FINAL blit,
         // unchanged from the single path).
-        let chain_len = self.shader.borrow().chain_len();
+        //
+        // The boot splash skips the chain: the game's post shader has not
+        // received uniforms yet (its _draw has never run), so a chain pass
+        // that divides by a zero uniform NaNs the whole frame black - the
+        // splash must stay engine-owned branding.
+        let chain_len = if self.splash.active() {
+            0
+        } else {
+            self.shader.borrow().chain_len()
+        };
         // Option<RenderTexture2D>: the chain's last output, or None (the
         // no-chain path blits the main RT below).
         let chain_src = if chain_len > 0 {
@@ -631,7 +640,14 @@ impl Session {
                     Texture2D::from_raw(raw.texture)
                 };
                 let mut sm = self.shader.borrow_mut();
-                if let Some(shader) = sm.active_shader_mut() {
+                // Splash frames skip the single post shader too (same zero-
+                // uniform NaN hazard as the chain gate above).
+                let single = if self.splash.active() {
+                    None
+                } else {
+                    sm.active_shader_mut()
+                };
+                if let Some(shader) = single {
                     let mut s = d.begin_shader_mode(shader);
                     draw_render_target(
                         &mut s,

@@ -435,7 +435,9 @@ function _init()
   local caps = gfx.gpu_caps()
   S.backend, S.compute = caps.backend, caps.compute
   local ok, res = pcall(gfx.gpu_part_init, CAP)
-  S.ok = ok and res == true
+  -- v2 init returns a 1-based pool handle (or false/nil on failure), not
+  -- the v1 `true` -- accept the handle shape here.
+  S.ok = ok and res ~= nil and res ~= false
   S.reason = (caps.particles == false) and "particle pool unavailable on " .. tostring(caps.backend) or nil
 
   -- a dark skyline for the scenes that have a ground
@@ -493,6 +495,22 @@ end
 function _draw(dt)
   local W, H = usagi.GAME_W, usagi.GAME_H
   gfx.clear(gfx.COLOR_BLACK)
+  -- The post shader wraps this whole frame (the fallback text included), so
+  -- its uniforms must be set even on the degraded path -- a zero u_res NaNs
+  -- the bloom loop and the frame reads as black.
+  local sh = S.shock
+  local sx, sy, sr, ss = 0, 0, 0, 0
+  if sh then
+    local age = S.t - sh.t0
+    if age < 0.8 then
+      sx, sy, sr, ss = sh.x, sh.y, age * 260 * (0.5 + sh.p * 0.5), 7 * (1 - age / 0.8) * sh.p
+    end
+  end
+  gfx.shader_uniform("u_res", { W, H })
+  gfx.shader_uniform("u_flip", S.flip)
+  gfx.shader_uniform("u_bloom", 1.0)
+  gfx.shader_uniform("u_aberr", S.ab or 0.002)
+  gfx.shader_uniform("u_shock", { sx, sy, sr, ss })
   if not S.ok then
     gfx.text(S.reason or "gfx.gpu_part_init failed", 4, 4, gfx.COLOR_ORANGE)
     gfx.text("Needs desktop GL 3.3+ (see examples/gpu/dandelion.lua CPU fallback)", 4, 16, gfx.COLOR_LIGHT_GRAY)
@@ -513,21 +531,6 @@ function _draw(dt)
     gfx.circ_fill(W / 2, H / 2 - 4, 6, gfx.COLOR_BLACK)
     gfx.circ_ex(W / 2, H / 2 - 4, 7, 1, gfx.COLOR_ORANGE, 0.9)
   end
-
-  -- post-process uniforms (shockwave ripple, aberration, bloom)
-  local sh = S.shock
-  local sx, sy, sr, ss = 0, 0, 0, 0
-  if sh then
-    local age = S.t - sh.t0
-    if age < 0.8 then
-      sx, sy, sr, ss = sh.x, sh.y, age * 260 * (0.5 + sh.p * 0.5), 7 * (1 - age / 0.8) * sh.p
-    end
-  end
-  gfx.shader_uniform("u_res", { W, H })
-  gfx.shader_uniform("u_flip", S.flip)
-  gfx.shader_uniform("u_bloom", 1.0)
-  gfx.shader_uniform("u_aberr", S.ab)
-  gfx.shader_uniform("u_shock", { sx, sy, sr, ss })
 
   -- HUD
   gfx.text(string.format("%d. %s", S.scene, SCENES[S.scene]), 4, 4, gfx.COLOR_LIGHT_GRAY)
