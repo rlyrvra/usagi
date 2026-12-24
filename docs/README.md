@@ -37,6 +37,7 @@ should it be relevant or referenced by other files.
 | 0106 | ImpactJS Parity | Draft | Porting ImpactJS's feature set: the boundary rule, feature map, staged plan |
 | 0107 | Future Features — Evolved (ECS) | Active | SUPERSEDES 0002: the engine ships evolved.lua (the `evolved` global), the OOP-to-ECS translation, the staged E0-E4 plan |
 | 0108 | The Native Editor | Active | Weltmeister folded into Usagi: the feature map, the library research, the attempt (examples/impactjs/editor), the E2 roadmap |
+| 0110 | GPU Particle Expansion | Active | The v2 pool record (28 f32), the sprite-particle + 4-stop gradient designs (unbuilt), and the Android GLES 3.1 / web compute plan riding 0100 P1 |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
