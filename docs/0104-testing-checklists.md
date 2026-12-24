@@ -749,6 +749,12 @@ the manual checklist above, on the commit hashes listed in each section.
 | Editor layers + zoom | 85-87 | | | |
 | Editor entity inspector | 88-90 | | | |
 | Editor ergonomics (resize/rect/autotile) | 91-92 | | | |
+| Device-fix series (wrap tags, reload gate, probe) | 95-98 | z.ai agent (headless) | 2026-12-24 | 867 lua55 / 866 luajit, probe 123/0 both flavors |
+| E2.7 Slab backend + editor panels | 99-102 | z.ai agent (headless) | 2026-12-24 | slab_tour + editor render-verified |
+| Shim completion (ig.global/System/Loader) | 103 | z.ai agent (headless) | 2026-12-24 | suite green both flavors |
+| Device-report sweep (0106-0108) | 106-108 | z.ai agent (headless) | 2026-12-24 | all 13 broken runs fixed; probe green |
+| Path shapes + GPU particle expansion | 109-110 | z.ai agent (headless) | 2026-12-24 | paths + expansion examples render-verified |
+| Camera zoom (set_zoom, drop flush, sign) | 111 | z.ai agent (headless) | 2026-12-24 | USAGI_CAMERA_SMOKE translation + zoom PASS both flavors |
 
 ## The shim-completion series — the Impact surface audit (patch 103)
 
