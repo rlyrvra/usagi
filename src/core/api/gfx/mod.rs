@@ -26,9 +26,12 @@ use sola_raylib::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+mod ambient;
 mod buffer;
 mod draw;
+mod faux3;
 pub(crate) mod fx;
+mod g3d;
 mod gpu;
 mod palette;
 pub(crate) mod particles;
@@ -98,8 +101,12 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // re-bake hook install.
     palette::register(lua, gfx_tbl, ctx)?;
     // usagi_shapes effects (docs/usagi_shapes.md): Draw kinds register
-    // stateless closures; Fire/Follow share the session-owned store.
-    fx::register(lua, gfx_tbl, ctx.fx)?;
+    // stateless closures; Fire/Follow share the session-owned store. The
+    // ctx carries the image library the shatter spawn reads dims from.
+    fx::register(lua, gfx_tbl, ctx)?;
+    // The wave-2 ambients (beam/aura/fire/smoke/water/rain/snow/starfield):
+    // clock-driven procedural draws, screen-space weather pinned to res.
+    ambient::register(lua, gfx_tbl, ctx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
     sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;

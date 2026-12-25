@@ -479,6 +479,7 @@ impl Session {
             profiler_snap,
             font,
             fx,
+            images,
             elapsed,
             ..
         } = self;
@@ -518,7 +519,8 @@ impl Session {
             // Empty store = zero work (the with_draw closure never runs).
             if fx_live {
                 let _ = crate::core::draw_context::with_draw(|d| {
-                    fx.borrow_mut().render(d, font, elapsed.get());
+                    fx.borrow_mut()
+                        .render(d, font, &images.borrow(), elapsed.get());
                 });
             }
         }

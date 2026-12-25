@@ -20,12 +20,12 @@
 //! cannot grow it unbounded. No Lua tick exists — pruning rides the render
 //! pass, and an empty store costs one `is_empty` check per frame.
 
-use super::shape_color;
+use super::{GfxCtx, shape_color};
+use crate::core::assets::SpriteLibrary;
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -44,6 +44,12 @@ const TRAIL_LIFE: f64 = 0.35;
 const SHOCKWAVE_LIFE: f64 = 0.4;
 const SLASH_LIFE: f64 = 0.2;
 const POPUP_LIFE: f64 = 1.1;
+/// Explosion flash: the white disc at the center of the composite.
+const FLASH_LIFE: f64 = 0.14;
+/// Shatter shards fall for a second.
+const SHATTER_LIFE: f64 = 1.0;
+/// Shatter shard gravity (px/s^2, straight down).
+const SHATTER_GRAVITY: f32 = 340.0;
 
 /// A Follow id: numbers and strings key the trail map (everything else
 /// errors at the call site).
@@ -74,6 +80,23 @@ struct Spark {
     angle: f32,
     speed: f32,
     life: f32,
+}
+
+/// One shatter shard: its source rect on the image texture, launch
+/// velocity (outward from the impact + an upward bias) and spin. Position
+/// integrates closed-form at render time like a spark.
+#[derive(Debug, Clone, Copy)]
+struct Shard {
+    sx: f32,
+    sy: f32,
+    sw: f32,
+    sh: f32,
+    /// Offset of the shard's center from the impact point at t=0.
+    dx: f32,
+    dy: f32,
+    vx: f32,
+    vy: f32,
+    spin: f32,
 }
 
 /// The Fire effects (played out by the engine, then removed).
@@ -109,6 +132,22 @@ enum FireFx {
         color: i32,
         born: f64,
     },
+    /// The explosion's white flash: a disc that grows slightly and fades
+    /// fast (the composite's hot core).
+    Flash {
+        x: f32,
+        y: f32,
+        radius: f32,
+        born: f64,
+    },
+    /// An image breaking into falling pieces (grid pre-cut at spawn).
+    Shatter {
+        name: String,
+        x: f32,
+        y: f32,
+        born: f64,
+        shards: Vec<Shard>,
+    },
 }
 
 impl FireFx {
@@ -117,7 +156,9 @@ impl FireFx {
             FireFx::Burst { born, .. }
             | FireFx::Shockwave { born, .. }
             | FireFx::Slash { born, .. }
-            | FireFx::Popup { born, .. } => *born,
+            | FireFx::Popup { born, .. }
+            | FireFx::Flash { born, .. }
+            | FireFx::Shatter { born, .. } => *born,
         }
     }
 
@@ -129,6 +170,8 @@ impl FireFx {
             FireFx::Shockwave { .. } => SHOCKWAVE_LIFE,
             FireFx::Slash { .. } => SLASH_LIFE,
             FireFx::Popup { .. } => POPUP_LIFE,
+            FireFx::Flash { .. } => FLASH_LIFE,
+            FireFx::Shatter { .. } => SHATTER_LIFE,
         }
     }
 }
@@ -253,6 +296,80 @@ impl FxStore {
         });
     }
 
+    /// `gfx.explosion(x, y, size)`: the composite Fire — orange sparks,
+    /// gray debris, a red shockwave ring and a fast white flash, all
+    /// precomputed from the one call. `size` (px) scales the ring, the
+    /// flash and the spark count.
+    pub(crate) fn explosion(&mut self, x: f32, y: f32, size: f32) {
+        let size = size.clamp(6.0, 80.0);
+        let born = self.now();
+        // Main sparks: count scales with the blast (the burst clamps).
+        self.burst(x, y, 10, Some((size / 3.0 + 10.0) as u32));
+        // Debris: a slower gray cloud.
+        self.burst(x, y, 6, Some((size / 8.0 + 4.0) as u32));
+        if size > 0.0 {
+            self.push_fire(FireFx::Shockwave {
+                x,
+                y,
+                radius: size * 1.5,
+                color: 9,
+                born,
+            });
+            self.push_fire(FireFx::Flash {
+                x,
+                y,
+                radius: size * 0.55,
+                born,
+            });
+        }
+    }
+
+    /// `gfx.shatter(name, x, y)`: pre-cuts the image into a 2..5 x 2..5
+    /// grid of shards launched outward from the image's center. `(x, y)`
+    /// is the image's top-left position (the same anchor as `gfx.img`);
+    /// the store records the impact point at the center so the render pass
+    /// needs no texture lookup for placement. A missing image spawns
+    /// nothing.
+    pub(crate) fn shatter(&mut self, name: String, x: f32, y: f32, tex_w: f32, tex_h: f32) {
+        if tex_w <= 0.0 || tex_h <= 0.0 {
+            return;
+        }
+        let born = self.now();
+        let cols = ((tex_w / 14.0) as usize).clamp(2, 5);
+        let rows = ((tex_h / 14.0) as usize).clamp(2, 5);
+        let cw = tex_w / cols as f32;
+        let ch = tex_h / rows as f32;
+        let mut shards = Vec::with_capacity(cols * rows);
+        for r in 0..rows {
+            for c in 0..cols {
+                // Shard center in image-local coords, relative to the
+                // image center (the impact point), sets the direction.
+                let cx = (c as f32 + 0.5) * cw - tex_w / 2.0;
+                let cy = (r as f32 + 0.5) * ch - tex_h / 2.0;
+                let speed = 50.0 + self.next_f32() * 80.0;
+                let angle = cy.atan2(cx);
+                shards.push(Shard {
+                    sx: c as f32 * cw,
+                    sy: r as f32 * ch,
+                    sw: cw,
+                    sh: ch,
+                    dx: cx,
+                    dy: cy,
+                    vx: angle.cos() * speed,
+                    vy: angle.sin() * speed - 70.0,
+                    spin: (self.next_f32() - 0.5) * 12.0,
+                });
+            }
+        }
+        self.push_fire(FireFx::Shatter {
+            name,
+            x: x + tex_w / 2.0,
+            y: y + tex_h / 2.0,
+            born,
+            shards,
+        });
+    }
+
     /// The Follow call: appends the position, keeping the newest
     /// TRAIL_POINTS. Width/color come from the latest call for the id.
     pub(crate) fn trail(&mut self, id: FxId, x: f32, y: f32, width: f32, color: i32) {
@@ -290,8 +407,14 @@ impl FxStore {
     /// The render pass: Fire effects and Follow trails, on top of the
     /// game's own drawing, inside the frame's draw scope (camera live).
     /// `font` renders popups with the user font (the same one gfx.text
-    /// draws with).
-    pub(crate) fn render(&mut self, d: &mut DrawHandle<'_>, font: &Font, now: f64) {
+    /// draws with); `images` backs the shatter shards.
+    pub(crate) fn render(
+        &mut self,
+        d: &mut DrawHandle<'_>,
+        font: &Font,
+        images: &SpriteLibrary,
+        now: f64,
+    ) {
         self.prune(now);
         for fx in &self.fire {
             match fx {
@@ -382,6 +505,56 @@ impl FxStore {
                         0.0,
                         tint,
                     );
+                }
+                FireFx::Flash { x, y, radius, born } => {
+                    let t = ((now - born) / FLASH_LIFE).clamp(0.0, 1.0) as f32;
+                    // The hot core: grows a third of the way, fades hard.
+                    let r = *radius * (0.7 + 0.3 * t);
+                    let alpha = (1.0 - t) * (1.0 - t);
+                    let tint = shape_color(0, Some(alpha)); // true white
+                    d.draw_circle_v(Vector2::new(*x, *y), r, tint);
+                }
+                FireFx::Shatter {
+                    name,
+                    x,
+                    y,
+                    born,
+                    shards,
+                } => {
+                    let t = ((now - born) / SHATTER_LIFE).clamp(0.0, 1.0) as f32;
+                    // Fade over the last 40% of the fall.
+                    let alpha = ((1.0 - t) / 0.4).min(1.0);
+                    let alpha = alpha.clamp(0.0, 1.0);
+                    if let Some(asset) = images.get(name) {
+                        for s in shards {
+                            // Closed-form integration: p = p0 + v*t + g*t^2/2.
+                            let ft = t * SHATTER_LIFE as f32;
+                            let cx = x + s.dx + s.vx * ft;
+                            let cy = y + s.dy + s.vy * ft + 0.5 * SHATTER_GRAVITY * ft * ft;
+                            let dest = Rectangle {
+                                x: cx,
+                                y: cy,
+                                width: s.sw,
+                                height: s.sh,
+                            };
+                            let source = Rectangle {
+                                x: s.sx,
+                                y: s.sy,
+                                width: s.sw,
+                                height: s.sh,
+                            };
+                            let mut tint = Color::new(255, 255, 255, 255);
+                            tint.a = (255.0 * alpha) as u8;
+                            d.draw_texture_pro(
+                                &asset.texture,
+                                source,
+                                dest,
+                                Vector2::new(s.sw / 2.0, s.sh / 2.0),
+                                (s.spin * ft).to_degrees(),
+                                tint,
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -529,14 +702,13 @@ fn bolt_points(x1: f32, y1: f32, x2: f32, y2: f32, jitter: f32, rng: &mut u64) -
     pts
 }
 
-/// The Lua surface. `store` carries the clock; the Draw kinds run through
-/// with_draw so calling them outside `_draw` is the usual catchable error.
-pub(super) fn register(
-    lua: &Lua,
-    gfx_tbl: &LuaTable,
-    store: &Rc<RefCell<FxStore>>,
-) -> LuaResult<()> {
+/// The Lua surface. `ctx` carries the shared store and the image library
+/// (the shatter spawn reads texture dims from it). The Draw kinds run
+/// through with_draw so calling them outside `_draw` is the usual
+/// catchable error.
+pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
     const T: &str = "number";
+    let store = ctx.fx;
     let clock = store.borrow().clock();
 
     // -- Fire ------------------------------------------------------------
@@ -573,6 +745,34 @@ pub(super) fn register(
         Ok(())
     })?;
     gfx_tbl.set("popup", wrap(lua, popup, "gfx.popup", &["any", T, T, T])?)?;
+
+    let st = Rc::clone(store);
+    let explosion = lua.create_function(move |_, (x, y, size): (f32, f32, f32)| {
+        st.borrow_mut().explosion(x, y, size);
+        Ok(())
+    })?;
+    gfx_tbl.set(
+        "explosion",
+        wrap(lua, explosion, "gfx.explosion", &[T, T, T])?,
+    )?;
+
+    let st = Rc::clone(store);
+    let images_rc = Rc::clone(ctx.images);
+    let shatter = lua.create_function(move |_, (name, x, y): (LuaString, f32, f32)| {
+        let name = name.to_string_lossy();
+        let dims = images_rc
+            .borrow()
+            .get(&name)
+            .map(|a| (a.texture.width as f32, a.texture.height as f32));
+        if let Some((w, h)) = dims {
+            st.borrow_mut().shatter(name, x, y, w, h);
+        }
+        Ok(())
+    })?;
+    gfx_tbl.set(
+        "shatter",
+        wrap(lua, shatter, "gfx.shatter", &["string", T, T])?,
+    )?;
 
     // -- Follow ----------------------------------------------------------
     let st = Rc::clone(store);

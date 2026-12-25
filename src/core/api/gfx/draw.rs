@@ -46,7 +46,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 };
                 d.draw_texture_rec(tex, source, Vector2::new(x.round(), y.round()), tint);
             }
-            ()
         })?;
         Ok(())
     })?;
@@ -88,7 +87,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         tint,
                     );
                 }
-                ()
             })?;
             Ok(())
         },
@@ -120,7 +118,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     };
                     d.draw_texture_rec(tex, source, Vector2::new(dx.round(), dy.round()), tint);
                 }
-                ()
             })?;
             Ok(())
         },
@@ -163,7 +160,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         tint,
                     );
                 }
-                ()
             })?;
             Ok(())
         },
@@ -202,7 +198,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         tint,
                     );
                 }
-                ()
             })?;
             Ok(())
         },
@@ -257,7 +252,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         tint,
                     );
                 }
-                ()
             })?;
             Ok(())
         },
@@ -305,7 +299,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         tint,
                     );
                 }
-                ()
             })?;
             Ok(())
         },
@@ -387,7 +380,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                             tint,
                         );
                     }
-                    ()
                 })?;
                 Ok(())
             },
@@ -442,7 +434,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         let src_h = if flip_y { -sh } else { sh };
                         emit_sprites(tex, sx, sy, src_w, src_h, dw, dh, rotation, tint, &buf, d);
                     }
-                    ()
                 })?;
                 Ok(())
             })?;
@@ -528,7 +519,6 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                             d,
                         );
                     }
-                    ()
                 })?;
                 Ok(())
             })?;
@@ -548,5 +538,291 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         )?,
     )?;
 
+    // -- image fx (usagi_shapes wave 2) -------------------------------------
+    register_image_fx(lua, gfx_tbl, ctx)?;
+
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Image fx: img_quad, img_outline, dissolve (docs/0112 wave 2)
+// ---------------------------------------------------------------------------
+
+/// Registers the image-fx Draw kinds. All three read the image's CPU
+/// mirror (`SpriteAsset::pixels`) or its texture; a missing image is the
+/// usual silent no-op.
+fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResult<()> {
+    const T: &str = "number";
+
+    // img_quad: the image bent to four corners through one rlgl textured
+    // quad (card flips, floors, walls). Corner order (x1,y1)..(x4,y4) maps
+    // to UV (0,0), (1,0), (1,1), (0,1); the emission follows fill_polygon's
+    // culling rule (reverse when the shoelace area is clockwise on screen).
+    let img_rc = Rc::clone(ctx.images);
+    let img_quad = lua.create_function(
+        move |_,
+              (name, x1, y1, x2, y2, x3, y3, x4, y4, a): (
+            LuaString,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Option<f32>,
+        )| {
+            let name = name.to_string_lossy();
+            let tint = shape_color(0, a);
+            with_draw(|_d| {
+                // The handle keeps the draw-scope guard alive; the quad
+                // itself emits through rlgl (rlSetTexture flushes the
+                // pending 2D batch when the texture differs).
+                let images = img_rc.borrow();
+                if let Some(asset) = images.get(&name) {
+                    let corners = [
+                        (x1, y1, 0.0, 0.0),
+                        (x2, y2, 1.0, 0.0),
+                        (x3, y3, 1.0, 1.0),
+                        (x4, y4, 0.0, 1.0),
+                    ];
+                    // Same shoelace + rule fill_polygon applies: signed area
+                    // > 0 is clockwise on screen, and raylib's culling wants
+                    // those verts reversed before emission.
+                    let area = 0.5
+                        * ((x1 * y2 - x2 * y1)
+                            + (x2 * y3 - x3 * y2)
+                            + (x3 * y4 - x4 * y3)
+                            + (x4 * y1 - x1 * y4));
+                    let ordered: &[(f32, f32, f32, f32)] = if area > 0.0 {
+                        // Reverse the fan: p1, p4, p3, p2 keeps adjacency.
+                        &[corners[0], corners[3], corners[2], corners[1]]
+                    } else {
+                        &corners
+                    };
+                    unsafe {
+                        rl_set_texture(asset.texture.id);
+                        rl_begin(RL_QUADS);
+                        rl_color4ub(tint.r, tint.g, tint.b, tint.a);
+                        for (px, py, u, v) in ordered {
+                            rl_tex_coord2f(*u, *v);
+                            rl_vertex2f(*px, *py);
+                        }
+                        rl_end();
+                    }
+                }
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "img_quad",
+        wrap(
+            lua,
+            img_quad,
+            "gfx.img_quad",
+            &["string", T, T, T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // img_outline: a 1px silhouette hugging the image. Edge pixels (an
+    // opaque pixel with a transparent 8-neighbor) stamp their color into
+    // the empty neighbors, then the image draws on top — one pass, no
+    // cached copies, palette-exact.
+    let img_rc = Rc::clone(ctx.images);
+    let img_outline = lua.create_function(
+        move |_, (name, x, y, c, a): (LuaString, f32, f32, i32, Option<f32>)| {
+            let name = name.to_string_lossy();
+            let tint = shape_color(c, a);
+            with_draw(|d| {
+                let images = img_rc.borrow();
+                if let Some(asset) = images.get(&name) {
+                    let px = &asset.pixels;
+                    let (w, h) = (asset.width(), asset.height());
+                    let at = |u: i32, v: i32| -> Option<Color> {
+                        if u < 0 || v < 0 || u >= w || v >= h {
+                            None
+                        } else {
+                            px.get(u, v).filter(|c| c.a > 0)
+                        }
+                    };
+                    for v in 0..h {
+                        for u in 0..w {
+                            if at(u, v).is_none() {
+                                continue;
+                            }
+                            for (dx, dy) in NEIGHBORS_8 {
+                                if at(u + dx, v + dy).is_none() {
+                                    d.draw_rectangle(
+                                        x.round() as i32 + u + dx,
+                                        y.round() as i32 + v + dy,
+                                        1,
+                                        1,
+                                        tint,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    d.draw_texture_rec(
+                        &asset.texture,
+                        Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: w as f32,
+                            height: h as f32,
+                        },
+                        Vector2::new(x.round(), y.round()),
+                        shape_color(0, None),
+                    );
+                }
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "img_outline",
+        wrap(
+            lua,
+            img_outline,
+            "gfx.img_outline",
+            &["string", T, T, T, "any"],
+        )?,
+    )?;
+
+    // dissolve: the image breaking into pixels. progress 0 = the plain
+    // image (one draw), 1 = gone; between, every pixel whose deterministic
+    // hash fell below the progress disappears. The keep-mask is a pure
+    // function of (x, y, progress) — no RNG, reload-stable.
+    let img_rc = Rc::clone(ctx.images);
+    let dissolve = lua.create_function(
+        move |_, (name, x, y, progress): (LuaString, f32, f32, f32)| {
+            let name = name.to_string_lossy();
+            let progress = progress.clamp(0.0, 1.0);
+            with_draw(|d| {
+                let images = img_rc.borrow();
+                if let Some(asset) = images.get(&name) {
+                    if progress <= 0.0 {
+                        d.draw_texture_rec(
+                            &asset.texture,
+                            Rectangle {
+                                x: 0.0,
+                                y: 0.0,
+                                width: asset.texture.width as f32,
+                                height: asset.texture.height as f32,
+                            },
+                            Vector2::new(x.round(), y.round()),
+                            Color::new(255, 255, 255, 255),
+                        );
+                    } else if progress < 1.0 {
+                        let px = &asset.pixels;
+                        for v in 0..asset.height() {
+                            for u in 0..asset.width() {
+                                if pixel_hash(u, v) < progress {
+                                    continue;
+                                }
+                                if let Some(c) = px.get(u, v)
+                                    && c.a > 0
+                                {
+                                    d.draw_rectangle(
+                                        x.round() as i32 + u,
+                                        y.round() as i32 + v,
+                                        1,
+                                        1,
+                                        c,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "dissolve",
+        wrap(lua, dissolve, "gfx.dissolve", &["string", T, T, T])?,
+    )?;
+
+    Ok(())
+}
+
+/// The 8-neighborhood for the outline stamp (diagonals included so the
+/// outline hugs corners without pinching).
+const NEIGHBORS_8: [(i32, i32); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
+/// Deterministic per-pixel hash in 0..1 (the dissolve keep-mask). A pure
+/// integer mix — no RNG state, so a reload replays the same dissolve.
+fn pixel_hash(u: i32, v: i32) -> f32 {
+    let x = (u as u32).wrapping_mul(73856093) ^ (v as u32).wrapping_mul(19349663);
+    ((x >> 8) & 0xFFFF) as f32 / 65535.0
+}
+
+// rlgl primitives for the img_quad emission (same declarations as
+// rlgl.rs — resolved from the statically linked raylib library).
+unsafe extern "C" {
+    fn rlSetTexture(id: u32);
+    fn rlBegin(mode: i32);
+    fn rlEnd();
+    fn rlColor4ub(r: u8, g: u8, b: u8, a: u8);
+    fn rlTexCoord2f(u: f32, v: f32);
+    fn rlVertex2f(x: f32, y: f32);
+}
+
+/// rlgl.h `RL_QUADS`.
+const RL_QUADS: i32 = 0x0007;
+
+// Thin wrappers so the unsafe externs stay private to this module's
+// emission block without sprinkling `unsafe` over the closure body.
+unsafe fn rl_set_texture(id: u32) {
+    unsafe { rlSetTexture(id) }
+}
+unsafe fn rl_begin(mode: i32) {
+    unsafe { rlBegin(mode) }
+}
+unsafe fn rl_end() {
+    unsafe { rlEnd() }
+}
+unsafe fn rl_color4ub(r: u8, g: u8, b: u8, a: u8) {
+    unsafe { rlColor4ub(r, g, b, a) }
+}
+unsafe fn rl_tex_coord2f(u: f32, v: f32) {
+    unsafe { rlTexCoord2f(u, v) }
+}
+unsafe fn rl_vertex2f(x: f32, y: f32) {
+    unsafe { rlVertex2f(x, y) }
+}
+
+/// The dissolve keep-mask hash, unit-tested for determinism and range.
+#[cfg(test)]
+mod image_fx_tests {
+    use super::*;
+
+    #[test]
+    fn pixel_hash_is_deterministic_and_in_range() {
+        for u in 0..64 {
+            for v in 0..64 {
+                let h = pixel_hash(u, v);
+                assert!((0.0..=1.0).contains(&h), "hash out of range {h}");
+                assert_eq!(h, pixel_hash(u, v), "hash not pure");
+            }
+        }
+        // Different pixels hash differently (a degenerate all-same mask
+        // would make dissolve pop in one frame).
+        let spread: std::collections::HashSet<u32> = (0..16)
+            .map(|i| (pixel_hash(i, 0) * 65535.0) as u32)
+            .collect();
+        assert!(spread.len() > 8, "hash too clustered: {spread:?}");
+    }
 }

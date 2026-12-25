@@ -22,6 +22,7 @@
 use super::{GfxCtx, shape_color};
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
+use crate::core::palette::color;
 use mlua::prelude::*;
 use sola_raylib::prelude::*;
 
@@ -149,6 +150,16 @@ fn earclip(pts: &[Vector2]) -> Vec<[usize; 3]> {
         tris.push([idx[0], idx[1], idx[2]]);
     }
     tris
+}
+
+/// Ear-clips a closed polygon into world-space triangles. The shared
+/// triangulation core exposed for `g3d.extrude`'s caps (the 3D side emits
+/// its own quads); winding is normalized internally like `earclip`.
+pub(super) fn polygon_tris(pts: &[Vector2]) -> Vec<[Vector2; 3]> {
+    earclip(pts)
+        .into_iter()
+        .map(|t| [pts[t[0]], pts[t[1]], pts[t[2]]])
+        .collect()
 }
 
 /// Emit one closed polygon as a single blended mesh. Convex polygons ride
@@ -1970,6 +1981,28 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         wrap(lua, spline_fill, "gfx.spline_fill", &["table", T, "any"])?,
     )?;
 
+    // poly_grad: a gradient fill inside any polygon. The polygon is clipped
+    // into bands along the gradient axis (Sutherland-Hodgman half-plane
+    // clips), one mesh per band, each band's color lerped between the two
+    // palette slots. See clip_half_plane below + the tests.
+    let poly_grad = lua.create_function(
+        |_, (pts, ca, cb, angle, a): (LuaTable, Slot, Slot, f32, Alpha)| {
+            let poly = parse_points(&pts)?;
+            if poly.len() < 3 {
+                return Ok(());
+            }
+            let alpha = a.unwrap_or(1.0);
+            with_draw(|d| {
+                draw_poly_grad(d, &poly, ca, cb, angle, alpha);
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "poly_grad",
+        wrap(lua, poly_grad, "gfx.poly_grad", &["table", T, T, T, "any"])?,
+    )?;
+
     Ok(())
 }
 
@@ -1983,6 +2016,102 @@ fn roundness(radius: f32, w: f32, h: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------------
+// Gradient fill (poly_grad)
+// ---------------------------------------------------------------------------
+
+/// Clips a polygon to the half-plane `dot(p, n) <= c` (Sutherland-Hodgman).
+/// Points on the line count as inside, so adjacent bands share their edge
+/// exactly and no background bleeds through the seams.
+fn clip_half_plane(poly: &[Vector2], n: Vector2, c: f32) -> Vec<Vector2> {
+    if poly.is_empty() {
+        return Vec::new();
+    }
+    let side = |p: Vector2| p.x * n.x + p.y * n.y - c;
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for i in 0..poly.len() {
+        let cur = poly[i];
+        let nxt = poly[(i + 1) % poly.len()];
+        let s_cur = side(cur);
+        let s_nxt = side(nxt);
+        if s_cur <= f32::EPSILON {
+            out.push(cur);
+        }
+        if (s_cur > f32::EPSILON && s_nxt < -f32::EPSILON)
+            || (s_cur < -f32::EPSILON && s_nxt > f32::EPSILON)
+        {
+            let t = s_cur / (s_cur - s_nxt);
+            out.push(Vector2::new(
+                cur.x + (nxt.x - cur.x) * t,
+                cur.y + (nxt.y - cur.y) * t,
+            ));
+        }
+    }
+    out
+}
+
+/// The poly_grad fill: bands clipped along the gradient axis, each band
+/// filled with the color lerped between the two palette slots at the
+/// band's center. At game resolution the 24-band stack reads as a smooth
+/// gradient; adjacent bands share their edges exactly, so nothing bleeds
+/// through the seams and alpha < 1 never double-blends inside a band.
+fn draw_poly_grad(
+    d: &mut DrawHandle<'_>,
+    poly: &[Vector2],
+    ca: i32,
+    cb: i32,
+    angle: f32,
+    alpha: f32,
+) {
+    const BANDS: usize = 24;
+    let dir = Vector2::new(angle.cos(), angle.sin());
+    let proj = |p: Vector2| p.x * dir.x + p.y * dir.y;
+    let t_min = poly.iter().map(|p| proj(*p)).fold(f32::INFINITY, f32::min);
+    let t_max = poly
+        .iter()
+        .map(|p| proj(*p))
+        .fold(f32::NEG_INFINITY, f32::max);
+    if (t_max - t_min).abs() < f32::EPSILON {
+        // Degenerate axis (zero extent along it): one flat fill at the mid
+        // color.
+        let mid = lerp_color(color(ca), color(cb), 0.5, alpha);
+        fill_polygon(d, poly, mid);
+        return;
+    }
+    let col_a = color(ca);
+    let col_b = color(cb);
+    for k in 0..BANDS {
+        let lo = t_min + (t_max - t_min) * (k as f32 / BANDS as f32);
+        let hi = t_min + (t_max - t_min) * ((k + 1) as f32 / BANDS as f32);
+        // clip_half_plane keeps dot(p, n) <= c, so the band [lo, hi] along
+        // +dir is: dot(p, -dir) <= -lo (i.e. dot(p, dir) >= lo), then
+        // dot(p, dir) <= hi.
+        let neg = Vector2::new(-dir.x, -dir.y);
+        let b0 = clip_half_plane(poly, neg, -lo);
+        if b0.len() < 3 {
+            continue;
+        }
+        let band = clip_half_plane(&b0, dir, hi);
+        if band.len() < 3 {
+            continue;
+        }
+        let t = ((lo + hi) * 0.5 - t_min) / (t_max - t_min);
+        let tint = lerp_color(col_a, col_b, t, alpha);
+        fill_polygon(d, &band, tint);
+    }
+}
+
+/// RGB lerp between two resolved colors with a shared alpha.
+fn lerp_color(a: Color, b: Color, t: f32, alpha: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color::new(
+        (a.r as f32 + (b.r as f32 - a.r as f32) * t) as u8,
+        (a.g as f32 + (b.g as f32 - a.g as f32) * t) as u8,
+        (a.b as f32 + (b.b as f32 - a.b as f32) * t) as u8,
+        (255.0 * alpha.clamp(0.0, 1.0)) as u8,
+    )
+}
+
+// ---------------------------------------------------------------------------
 // Tests: the geometry core (no Lua, no GL)
 // ---------------------------------------------------------------------------
 
@@ -1992,6 +2121,52 @@ mod tests {
 
     fn v(x: f32, y: f32) -> Vector2 {
         Vector2::new(x, y)
+    }
+
+    /// poly_grad's clipper: a unit square clipped to the [1, 3] band along
+    /// +x keeps the right half; clipping keeps points on the line, so the
+    /// band edges are exact and the area matches the analytic value.
+    #[test]
+    fn clip_half_plane_bands_a_square() {
+        let sq = [v(0.0, 0.0), v(4.0, 0.0), v(4.0, 4.0), v(0.0, 4.0)];
+        let neg = v(-1.0, 0.0);
+        // Keep dot(p, -x) <= -1, i.e. x >= 1.
+        let b0 = clip_half_plane(&sq, neg, -1.0);
+        // Then keep dot(p, x) <= 3, i.e. x <= 3.
+        let band = clip_half_plane(&b0, v(1.0, 0.0), 3.0);
+        assert_eq!(band.len(), 4);
+        let xs: Vec<f32> = band.iter().map(|p| p.x).collect();
+        assert!(xs.iter().all(|x| *x >= 1.0 - 1e-4 && *x <= 3.0 + 1e-4));
+        // Area = 2 wide x 4 tall (shoelace).
+        let area = signed_area(&band).abs();
+        assert!((area - 8.0).abs() < 1e-3, "band area {area}");
+        // A band fully outside the polygon collapses to < 3 points.
+        let out = clip_half_plane(&sq, v(1.0, 0.0), -5.0);
+        assert!(out.len() < 3);
+    }
+
+    /// polygon_tris (the g3d.extrude cap source) covers the whole polygon:
+    /// the triangle area sums to the polygon area on the concave L.
+    #[test]
+    fn polygon_tris_area_sums() {
+        let l = [
+            v(0.0, 0.0),
+            v(20.0, 0.0),
+            v(20.0, 20.0),
+            v(10.0, 20.0),
+            v(10.0, 8.0),
+            v(0.0, 8.0),
+        ];
+        let tris = polygon_tris(&l);
+        assert_eq!(tris.len(), 4);
+        let area: f32 = tris
+            .iter()
+            .map(|t| {
+                let (a, b, c) = (t[0], t[1], t[2]);
+                ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() / 2.0
+            })
+            .sum();
+        assert!((area - 280.0).abs() < 1e-3, "L area {area}");
     }
 
     #[test]
