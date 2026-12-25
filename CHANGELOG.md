@@ -73,6 +73,47 @@ Fixes:
   `_update`, which the draw-scope guard correctly refused. The demo now
   uses `COLOR_BLUE` and the arm-and-draw bolt pattern the doc documents.
 
+Documentation:
+
+- **The shim-maintenance doc set (docs/0113-0116).** `0113-shim-maintenance.md`
+  is the new entry point for everything shim-related: the shim registry
+  (loveify/love2d = Active as the graduation pathway; pico8, impactjs =
+  Semi-Active), the outbound/inbound taxonomy, the maintenance triggers
+  (T1-T6), the shim-local workflow, the SHIM-SEMVER protocol, the API
+  registry format, and the packed-shim update contract. Shim maintenance is
+  decoupled from the main engine workflow — 0001's loveify stub artifacts
+  are replaced by a one-row registry record (T1), and `README_DEV.md`'s
+  subsystem checklist points at the registry instead of the shim code.
+- `0114-shim-package-architecture.md` specifies the shimming-feature
+  overhaul: the invasive `usagi loveify` copy/rewrite becomes a
+  non-invasive, tree-shaken shim packer (`usagi shim <target>`; loveify
+  kept as an alias) — the monolith splits into a core orchestrator +
+  per-domain modules, `lib/compat.lua` fixes LuaJIT/Lua 5.2/5.3+ stdlib
+  gaps at require time (bit ops, atan2, floor division, a top-level goto
+  state machine + the pcontinue loop idiom, with review notes on the v1
+  reference), a shipped `syntax_conversion.md` guide replaces code
+  rewriting, the scanner packs only the functions the project calls, and
+  the `usagi_shim/manifest.json` version check makes re-runs safe
+  (create + overwrite-inside-the-package only, never delete). Phased
+  migration P0-P6 with a byte-order oracle on the notetris port.
+- `0115-shim-love2d.md` centralizes the Love2D shim (Active): the full
+  supported-API registry per domain with status (real / approx / stub /
+  no-op / pending) and since-versions baselined at shim v2.18, the
+  engine-since-then pending rows (usagi_shapes waves + g3d), the
+  Lua-syntax conversion table, the intentionally-not-shimmed list, the
+  known gaps, and the `just loveify` + `love .` verification recipe.
+  Corrects the stale example-README claim that the shader calls are
+  no-op stubs (`gfx.shader_set`/`shader_uniform` and the sprite-shader
+  family are real ports).
+- `0116-shim-pico8.md` seeds the inbound pico8 shim doc (Semi-Active):
+  covered/missing tables with blocking reasons, preserved index/color
+  conventions, packing notes.
+- `docs/README.md` indexes the four new docs; `docs/0010-glossary.md`
+  locks the shim vocabulary (shim, outbound/inbound, shim package, core
+  orchestrator, domain module, packing scan, shim manifest, SHIM-SEMVER,
+  graduation); `examples/shims/loveify/README.md` slims onto 0115
+  (one home per fact) and fixes the stale line count.
+
 ## v3.0.0 - v3.0.1 - December 26, 2026
 
 The dev cycle started as v2.5.0 and lands as 3.0.0: the engine-scope
