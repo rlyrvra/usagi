@@ -41,6 +41,7 @@ should it be relevant or referenced by other files.
 | 0111 | Camera View | Active | The flicker root cause (drop flushes the batch camera-live), the zoom model, and the camera.view() culling pattern |
 | 0112 | usagi_shapes | Shapes & Effects Plan | Active | The fork's shape philosophy (the star already has a name), the landed wave 1 (fills + Draw/Fire/Follow effects), the standing waves 2-4 plan |
 | 0113 | Shim Maintenance | Active | THE entry point for everything shim-related: the shim registry, the maintenance triggers, SHIM-SEMVER, the decoupling from the main workflow |
+| 0114 | Shim Package Architecture | Semi-Active | The shimming-feature plan: non-invasive packing, the orchestrator split, lib/compat.lua, the scanner, the manifest contract, the migration phases |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
