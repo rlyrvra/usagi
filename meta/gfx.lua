@@ -455,6 +455,92 @@ function gfx.popup(text, x, y, color) end
 ---@param id string|number  keys the remembered positions per object
 function gfx.trail(id, x, y, width, color) end
 
+-- ---------------------------------------------------------------------------
+-- usagi_shapes wave 2 (docs/0112): the remaining 2D effects. The ambients
+-- are pure clock+phase functions - no RNG, reload-stable.
+-- ---------------------------------------------------------------------------
+
+---**Fire** - call once. The composite: orange sparks, gray debris, a red
+---shockwave ring and a fast white flash. `size` (6..80, px) scales it all.
+function gfx.explosion(x, y, size) end
+
+---**Fire** - call once. The image breaks into a 2..5 x 2..5 grid of shards
+---that launch outward from its center, spin, fall and fade (1s). `(x, y)`
+---is the image's top-left, the same anchor as `gfx.img`. Missing image
+---spawns nothing.
+function gfx.shatter(name, x, y) end
+
+---Draw. The image bent to four corners (card flips, floors, walls) through
+---one textured quad. Corner order (x1, y1)..(x4, y4) maps to UV (0,0),
+---(1,0), (1,1), (0,1); winding-normalized like every fill.
+---@param name string
+function gfx.img_quad(name, x1, y1, x2, y2, x3, y3, x4, y4, alpha) end
+
+---Draw. A 1px silhouette hugging the image: the image's edge pixels stamp
+---their color into empty neighbors, then the image draws on top.
+---@param name string
+function gfx.img_outline(name, x, y, color, alpha) end
+
+---Draw. The image breaking into pixels: every pixel whose deterministic
+---hash fell below `progress` disappears. 0 = the plain image, 1 = gone.
+---@param name string
+function gfx.dissolve(name, x, y, progress) end
+
+---Draw. A gradient fill inside any polygon: the polygon is clipped into
+---bands along `angle` (radians), each band's color lerped between the two
+---palette slots. Exact shared edges, alpha-safe.
+---@param points Usagi.Points  {x1, y1, x2, y2, ...}
+function gfx.poly_grad(points, color_a, color_b, angle, alpha) end
+
+---Draw. A pulsing laser: a wide soft body under a bright hot core.
+function gfx.beam(x1, y1, x2, y2, width, color, alpha) end
+
+---Draw. Orbiting energy: a faint core and ring plus six orbs circling on
+---clock-driven phases.
+function gfx.aura(x, y, radius, color, alpha) end
+
+---Draw. Living flames: three layered blob bands (red, orange, yellow)
+---cycling bottom-up inside the w x h box; (x, y) is the top-left.
+function gfx.fire(x, y, w, h, alpha) end
+
+---Draw. A rising plume: seven puffs that grow and fade on the clock.
+function gfx.smoke(x, y, size, alpha) end
+
+---Draw. A rippling surface: a sine surface over a translucent body plus
+---four drifting glints. (x, y) is the top-left.
+function gfx.water(x, y, w, h, color, alpha) end
+
+---Draw. Full-screen slanted rain wrapping the game resolution.
+---@param amount integer  clamp 1..220
+function gfx.rain(amount) end
+
+---Draw. Full-screen snow with a per-flake sine sway.
+---@param amount integer  clamp 1..160
+function gfx.snow(amount) end
+
+---Draw. A layered, scrolling star background: three parallax layers,
+---brighter and sparser in front. Negative `speed` scrolls right.
+function gfx.starfield(speed) end
+
+-- ---------------------------------------------------------------------------
+-- usagi_shapes wave 3 (docs/0112): the faux 3D solids. Screen space, no
+-- camera - the engine picks the face shades from the ONE color (tops
+-- lighten, sides darken). The iso anchors: (x, y) is the footprint's front
+-- corner; cylinder/cone anchor at the base ellipse's center and rise h.
+-- ---------------------------------------------------------------------------
+
+---An isometric block.
+function gfx.iso_box(x, y, w, d, h, color, alpha) end
+
+---An isometric pyramid (apex over the footprint's center).
+function gfx.iso_pyramid(x, y, w, d, h, color, alpha) end
+
+---A can or pillar.
+function gfx.cylinder(x, y, rx, ry, h, color, alpha) end
+
+---A cone with the apex straight above the base center.
+function gfx.cone(x, y, rx, ry, h, color, alpha) end
+
 --- Draw an individual sprite from `sprites/<name>.png` at its native
 --- size. Missing names silently no-op (matches `gfx.spr`).
 --- @param name string

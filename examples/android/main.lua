@@ -33,6 +33,13 @@
 -- (the lua55 generated chunk never had that bug; the flavor-parity is
 -- now locked by wrap_any_trailing_tags_accept_short_calls).
 --
+-- v1.7 adds the usagi_shapes rows (docs/0112): the wave-1 fills, the
+-- Draw/Fire/Follow effect kinds, the wave-2 ambients + image fx (beam,
+-- aura, fire, smoke, water, rain, snow, starfield, poly_grad, img_quad,
+-- img_outline, dissolve, explosion, shatter), the wave-3 faux 3D solids,
+-- and the whole wave-4 `g3d` surface (mode-3D draws into the game RT,
+-- depth-tested through the stock pipeline on every backend).
+--
 -- Design rules (learned from the notetris failure mode, where an _init error
 -- left the global State unset and the next frame's _draw crashed):
 -- 1. The result state is built at TOP LEVEL, before _init can fail. _draw
@@ -870,6 +877,35 @@ local function run_update_probes()
     if spatial.count(w.broad) ~= 0 then return false, "destroy left grid bodies" end
     return true
   end)
+
+  -- usagi_shapes Fire/Follow (docs/0112): one call spawns the effect; the
+  -- engine plays it out on its own clock and prunes it in the render seam
+  -- (no Lua tick). The rows only assert the spawn path; the render lands
+  -- in the draw phase's sample sheet.
+  probe("upd", "shapes.fire burst/shockwave/slash/popup", function()
+    gfx.burst(160, 90, gfx.COLOR_ORANGE)
+    gfx.burst(160, 90, gfx.COLOR_ORANGE, 40) -- count variant
+    gfx.shockwave(160, 90, 30, gfx.COLOR_BLUE)
+    gfx.slash(160, 90, 14, math.pi, 2 * math.pi, gfx.COLOR_WHITE)
+    gfx.popup("+5", 160, 90, gfx.COLOR_GREEN)
+    return true
+  end)
+  probe("upd", "shapes.follow trail", function()
+    gfx.trail("probe-dot", 100, 90, 6, gfx.COLOR_RED)
+    gfx.trail("probe-dot", 108, 90, 6, gfx.COLOR_RED)
+    return true
+  end)
+  probe("upd", "shapes.fire explosion", function()
+    gfx.explosion(160, 90, 24)
+    return true
+  end)
+  probe("upd", "shapes.fire shatter", function()
+    if not gfx.has_img("probe") then
+      return false, "sprites/probe.png not found"
+    end
+    gfx.shatter("probe", 160, 90)
+    return true
+  end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1185,6 +1221,113 @@ local function run_draw_probes()
       { [1] = gfx.COLOR_YELLOW })
     gfx.img_sspr_swapped_ex("probe", 0, 0, 16, 16, 210, 200, 32, 24, false, false, 0,
       gfx.COLOR_TRUE_WHITE, 1, { [1] = gfx.COLOR_GREEN })
+    return true
+  end)
+
+  -- -----------------------------------------------------------------------
+  -- usagi_shapes (docs/0112): the wave fills, the effect Draw kinds, the
+  -- wave-2 ambients + image fx, the faux 3D solids, and the g3d surface.
+  -- Each row calls the family once; the sample lands on the probe screen.
+  -- -----------------------------------------------------------------------
+  probe("draw", "shapes.fills rect_rot/elli_rot", function()
+    gfx.rect_rot_fill(8, 8, 30, 12, 0.2, WHITE)
+    gfx.elli_rot_fill(60, 14, 16, 6, 0.2, YELLOW)
+    return true
+  end)
+  probe("draw", "shapes.fills taper/star/chord/arrow", function()
+    gfx.taper_fill(100, 14, 130, 14, 6, 1, GREEN)
+    gfx.star_fill(160, 14, 8, 3, 5, 0.3, gfx.COLOR_ORANGE)
+    gfx.chord_fill(200, 20, 8, math.pi, 2 * math.pi, gfx.COLOR_BLUE)
+    gfx.arrow(230, 14, 260, 14, 8, gfx.COLOR_INDIGO)
+    return true
+  end)
+  probe("draw", "shapes.fills spline_ex/spline_fill", function()
+    gfx.spline_ex({ 8, 40, 36, 30, 64, 44, 92, 34 }, 2, gfx.COLOR_PINK)
+    gfx.spline_fill({ 140, 34, 156, 26, 172, 34, 164, 46, 148, 46 }, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.fx glow/ribbon/bolt", function()
+    gfx.glow(220, 40, 12, YELLOW, 0.6)
+    gfx.ribbon({ 240, 30, 256, 36, 272, 30, 288, 38 }, 7, 1, gfx.COLOR_INDIGO, 0.8)
+    gfx.bolt(240, 60, 310, 60, WHITE)
+    return true
+  end)
+  probe("draw", "shapes.wave2 beam/aura", function()
+    gfx.beam(8, 60, 120, 60, 4, RED)
+    gfx.aura(150, 60, 16, YELLOW)
+    return true
+  end)
+  probe("draw", "shapes.wave2 fire/smoke/water", function()
+    gfx.fire(8, 90, 26, 30)
+    gfx.smoke(44, 92, 24)
+    gfx.water(80, 100, 60, 22, gfx.COLOR_BLUE)
+    return true
+  end)
+  probe("draw", "shapes.wave2 rain/snow/starfield", function()
+    gfx.rain(30)
+    gfx.snow(24)
+    gfx.starfield(12)
+    return true
+  end)
+  probe("draw", "shapes.wave2 poly_grad", function()
+    gfx.poly_grad({ 160, 96, 196, 116, 160, 136, 124, 116 }, RED, gfx.COLOR_BLUE,
+      math.rad(30))
+    return true
+  end)
+  probe("draw", "shapes.image img_outline/img_quad", function()
+    gfx.img_outline("probe", 208, 96, YELLOW)
+    gfx.img_quad("probe", 250, 96, 272, 92, 272, 118, 250, 122)
+    return true
+  end)
+  probe("draw", "shapes.image dissolve", function()
+    gfx.dissolve("probe", 290, 96, 0.35)
+    return true
+  end)
+  probe("draw", "shapes.faux3d iso_box/iso_pyramid", function()
+    gfx.iso_box(20, 150, 34, 34, 26, RED)
+    gfx.iso_pyramid(110, 150, 34, 34, 30, YELLOW)
+    return true
+  end)
+  probe("draw", "shapes.faux3d cylinder/cone", function()
+    gfx.cylinder(190, 152, 18, 7, 30, gfx.COLOR_BLUE)
+    gfx.cone(260, 152, 16, 6, 32, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.g3d camera/cube/sphere/box", function()
+    g3d.camera(0, 8, 13, 0, 0.5, 0, 50)
+    g3d.plane(0, -0.06, 0, 16, 16, gfx.COLOR_DARK_GREEN)
+    g3d.cube(0, 0.6, 0, 1.2, RED)
+    g3d.sphere(2.4, 0.7, 0, 0.7, gfx.COLOR_BLUE)
+    g3d.box(-2.4, 0.5, 0, 1, 1, 1, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.g3d cylinder/cone/pyramid/capsule", function()
+    g3d.cylinder(0, 0.5, -2.6, 0.5, 0.5, 1.0, YELLOW)
+    g3d.cone(3.6, 0.5, 3.0, 0.55, 1.0, gfx.COLOR_PINK)
+    g3d.pyramid(-3.6, 0.7, 3.0, 1.4, 1.3, gfx.COLOR_INDIGO)
+    g3d.capsule(0, 1.0, 4.6, 0.35, 0.9, gfx.COLOR_ORANGE)
+    return true
+  end)
+  probe("draw", "shapes.g3d torus/plane/grid", function()
+    g3d.torus(0, 1.0, 2.6, 0.8, 0.22, WHITE)
+    g3d.plane(0, -0.06, 0, 16, 16, gfx.COLOR_DARK_GREEN)
+    g3d.grid(16, 1)
+    return true
+  end)
+  probe("draw", "shapes.g3d floor/planet/billboard", function()
+    g3d.floor("probe", 0.25, 0.5)
+    g3d.planet("probe", 4.4, 2.2, -1.6, 0.8)
+    g3d.billboard("probe", -4.4, 1.2, -1.2, 1.4)
+    return true
+  end)
+  probe("draw", "shapes.g3d extrude/lathe/tube/terrain", function()
+    g3d.extrude({ 0, 0.6, 0.57, 0.19, 0.35, -0.5, -0.35, -0.5, -0.57, 0.19 },
+      -1.2, 0.0, -3.4, 0.55, WHITE)
+    g3d.lathe({ 0.5, 0, 0.55, 0.15, 0.3, 0.5, 0.34, 0.85, 0.62, 1.0 },
+      1.2, 0.0, -3.4, gfx.COLOR_PINK)
+    g3d.tube({ -1.0, 0.35, 4.6, 0, 0.6, 5.2, 1.0, 0.5, 5.8 }, 0.16, GREEN)
+    g3d.terrain({ 0, 0.2, 0.6, 0.2, 0, 0.3, 1, 0.4, 0.2, 0.6, 0.3, 0.1 },
+      4, 0.9, gfx.COLOR_BROWN)
     return true
   end)
 

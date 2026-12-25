@@ -25,6 +25,7 @@ const GITIGNORE: &str = include_str!("../../templates/init/gitignore");
 /// The `meta/` LSP stub library, split by domain.
 const META_LUA: &[(&str, &str)] = &[
     ("meta/gfx.lua", include_str!("../../meta/gfx.lua")),
+    ("meta/g3d.lua", include_str!("../../meta/g3d.lua")),
     ("meta/input.lua", include_str!("../../meta/input.lua")),
     ("meta/sfx.lua", include_str!("../../meta/sfx.lua")),
     ("meta/music.lua", include_str!("../../meta/music.lua")),
