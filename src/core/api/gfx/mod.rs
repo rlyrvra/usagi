@@ -107,6 +107,9 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // The wave-2 ambients (beam/aura/fire/smoke/water/rain/snow/starfield):
     // clock-driven procedural draws, screen-space weather pinned to res.
     ambient::register(lua, gfx_tbl, ctx)?;
+    // The wave-3 faux 3D (iso_box/iso_pyramid/cylinder/cone): one color,
+    // the engine picks the face shades.
+    faux3::register(lua, gfx_tbl, ctx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
     sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;
