@@ -157,7 +157,7 @@ fn earclip(pts: &[Vector2]) -> Vec<[usize; 3]> {
 /// once, so alpha < 1 still never doubles over a seam.
 type DrawHandle<'a> = sola_raylib::prelude::RaylibTextureMode<'a, sola_raylib::RaylibHandle>;
 
-fn fill_polygon(d: &mut DrawHandle<'_>, pts: &[Vector2], tint: Color) {
+pub(super) fn fill_polygon(d: &mut DrawHandle<'_>, pts: &[Vector2], tint: Color) {
     if pts.len() < 3 || signed_area(pts).abs() < f32::EPSILON {
         return;
     }
@@ -246,7 +246,7 @@ fn edge_normal(p: Vector2, q: Vector2) -> Vector2 {
 /// Stroke an OPEN path (polyline, bezier, arc): flat end caps, mitered
 /// joins beveled when very sharp. Returns the closed outline polygon
 /// (left side forward + right side back) for fill_polygon.
-fn stroke_open(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
+pub(super) fn stroke_open(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
     let half = thickness / 2.0;
     if path.len() < 2 || half <= 0.0 {
         return Vec::new();
@@ -275,7 +275,7 @@ fn stroke_open(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
 
 /// Stroke a CLOSED path (poly outline, capsule-ish rings): the offset ring
 /// outer side forward, inner side back, filled as one polygon.
-fn stroke_closed(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
+pub(super) fn stroke_closed(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
     let half = thickness / 2.0;
     let n = path.len();
     if n < 3 || half <= 0.0 {
@@ -304,7 +304,7 @@ fn stroke_closed(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
 // ---------------------------------------------------------------------------
 
 /// Closed ellipse ring.
-fn ellipse_points(x: f32, y: f32, rx: f32, ry: f32) -> Vec<Vector2> {
+pub(super) fn ellipse_points(x: f32, y: f32, rx: f32, ry: f32) -> Vec<Vector2> {
     let segs = if rx.max(ry) > 64.0 {
         RING_SEGS * 2
     } else {
@@ -330,7 +330,7 @@ fn ngon_points(x: f32, y: f32, r: f32, sides: u32, rotation: f32) -> Vec<Vector2
 
 /// Open arc sweep a0..a1 (radians, clockwise on screen). Caller gates the
 /// a1 <= a0 no-op; this clamps the sweep to a full turn.
-fn arc_points(x: f32, y: f32, r: f32, a0: f32, a1: f32) -> Vec<Vector2> {
+pub(super) fn arc_points(x: f32, y: f32, r: f32, a0: f32, a1: f32) -> Vec<Vector2> {
     let sweep = (a1 - a0).min(std::f32::consts::TAU);
     let segs = ((sweep / std::f32::consts::TAU) * RING_SEGS as f32)
         .ceil()
@@ -453,12 +453,144 @@ fn bez3_points(
 }
 
 // ---------------------------------------------------------------------------
+// usagi_shapes first wave: the rotated / tapered / curved fills
+// (docs/usagi_shapes.md - the easy part of the proposal: pure geometry on
+// the existing fan / ear-clip / stroke core, no new shaders, no state)
+// ---------------------------------------------------------------------------
+
+/// Rotated rect corners (the rect_rot_fill outline). Rotation is radians
+/// about the rect CENTER; (x, y) is the unrotated top-left, matching
+/// gfx.rect_fill's anchor, so rotation 0 draws the same pixels.
+fn rect_rot_points(x: f32, y: f32, w: f32, h: f32, rotation: f32) -> Vec<Vector2> {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let (sin, cos) = rotation.sin_cos();
+    [
+        (-w / 2.0, -h / 2.0),
+        (w / 2.0, -h / 2.0),
+        (w / 2.0, h / 2.0),
+        (-w / 2.0, h / 2.0),
+    ]
+    .iter()
+    .map(|(dx, dy)| Vector2::new(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos))
+    .collect()
+}
+
+/// Ellipse outline rotated about its center (the elli_rot_fill outline).
+fn elli_rot_points(x: f32, y: f32, rx: f32, ry: f32, rotation: f32) -> Vec<Vector2> {
+    let (sin, cos) = rotation.sin_cos();
+    ellipse_points(x, y, rx, ry)
+        .into_iter()
+        .map(|p| {
+            let (dx, dy) = (p.x - x, p.y - y);
+            Vector2::new(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+        })
+        .collect()
+}
+
+/// Tapered stadium outline: the band between two end caps with radii r1
+/// (at p1) and r2 (at p2). Convex for any radii pair, so the fill rides
+/// the fan. A degenerate zero-length segment draws the circle of
+/// max(r1, r2) - the same fallback capsule_points uses.
+fn taper_points(x1: f32, y1: f32, x2: f32, y2: f32, r1: f32, r2: f32) -> Vec<Vector2> {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < f32::EPSILON {
+        let r = r1.max(r2);
+        return ellipse_points(x1, y1, r, r);
+    }
+    let (dirx, diry) = (dx / len, dy / len);
+    let (nx, ny) = (dy / len, -dx / len); // left of travel, y-down
+    let mut out = Vec::with_capacity(2 * RING_SEGS as usize / 2 + 4);
+    // Cap at p2: left side -> outward tip -> right side.
+    let cap_segs = RING_SEGS / 2;
+    for i in 0..=cap_segs {
+        let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * (i as f32) / cap_segs as f32;
+        // sin_cos returns (sin, cos) - name the pair accordingly.
+        let (st, ct) = t.sin_cos();
+        out.push(Vector2::new(
+            x2 + r2 * (ct * dirx + st * nx),
+            y2 + r2 * (ct * diry + st * ny),
+        ));
+    }
+    // Right side back to p1's cap, then the p1 cap: right side -> tip
+    // (bulging away from p2) -> left side, closing the loop.
+    for i in 0..=cap_segs {
+        let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32) / cap_segs as f32;
+        // (sin, cos) - see the p2 cap above.
+        let (st, ct) = t.sin_cos();
+        out.push(Vector2::new(
+            x1 + r1 * (-ct * dirx + st * nx),
+            y1 + r1 * (-ct * diry + st * ny),
+        ));
+    }
+    out
+}
+
+/// Star outline: `tips` alternating outer/inner radii (2*tips vertices).
+/// Concave for tips >= 3, so the fill rides the ear clip; the winding
+/// normalization in fill_polygon handles either sweep direction.
+fn star_points(x: f32, y: f32, r_out: f32, r_in: f32, tips: u32, rotation: f32) -> Vec<Vector2> {
+    let tips = tips.max(2);
+    let n = tips * 2;
+    (0..n)
+        .map(|i| {
+            let a = rotation + (i as f32) * std::f32::consts::PI / tips as f32;
+            let r = if i % 2 == 0 { r_out } else { r_in };
+            Vector2::new(x + r * a.cos(), y + r * a.sin())
+        })
+        .collect()
+}
+
+/// Catmull-Rom through the control points, 12 samples per segment. An open
+/// path duplicates the ends as virtual neighbours (the standard end rule);
+/// a closed loop wraps, so the curve passes through the first point again.
+fn spline_points(pts: &[Vector2], closed: bool) -> Vec<Vector2> {
+    if pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let n = pts.len();
+    let segs = if closed { n } else { n - 1 };
+    const PER: usize = 12;
+    let get = |i: i64| -> Vector2 {
+        if closed {
+            let m = n as i64;
+            pts[(((i % m) + m) % m) as usize]
+        } else {
+            pts[i.clamp(0, n as i64 - 1) as usize]
+        }
+    };
+    let mut out = Vec::with_capacity(segs * PER + 1);
+    for s in 0..segs as i64 {
+        let (p0, p1, p2, p3) = (get(s - 1), get(s), get(s + 1), get(s + 2));
+        for k in 0..PER {
+            let t = (k as f32) / PER as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5
+                * ((2.0 * p1.x)
+                    + (-p0.x + p2.x) * t
+                    + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
+                    + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+            let y = 0.5
+                * ((2.0 * p1.y)
+                    + (-p0.y + p2.y) * t
+                    + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
+                    + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+            out.push(Vector2::new(x, y));
+        }
+    }
+    out.push(if closed { pts[0] } else { pts[n - 1] });
+    out
+}
+
+// ---------------------------------------------------------------------------
 // Lua-side parsing helpers
 // ---------------------------------------------------------------------------
 
 /// Flat point list `{x1, y1, x2, y2, ...}`; a trailing unpaired value is
 /// ignored (the proposal's rule).
-fn parse_points(tbl: &LuaTable) -> LuaResult<Vec<Vector2>> {
+pub(super) fn parse_points(tbl: &LuaTable) -> LuaResult<Vec<Vector2>> {
     let mut raw = Vec::new();
     for v in tbl.sequence_values::<f32>() {
         raw.push(v?);
@@ -1655,6 +1787,189 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     })?;
     gfx_tbl.set("bez3s_ex", wrap(lua, bez3s_ex, "gfx.bez3s_ex", &["table"])?)?;
 
+    // ---- usagi_shapes first wave (docs/usagi_shapes.md) ----------------
+    // Rotated rect: the rect spun about its center, one fan.
+    let rect_rot_fill = lua.create_function(
+        |_, (x, y, w, h, rotation, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            draw_fill(&rect_rot_points(x, y, w, h, rotation), c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "rect_rot_fill",
+        wrap(
+            lua,
+            rect_rot_fill,
+            "gfx.rect_rot_fill",
+            &[T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // Rotated ellipse: the sampled ring spun about its center, one fan.
+    let elli_rot_fill = lua.create_function(
+        |_, (x, y, rx, ry, rotation, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if rx <= 0.0 || ry <= 0.0 {
+                return Ok(());
+            }
+            draw_fill(&elli_rot_points(x, y, rx, ry, rotation), c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "elli_rot_fill",
+        wrap(
+            lua,
+            elli_rot_fill,
+            "gfx.elli_rot_fill",
+            &[T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // Tapered band: limbs, tails, comets. Degenerate segment = circle.
+    let taper_fill = lua.create_function(
+        |_, (x1, y1, x2, y2, r1, r2, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r1 <= 0.0 && r2 <= 0.0 {
+                return Ok(());
+            }
+            draw_fill(
+                &taper_points(x1, y1, x2, y2, r1.max(0.0), r2.max(0.0)),
+                c,
+                a,
+            )
+        },
+    )?;
+    gfx_tbl.set(
+        "taper_fill",
+        wrap(
+            lua,
+            taper_fill,
+            "gfx.taper_fill",
+            &[T, T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // Star: pickups, impacts. tips clamps to >= 2 so the outline stays
+    // a real polygon.
+    let star_fill =
+        lua.create_function(
+            |_,
+             (x, y, r_out, r_in, tips, rotation, c, a): (
+                f32,
+                f32,
+                f32,
+                f32,
+                i32,
+                f32,
+                Slot,
+                Alpha,
+            )| {
+                if r_out <= 0.0 || r_in <= 0.0 {
+                    return Ok(());
+                }
+                draw_fill(
+                    &star_points(x, y, r_out, r_in, tips.max(0) as u32, rotation),
+                    c,
+                    a,
+                )
+            },
+        )?;
+    gfx_tbl.set(
+        "star_fill",
+        wrap(
+            lua,
+            star_fill,
+            "gfx.star_fill",
+            &[T, T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // Chord: domes, liquid levels. The arc's chord closes the polygon;
+    // a1 <= a0 draws nothing (the module's sweep rule), a full-turn
+    // sweep degrades to the disc.
+    let chord_fill = lua.create_function(
+        |_, (x, y, r, a0, a1, c, alpha): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r <= 0.0 || a1 <= a0 {
+                return Ok(());
+            }
+            draw_fill(&arc_points(x, y, r, a0, a1), c, alpha)
+        },
+    )?;
+    gfx_tbl.set(
+        "chord_fill",
+        wrap(
+            lua,
+            chord_fill,
+            "gfx.chord_fill",
+            &[T, T, T, T, T, T, "any"],
+        )?,
+    )?;
+
+    // Arrow: a thick shaft to the head base plus a filled head triangle,
+    // both inside one with_draw (two draws, one batch family).
+    let arrow = lua.create_function(
+        |_, (x1, y1, x2, y2, head, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            let head = head.max(1.0);
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 1.0 {
+                return Ok(());
+            }
+            let (dirx, diry) = (dx / len, dy / len);
+            let (nx, ny) = (dy / len, -dx / len);
+            let (bx, by) = (x2 - dirx * head, y2 - diry * head); // head base
+            let tint = shape_color(c, a);
+            with_draw(|d| {
+                d.draw_line_ex(
+                    Vector2::new(x1.round(), y1.round()),
+                    Vector2::new(bx.round(), by.round()),
+                    1.0,
+                    tint,
+                );
+                // Head: apex at p2, base corners perpendicular; the fill
+                // core normalizes the winding, so any direction is safe.
+                fill_polygon(
+                    d,
+                    &[
+                        Vector2::new(x2, y2),
+                        Vector2::new(bx + nx * head / 2.0, by + ny * head / 2.0),
+                        Vector2::new(bx - nx * head / 2.0, by - ny * head / 2.0),
+                    ],
+                    tint,
+                );
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "arrow",
+        wrap(lua, arrow, "gfx.arrow", &[T, T, T, T, T, T, "any"])?,
+    )?;
+
+    // Spline: Catmull-Rom through the control points. _ex strokes the
+    // open curve; _fill fills the closed loop as one mesh (smooth blobs).
+    let spline_ex =
+        lua.create_function(|_, (pts, thickness, c, a): (LuaTable, f32, Slot, Alpha)| {
+            if thickness <= 0.0 {
+                return Ok(());
+            }
+            let ctrl = parse_points(&pts)?;
+            draw_stroke_open(&spline_points(&ctrl, false), thickness, c, a)
+        })?;
+    gfx_tbl.set(
+        "spline_ex",
+        wrap(lua, spline_ex, "gfx.spline_ex", &["table", T, T, "any"])?,
+    )?;
+
+    let spline_fill = lua.create_function(|_, (pts, c, a): (LuaTable, Slot, Alpha)| {
+        let ctrl = parse_points(&pts)?;
+        draw_fill(&spline_points(&ctrl, true), c, a)
+    })?;
+    gfx_tbl.set(
+        "spline_fill",
+        wrap(lua, spline_fill, "gfx.spline_fill", &["table", T, "any"])?,
+    )?;
+
     Ok(())
 }
 
@@ -1813,5 +2128,103 @@ mod tests {
         // End angle lands at 2*pi -> the +x axis.
         assert!(last.y.abs() < 0.5, "last y {}", last.y);
         assert!((last.x - 10.0).abs() < 0.5, "last x {}", last.x);
+    }
+
+    #[test]
+    fn rect_rot_quarter_turn_matches_its_anchor() {
+        // A 4x2 rect at (0,0) spun a quarter turn about its center (2,1):
+        // area stays 8 and the corners land on the center's cross.
+        let pts = rect_rot_points(0.0, 0.0, 4.0, 2.0, std::f32::consts::FRAC_PI_2);
+        assert_eq!(pts.len(), 4);
+        let area = signed_area(&pts).abs();
+        assert!((area - 8.0).abs() < 1e-4, "area {}", area);
+        let cx: f32 = pts.iter().map(|p| p.x).sum::<f32>() / 4.0;
+        let cy: f32 = pts.iter().map(|p| p.y).sum::<f32>() / 4.0;
+        assert!((cx - 2.0).abs() < 1e-4 && (cy - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn elli_rot_rotation_preserves_extent() {
+        // A circle rotated any amount stays the same point set.
+        let a = elli_rot_points(10.0, 10.0, 5.0, 5.0, 0.0);
+        let b = elli_rot_points(10.0, 10.0, 5.0, 5.0, 1.234);
+        assert_eq!(a.len(), b.len());
+        for (pa, pb) in a.iter().zip(b.iter()) {
+            let da = (pa.x - 10.0).hypot(pa.y - 10.0);
+            let db = (pb.x - 10.0).hypot(pb.y - 10.0);
+            assert!((da - db).abs() < 1e-3, "radius drift {} vs {}", da, db);
+        }
+    }
+
+    #[test]
+    fn taper_degenerates_to_max_circle() {
+        // Zero-length segment: every sample sits max(r1, r2) from the center.
+        let pts = taper_points(5.0, 5.0, 5.0, 5.0, 2.0, 6.0);
+        for p in &pts {
+            let d = (p.x - 5.0).hypot(p.y - 5.0);
+            assert!((d - 6.0).abs() < 1e-3, "radius {}", d);
+        }
+    }
+
+    #[test]
+    fn taper_ends_carry_their_radii() {
+        // Horizontal band from (0,0) r=4 to (20,0) r=1: the topmost and
+        // bottommost extents must match the end radii.
+        let pts = taper_points(0.0, 0.0, 20.0, 0.0, 4.0, 1.0);
+        let near_p1: Vec<_> = pts.iter().filter(|p| p.x < 1.0).collect();
+        let near_p2: Vec<_> = pts.iter().filter(|p| p.x > 19.0).collect();
+        assert!(near_p1.iter().any(|p| (p.y - 4.0).abs() < 0.2), "r1 top");
+        assert!(near_p1.iter().any(|p| (p.y + 4.0).abs() < 0.2), "r1 bottom");
+        assert!(near_p2.iter().any(|p| (p.y - 1.0).abs() < 0.2), "r2 top");
+        assert!(near_p2.iter().any(|p| (p.y + 1.0).abs() < 0.2), "r2 bottom");
+    }
+
+    #[test]
+    fn star_alternates_radii_and_counts() {
+        let pts = star_points(0.0, 0.0, 10.0, 4.0, 5, 0.0);
+        assert_eq!(pts.len(), 10);
+        for (i, p) in pts.iter().enumerate() {
+            let d = p.x.hypot(p.y);
+            let want = if i % 2 == 0 { 10.0 } else { 4.0 };
+            assert!((d - want).abs() < 1e-4, "i {} d {}", i, d);
+        }
+        // tips clamps to 2 so a silly input stays a real polygon.
+        assert_eq!(star_points(0.0, 0.0, 10.0, 4.0, 0, 0.0).len(), 4);
+    }
+
+    #[test]
+    fn spline_passes_through_every_control_point() {
+        let ctrl = [v(0.0, 0.0), v(10.0, 20.0), v(30.0, 20.0), v(40.0, 0.0)];
+        for closed in [false, true] {
+            let pts = spline_points(&ctrl, closed);
+            for c in &ctrl {
+                let best = pts
+                    .iter()
+                    .map(|p| (p.x - c.x).hypot(p.y - c.y))
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    best < 0.05,
+                    "missed {:?} by {} (closed={})",
+                    c,
+                    best,
+                    closed
+                );
+            }
+        }
+        // Open ends at the last control point; closed returns to the first.
+        let open = spline_points(&ctrl, false);
+        assert!((open.last().unwrap().x - 40.0).abs() < 1e-4);
+        let ring = spline_points(&ctrl, true);
+        assert!((ring.last().unwrap().x - 0.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn spline_two_points_degrades_to_a_line() {
+        let ctrl = [v(0.0, 0.0), v(10.0, 10.0)];
+        let pts = spline_points(&ctrl, false);
+        // Straight interpolation: every sample lies on the diagonal.
+        for p in &pts {
+            assert!((p.x - p.y).abs() < 1e-4, "off the diagonal at {}", p.x);
+        }
     }
 }

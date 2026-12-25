@@ -270,6 +270,11 @@ struct Session {
     /// clock: the session stays the only writer.
     elapsed: Rc<std::cell::Cell<f64>>,
 
+    /// The usagi_shapes effect store (Fire/Follow, docs/usagi_shapes.md).
+    /// The Lua closures push through the same Rc (see GfxCtx::fx); the
+    /// frame's draw scope renders (and prunes) after `_draw` returns.
+    fx: Rc<std::cell::RefCell<crate::core::api::gfx::fx::FxStore>>,
+
     /// Engine-level juice state (hitstop, screen shake, flash, slow_mo)
     /// driven by the `effect.*` Lua API. Decayed once per frame in
     /// `frame()` (gated on the pause overlay being closed), then read

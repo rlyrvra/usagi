@@ -28,6 +28,7 @@ use std::rc::Rc;
 
 mod buffer;
 mod draw;
+pub(crate) mod fx;
 mod gpu;
 mod palette;
 pub(crate) mod particles;
@@ -67,6 +68,10 @@ pub(crate) struct GfxCtx<'a> {
     /// The per-sprite shader pool (P3.3). Shared with the session, which
     /// drains load requests with the live handle per frame.
     pub sprite_shaders: &'a crate::core::api::gfx::sprite_shader::SharedSpriteShaders,
+    /// The usagi_shapes effect store (Fire/Follow). Shared with the session,
+    /// which renders (and prunes) it inside the frame's draw scope, after
+    /// the game's `_draw` returns.
+    pub fx: &'a Rc<RefCell<fx::FxStore>>,
 }
 
 /// Registers the whole `gfx` surface. Each concern owns its own closures.
@@ -92,6 +97,9 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // GfxCtx-free headless-bindable surface) plus the session's texture
     // re-bake hook install.
     palette::register(lua, gfx_tbl, ctx)?;
+    // usagi_shapes effects (docs/usagi_shapes.md): Draw kinds register
+    // stateless closures; Fire/Follow share the session-owned store.
+    fx::register(lua, gfx_tbl, ctx.fx)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
     sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;

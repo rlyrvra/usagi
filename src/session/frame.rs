@@ -449,6 +449,8 @@ impl Session {
             debug_overlay,
             profiler_snap,
             font,
+            fx,
+            elapsed,
             ..
         } = self;
         // `font` is `&mut &'static Font` out of the destructure; flatten it
@@ -462,6 +464,9 @@ impl Session {
         let mut d_rt = rl.begin_texture_mode(thread, rt);
         begin_rt_blend();
         let draw_ptr = &mut d_rt as *mut _ as *mut _;
+        // The usagi_shapes store empties fast (Fire lifetimes < 1.1s), so
+        // the borrow here is one bool check on the common frame.
+        let fx_live = !fx.borrow().is_empty();
         {
             let _guard = crate::core::draw_context::DrawScope::set(draw_ptr, main_rt_raw);
             if let Some(draw_fn) = draw.as_ref() {
@@ -476,6 +481,16 @@ impl Session {
                         record_err(last_error, "_draw", draw_fn.call::<()>(dt));
                     }
                 }
+            }
+            // usagi_shapes Fire/Follow render (docs/usagi_shapes.md): on
+            // top of the game's own drawing, with the camera still live
+            // (world coordinates) and before the flash/transition
+            // overlays cover it. Rust-only — no Lua closure runs here.
+            // Empty store = zero work (the with_draw closure never runs).
+            if fx_live {
+                let _ = crate::core::draw_context::with_draw(|d| {
+                    fx.borrow_mut().render(d, font, elapsed.get());
+                });
             }
         }
         // Overlay draws bypass the guard: no Lua closure can run here.

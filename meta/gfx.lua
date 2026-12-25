@@ -367,6 +367,94 @@ function gfx.bez3s(entries) end
 ---@param entries table<[number, number, number, number, number, number, number, number, number, integer, number?]>
 function gfx.bez3s_ex(entries) end
 
+-- ---------------------------------------------------------------------------
+-- usagi_shapes first wave (docs/usagi_shapes.md): the rotated / tapered /
+-- curved fills + the effect calls. The fork's shape philosophy lives in the
+-- doc: one call, one complete result - the engine owns time, randomness,
+-- memory and lifetimes.
+-- ---------------------------------------------------------------------------
+
+---Rect fill spun about its center. (x, y) is the unrotated top-left (the
+---same anchor as rect_fill), rotation is radians - 0 draws the same pixels.
+function gfx.rect_rot_fill(x, y, w, h, rotation, color, alpha) end
+
+---Ellipse fill spun about its center. Rotation 0 = the same pixels as
+---`elli_fill`.
+function gfx.elli_rot_fill(x, y, rx, ry, rotation, color, alpha) end
+
+---Tapered band between two end caps: limbs, tails, comets. A zero-length
+---segment draws the circle of max(r1, r2).
+---@param x1 number  cap-1 center
+---@param y1 number
+---@param r1 number  cap-1 radius
+---@param x2 number  cap-2 center
+---@param y2 number
+---@param r2 number  cap-2 radius
+function gfx.taper_fill(x1, y1, x2, y2, r1, r2, color, alpha) end
+
+---Star fill: `tips` alternating outer/inner radii (tips clamps to >= 2).
+---Pickups, impacts.
+function gfx.star_fill(x, y, r_outer, r_inner, tips, rotation, color, alpha) end
+
+---Chord fill: the arc closed by its chord - domes, liquid levels. `a1 <= a0`
+---draws nothing; a full-turn sweep degrades to the disc.
+function gfx.chord_fill(x, y, r, a0, a1, color, alpha) end
+
+---Arrow: a 1px shaft to the head base plus a filled head triangle.
+---`head_size` is the head's length (and the base half-width is half of it).
+function gfx.arrow(x1, y1, x2, y2, head_size, color, alpha) end
+
+---Catmull-Rom through the control points: ropes, paths. `thickness` strokes
+---the open curve (flat caps, mitered joins).
+---@param points Usagi.Points  {x1, y1, x2, y2, ...}, 3+ points reads best
+function gfx.spline_ex(points, thickness, color, alpha) end
+
+---Closed Catmull-Rom loop filled as one mesh: smooth blobs, islands.
+---@param points Usagi.Points  {x1, y1, x2, y2, ...}
+function gfx.spline_fill(points, color, alpha) end
+
+-- usagi_shapes effects: the three call kinds.
+
+---**Draw** - call every frame. A soft light: four stacked discs, alpha
+---falling off quadratically. One batch family, works on GLES too.
+function gfx.glow(x, y, radius, color, alpha) end
+
+---**Draw** - call every frame. A tapering band along a polyline: tentacles,
+---slashes, streamers.
+---@param points Usagi.Points  {x1, y1, x2, y2, ...}
+---@param width_start number  width at the first point
+---@param width_end number    width at the last point
+function gfx.ribbon(points, width_start, width_end, color, alpha) end
+
+---**Draw** - call every frame. Flickering, branching lightning between two
+---points; the shape re-rolls at 15Hz from the engine clock (no seed to
+---manage - the jitter is the engine's job).
+function gfx.bolt(x1, y1, x2, y2, color, alpha) end
+
+---**Fire** - call once. Sparks fly out, slow down and fade; the engine
+---plays the effect to the end and removes it. World coordinates; renders
+---on top of the game's own drawing.
+---@param count? integer  default 18, clamped 1..48
+function gfx.burst(x, y, color, count) end
+
+---**Fire** - call once. An expanding ring that thins out (0.4s).
+function gfx.shockwave(x, y, radius, color) end
+
+---**Fire** - call once. A sword swipe: the arc grows through its sweep,
+---then thins and fades (0.2s).
+function gfx.slash(x, y, radius, a0, a1, color) end
+
+---**Fire** - call once. A damage number or label that hops up and fades
+---(1.1s), drawn with the user font.
+---@param text string|number
+function gfx.popup(text, x, y, color) end
+
+---**Follow** - call every frame with an `id`. Remembers the recent
+---positions (newest 32, 0.35s) behind anything that moves and fades out
+---when the calls stop. Width tapers head -> tail.
+---@param id string|number  keys the remembered positions per object
+function gfx.trail(id, x, y, width, color) end
+
 --- Draw an individual sprite from `sprites/<name>.png` at its native
 --- size. Missing names silently no-op (matches `gfx.spr`).
 --- @param name string
