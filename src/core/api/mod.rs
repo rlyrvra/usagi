@@ -56,9 +56,6 @@ pub fn current_platform() -> &'static str {
     }
 }
 
-/// Installs the Lua-facing globals and their constants. Function members that
-/// need frame-local state are registered by the session loop instead.
-
 /// Boot heap trace (USAGI_HEAP_TRACE=1): prints the Lua heap after each
 /// boot stage - the attribution tool for the "2MB at start" class of
 /// questions. One env var, zero cost when unset; the numbers name the
@@ -73,6 +70,8 @@ fn heap_trace(lua: &Lua, stage: &str) {
     }
 }
 
+/// Installs the Lua-facing globals and their constants. Function members that
+/// need frame-local state are registered by the session loop instead.
 pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     install_wrap_helper(lua)?;
     let gfx = lua.create_table()?;
