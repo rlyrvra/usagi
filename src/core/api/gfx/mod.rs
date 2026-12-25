@@ -110,6 +110,11 @@ pub(crate) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     // The wave-3 faux 3D (iso_box/iso_pyramid/cylinder/cone): one color,
     // the engine picks the face shades.
     faux3::register(lua, gfx_tbl, ctx)?;
+    // The wave-4 true 3D: the `g3d` global table (mode-3D draws into the
+    // game RT against the session camera).
+    let g3d_tbl = lua.create_table()?;
+    g3d::register(lua, &g3d_tbl, ctx)?;
+    lua.globals().set("g3d", g3d_tbl)?;
     register_clip(lua, gfx_tbl, ctx.res)?;
     target::register_targets(lua, gfx_tbl, ctx.targets)?;
     sprite_shader::register_sprite_shaders(lua, gfx_tbl, ctx.sprite_shaders)?;
