@@ -43,6 +43,7 @@ should it be relevant or referenced by other files.
 | 0113 | Shim Maintenance | Active | THE entry point for everything shim-related: the shim registry, the maintenance triggers, SHIM-SEMVER, the decoupling from the main workflow |
 | 0114 | Shim Package Architecture | Semi-Active | The shimming-feature plan: non-invasive packing, the orchestrator split, lib/compat.lua, the scanner, the manifest contract, the migration phases |
 | 0115 | Love2D Shim | Active | The graduation-pathway shim: the full supported-API registry with semantic versions, the mapping, the gaps, the verification recipe |
+| 0116 | Pico-8 Shim | Semi-Active | The inbound muscle-memory shim: covered/missing tables, preserved behaviors, packing notes |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
