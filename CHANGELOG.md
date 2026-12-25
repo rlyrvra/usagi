@@ -3,6 +3,76 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v3.1.0 - December 26, 2026
+
+The shapes-and-effects cycle: usagi_shapes waves 2-4 land on top of wave
+1's core — the remaining 2D effects (the composite explosion, the image
+fx, the procedural ambients), the faux 3D solids, and the fork's first
+true 3D surface (`g3d`) — plus the web-build fix the wave-1 CI surfaced.
+
+Features:
+- usagi_shapes wave 2 (docs/0112): the remaining 2D effects. The composite
+  `gfx.explosion(x, y, size)` (orange sparks + gray debris + red shockwave
+  + a fast white flash, four precomputed pushes from one call), the image
+  fx `gfx.shatter` (Fire; a 2..5 x 2..5 grid of spinning, falling shards),
+  `gfx.img_quad` (one rlgl textured quad bent to four corners, winding
+  normalized), `gfx.img_outline` (a 1px palette-exact silhouette stamped
+  from the image's edge pixels), `gfx.dissolve` (deterministic per-pixel
+  hash mask, reload-stable), `gfx.poly_grad` (Sutherland-Hodgman band
+  slices along the gradient axis, exact shared edges), and the clock-driven
+  ambients `gfx.beam`, `gfx.aura`, `gfx.fire`, `gfx.smoke`, `gfx.water`,
+  `gfx.rain`, `gfx.snow`, `gfx.starfield` — pure clock+phase functions, no
+  RNG anywhere, so a live reload cannot jump.
+- usagi_shapes wave 3 (docs/0112): the faux 3D solids `gfx.iso_box`,
+  `gfx.iso_pyramid`, `gfx.cylinder`, `gfx.cone` — screen-space objects
+  shaded from the ONE palette color (tops lighten, sides darken), every
+  face a single mesh on the shared fill path.
+- usagi_shapes wave 4 (docs/0112): the `g3d` global table — true 3D drawn
+  into the game's render target through the stock pipeline, depth-tested
+  on desktop GL, web GLES and Android GLES with no platform gates. A
+  default camera (0, 6, 9) looking at the origin means the first call
+  shows something; `g3d.camera` persists like the 2D camera. The surface:
+  `line`, `tri_fill`, `cube`, `box`, `sphere`, `cylinder`, `cone`,
+  `pyramid`, `capsule`, `torus` (24x12 mesh), `plane`, `grid`,
+  `floor` (REPEAT-wrapped scrolling ground), `extrude` (the shared ear
+  clip made solid), `lathe`, `tube` (parallel-transport sweep),
+  `terrain`, `planet` (textured UV sphere), `billboard`. Custom mesh
+  emission disables backface culling for its duration and resets the
+  ambient texture to the default afterwards — raylib's untextured
+  primitives ride whatever texture is bound (the invisible-cube lesson,
+  caught by the new smoke).
+- The usagi_shapes demo grows pages: TAB (or BTN5) cycles the wave-1
+  sheet, wave 2, faux 3D, and g3d. Two smoke probes gate the surface in
+  CI terms: `USAGI_SHAPES_SMOKE=1` (unchanged sheet rows + the fire band)
+  and the new `USAGI_SHAPES3D_SMOKE=1` (cube-center, sky, and scene
+  activity rows — the center probe doubles as the depth proof: the cube
+  sits in front of a wall drawn first). Page 1's HUD stays probe-clean
+  (a HUD string over the probe row flips the read and cascades) and the
+  live bolt parks during the smoke — its clock-seeded branch jitter could
+  dip into the fire band and make the pre-fire check flaky.
+- The Android API probe grows the v1.7 rows: every new family gets a row
+  (the wave-1 fills, the Draw/Fire/Follow kinds, the wave-2 ambients and
+  image fx, the faux 3D solids, and the whole g3d surface), 144 pass /
+  0 fail on desktop GL.
+- The README cheatsheet gains the shapes & effects and 3D sections; the
+  demo ships three sprites (the transparent gem for the 2D fx, the opaque
+  checker ground for `g3d.floor`, the opaque planet map for `g3d.planet`).
+
+Fixes:
+- The web build compiled the emscripten-only save backend against
+  file-scope helpers it never imported (`slot_key_suffix`,
+  `validate_slot`) — E0425 x4 on wasm only (the desktop builds skip the
+  `mod web` block, so it hid until the emscripten CI job). The backend
+  now imports both helpers explicitly; the doc comment on the JS-shim
+  extern block became a plain comment (rustdoc does not document foreign
+  modules); `slot_suffix` gained the same `not(emscripten)` gate its
+  callers already had, clearing the wasm dead-code warning.
+- `examples/usagi_shapes` fired `gfx.shockwave` with `gfx.COLOR_CYAN` — a
+  color the 17-slot palette never had (arg #4 arrived nil and the wrap
+  validator refused it) — and called the Draw-kind `gfx.bolt` from
+  `_update`, which the draw-scope guard correctly refused. The demo now
+  uses `COLOR_BLUE` and the arm-and-draw bolt pattern the doc documents.
+
 ## v3.0.0 - v3.0.1 - December 26, 2026
 
 The dev cycle started as v2.5.0 and lands as 3.0.0: the engine-scope

@@ -453,6 +453,79 @@ gfx.sheet_bind(unit, access, format)
 gfx.image_bind(name, unit, access, format)
 gfx.image_unbind(unit)
 
+-- Shapes & effects (usagi_shapes) -- docs/0112
+
+--- wave 1 fills (Draw kinds; one mesh per shape, alpha-safe)
+
+gfx.rect_rot_fill(x, y, w, h, rotation, color, alpha?)
+gfx.elli_rot_fill(x, y, rx, ry, rotation, color, alpha?)
+gfx.taper_fill(x1, y1, x2, y2, r1, r2, color, alpha?)
+gfx.star_fill(x, y, r_outer, r_inner, tips, rotation, color, alpha?)
+gfx.chord_fill(x, y, r, a0, a1, color, alpha?)
+gfx.arrow(x1, y1, x2, y2, head_size, color, alpha?)
+gfx.spline_ex(points, thickness, color, alpha?)
+gfx.spline_fill(points, color, alpha?)
+
+--- effect kinds (Draw = call every frame; Fire = spawn once;
+--- Follow = call every frame with an id; angles are radians)
+
+gfx.glow(x, y, radius, color, alpha?)          -- Draw
+gfx.ribbon(points, width_start, width_end, color, alpha?) -- Draw
+gfx.bolt(x1, y1, x2, y2, color, alpha?)        -- Draw
+gfx.burst(x, y, color, count?)                 -- Fire (count clamp 1..48)
+gfx.shockwave(x, y, radius, color)             -- Fire (0.4s)
+gfx.slash(x, y, radius, a0, a1, color)         -- Fire (0.2s)
+gfx.popup(text, x, y, color)                   -- Fire (1.1s)
+gfx.trail(id, x, y, width, color)              -- Follow
+
+--- wave 2: the remaining 2D effects
+
+gfx.explosion(x, y, size)                      -- Fire composite
+gfx.shatter(name, x, y)                        -- Fire, image shards
+gfx.img_quad(name, x1, y1 .. x4, y4, alpha?)   -- Draw, image bent to 4 corners
+gfx.img_outline(name, x, y, color, alpha?)     -- Draw, 1px silhouette
+gfx.dissolve(name, x, y, progress)             -- Draw, 0 = image, 1 = gone
+gfx.poly_grad(points, color_a, color_b, angle, alpha?) -- Draw, gradient fill
+gfx.beam(x1, y1, x2, y2, width, color, alpha?) -- Draw, pulsing laser
+gfx.aura(x, y, radius, color, alpha?)          -- Draw, orbiting energy
+gfx.fire(x, y, w, h, alpha?)                   -- Draw, living flames
+gfx.smoke(x, y, size, alpha?)                  -- Draw, rising plume
+gfx.water(x, y, w, h, color, alpha?)           -- Draw, rippling surface
+gfx.rain(amount)                               -- Draw, full-screen (1..220)
+gfx.snow(amount)                               -- Draw, full-screen (1..160)
+gfx.starfield(speed)                           -- Draw, 3 parallax layers
+
+--- wave 3: faux 3D (screen space, one color -> the face shades)
+
+gfx.iso_box(x, y, w, d, h, color, alpha?)
+gfx.iso_pyramid(x, y, w, d, h, color, alpha?)
+gfx.cylinder(x, y, rx, ry, h, color, alpha?)
+gfx.cone(x, y, rx, ry, h, color, alpha?)
+
+-- 3D (g3d) -- true 3D into the game RT, depth-tested on every backend;
+-- a default camera (0, 6, 9) -> origin means the first call just works
+
+g3d.camera(px, py, pz, tx, ty, tz, fov?) -- set the view (persists)
+g3d.line(x1, y1, z1, x2, y2, z2, color)
+g3d.tri_fill(x1, y1, z1 .. x3, y3, z3, color)
+g3d.cube(x, y, z, size, color, alpha?)
+g3d.box(x, y, z, w, h, d, color, alpha?)
+g3d.sphere(x, y, z, r, color, alpha?)
+g3d.cylinder(x, y, z, r_top, r_bottom, h, color, alpha?)
+g3d.cone(x, y, z, r, h, color, alpha?)
+g3d.pyramid(x, y, z, w, h, color, alpha?)
+g3d.capsule(x, y, z, r, h, color, alpha?)
+g3d.torus(x, y, z, r, tube, color, alpha?)
+g3d.plane(x, y, z, w, len, color, alpha?)
+g3d.grid(slices, spacing)                      -- centered on the origin
+g3d.floor(name, scroll_x, scroll_y)            -- scrolling textured ground
+g3d.extrude(points, x, y, z, depth, color)     -- flat {x, z, ...} outline
+g3d.lathe(profile, x, y, z, color)             -- flat {radius, height, ...}
+g3d.tube(points3d, r, color)                   -- flat {x, y, z, ...} polyline
+g3d.terrain(heights, columns, spacing, color)  -- row-major heightfield
+g3d.planet(name, x, y, z, r)                   -- textured UV sphere
+g3d.billboard(name, x, y, z, scale?)           -- camera-facing sprite
+
 -- Palette (PICO-8, 16 colors)
 
 gfx.COLOR_BLACK, gfx.COLOR_DARK_BLUE, gfx.COLOR_DARK_PURPLE, gfx.COLOR_DARK_GREEN
