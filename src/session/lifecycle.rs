@@ -193,6 +193,12 @@ impl Session {
         // entry chunk runs (top-level registration re-runs on every save).
         let menu_items = crate::features::menu_items::new_store();
         install_core_apis(&lua, dev, &vfs, &menu_items)?;
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after core apis: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
+        }
 
         // Read the text sources once; they feed both the pre-script seed and
         // the authoritative resolve below.
@@ -488,8 +494,26 @@ impl Session {
             &thread,
         )?;
 
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after game apis: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
+        }
+
         if let Ok(init) = lua.globals().get::<LuaFunction>("_init") {
             record_err(&mut last_error, "_init", init.call::<()>(()));
+        }
+        // One full collect at the boot boundary: the eval pass leaves
+        // one-time chunk closures and scratch tables in the nursery; a
+        // single collect (~1ms, once) drops the startup heap reading to
+        // the true steady-state baseline the snapshot reports.
+        let _ = lua.gc_collect();
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after _init: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
         }
         let update: Option<LuaFunction> = lua.globals().get("_update").ok();
         let draw: Option<LuaFunction> = lua.globals().get("_draw").ok();

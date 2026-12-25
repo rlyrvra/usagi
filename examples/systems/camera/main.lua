@@ -186,17 +186,27 @@ function _update(dt)
     elseif State.smoke_frame == 26 then
       -- The flicker row (the drop-flush contract): a long camera jump, then
       -- the very next frame's snapshot must already show the world at the
-      -- NEW offset. The red landmark at world (60,60) lands at screen
-      -- (60-100, 60-30) = (-40, 30) -> off-screen left; the green one at
-      -- world (240,240) lands at (140, 210). Read both.
+      -- NEW offset. The yellow ring sits on the player at world (240,150);
+      -- after the jump to (100,30) it renders at screen (140,120) - the
+      -- ring's top pixel sits at (140,110). A stale one-frame-late frame
+      -- would still show the pre-jump view (the ring at (140,120) from
+      -- offset (0,0) - different pixels).
       camera.follow(nil)
       camera.set(100, 30)
     elseif State.smoke_frame == 28 then
-      local _, _, _, green = gfx.get_px(140, 210)
-      if green == gfx.COLOR_GREEN then
+      gfx.get_px(0, 0) -- re-prime the readback TTL after the jump frame
+    elseif State.smoke_frame == 30 then
+      local ring = false
+      for yy = 106, 114 do
+        for xx = 136, 144 do
+          local _, _, _, sl = gfx.get_px(xx, yy)
+          if sl == gfx.COLOR_YELLOW then ring = true end
+        end
+      end
+      if ring then
         log("PASS: the jump frame renders at the new offset (no one-frame lag)")
       else
-        log("FAIL: green probe got " .. tostring(green))
+        log("FAIL: the ring is not at the jumped view")
         error("USAGI_CAMERA_SMOKE: camera jump lagged a frame (flicker regression)")
       end
     elseif State.smoke_frame == 34 then

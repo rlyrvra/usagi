@@ -58,6 +58,21 @@ pub fn current_platform() -> &'static str {
 
 /// Installs the Lua-facing globals and their constants. Function members that
 /// need frame-local state are registered by the session loop instead.
+
+/// Boot heap trace (USAGI_HEAP_TRACE=1): prints the Lua heap after each
+/// boot stage - the attribution tool for the "2MB at start" class of
+/// questions. One env var, zero cost when unset; the numbers name the
+/// stage, the docs record the baseline (docs/0104 section 6).
+fn heap_trace(lua: &Lua, stage: &str) {
+    if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+        crate::msg::dbg!(
+            "[heap-trace] after {stage}: {kb} KB",
+            stage = stage,
+            kb = lua.used_memory() / 1024
+        );
+    }
+}
+
 pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     install_wrap_helper(lua)?;
     let gfx = lua.create_table()?;
@@ -146,12 +161,14 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .eval()?;
     usagi.set("dump", dump_fn)?;
     lua.globals().set("usagi", usagi)?;
+    heap_trace(lua, "usagi");
 
     // Pure-Lua stdlib, loaded here so it reaches user callbacks and headless
     // callers alike. Source lives in runtime/util.lua for forkability.
     let util_src = include_str!("../../../runtime/util.lua");
     let util_table: LuaTable = lua.load(util_src).set_name("usagi/util.lua").eval()?;
     lua.globals().set("util", util_table)?;
+    heap_trace(lua, "util");
 
     // The engine-shipped ECS (docs/0107, supersedes the 0002 boundary that
     // kept entity frameworks out of the engine): evolved.lua v1.13.0
@@ -160,11 +177,47 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     // attach fragments, and run systems via evolved.execute; the engine does
     // not tick it (no __usagi_tick registration — the ECS world belongs to
     // the game loop, like timer/tween callbacks belong to the game's code).
-    let evolved_table: LuaTable = lua
-        .load(include_str!("../../../runtime/evolved.lua"))
-        .set_name("usagi/evolved.lua")
-        .eval()?;
-    lua.globals().set("evolved", evolved_table)?;
+    //
+    // LAZY LOAD: the boot heap trace put evolved's eval at ~650 KB — the
+    // largest single boot line item, paid by every game including the ones
+    // that never spawn an entity. The proxy global below evals the real
+    // module on first field access and swaps itself out; until then it is
+    // an empty table with an __index, so `type(evolved)` reads the same,
+    // games capturing the global early still resolve every field through
+    // the proxy, and F5 rebuilds it with the VM. First-touch cost: one
+    // eval (~2ms), paid only by games that use the ECS.
+    {
+        let real_src: &'static str = include_str!("../../../runtime/evolved.lua");
+        let proxy = lua.create_table()?;
+        let load_real = lua.create_function(move |lua, ()| -> LuaResult<LuaTable> {
+            let mod_table: LuaTable = lua.load(real_src).set_name("usagi/evolved.lua").eval()?;
+            lua.globals().set("evolved", mod_table.clone())?;
+            Ok(mod_table)
+        })?;
+        let mt = lua.create_table()?;
+        // The closure captures the SAME metatable handle (LuaTable is a
+        // shared handle), so its redirect below rewrites THIS metatable.
+        let mt_for_closure = mt.clone();
+        mt.set(
+            "__index",
+            lua.create_function(move |_lua, (t, key): (LuaTable, LuaValue)| {
+                let mod_table: LuaTable = (load_real.call::<LuaTable>(()))?;
+                // REDIRECT: every later miss reads the real module
+                // directly - one eval total, one world. Without this,
+                // a game that captured the proxy before the global
+                // swap would re-eval a fresh world on every uncached
+                // field and mix fragment identities (the "fragment is
+                // not alive" failure class).
+                mt_for_closure.set("__index", mod_table.clone())?;
+                let v: LuaValue = mod_table.get(key.clone())?;
+                t.raw_set(key, v.clone())?;
+                Ok(v)
+            })?,
+        )?;
+        proxy.set_metatable(Some(mt))?;
+        lua.globals().set("evolved", proxy)?;
+        heap_trace(lua, "evolved (lazy proxy)");
+    }
 
     // Subsystem tick seam (runtime/tick.lua): the engine-owned dispatcher
     // that runs engine-shipped Lua subsystems' tickers before `_update`.
@@ -176,6 +229,7 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/tick.lua")
         .eval()?;
     lua.globals().set("__usagi_tick", tick_table)?;
+    heap_trace(lua, "tick");
 
     // Engine-shipped Lua subsystems, in tick order: the seam runs their
     // tickers in wiring order (timer first; tween, anim follow as they
@@ -187,16 +241,19 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/timer.lua")
         .eval()?;
     lua.globals().set("timer", timer_table)?;
+    heap_trace(lua, "timer");
     let tween_table: LuaTable = lua
         .load(include_str!("../../../runtime/tween.lua"))
         .set_name("usagi/tween.lua")
         .eval()?;
     lua.globals().set("tween", tween_table)?;
+    heap_trace(lua, "tween");
     let anim_table: LuaTable = lua
         .load(include_str!("../../../runtime/anim.lua"))
         .set_name("usagi/anim.lua")
         .eval()?;
     lua.globals().set("anim", anim_table)?;
+    heap_trace(lua, "anim");
 
     // Physics (docs/0003 P2.5) auto-ticks on the seam and registers right
     // after anim: the seam order is timer -> tween -> anim -> physics ->
@@ -208,6 +265,7 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/physics.lua")
         .eval()?;
     lua.globals().set("physics", physics_table)?;
+    heap_trace(lua, "physics");
 
     // Camera (P2.1, hybrid): runtime/camera.lua defines the public surface
     // (follow/bounds/deadzone, tick seam registration); the engine half
@@ -220,6 +278,7 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/camera.lua")
         .eval()?;
     lua.globals().set("camera", camera_table.clone())?;
+    heap_trace(lua, "camera");
     camera::register(lua, &camera_table)?;
 
     // Pull-based subsystems (no tick registration): plain data structures
@@ -230,36 +289,43 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
         .set_name("usagi/spatial.lua")
         .eval()?;
     lua.globals().set("spatial", spatial_table)?;
+    heap_trace(lua, "spatial");
     let rng_table: LuaTable = lua
         .load(include_str!("../../../runtime/rng.lua"))
         .set_name("usagi/rng.lua")
         .eval()?;
     lua.globals().set("rng", rng_table)?;
+    heap_trace(lua, "rng");
     let tile_table: LuaTable = lua
         .load(include_str!("../../../runtime/tile.lua"))
         .set_name("usagi/tile.lua")
         .eval()?;
     lua.globals().set("tile", tile_table)?;
+    heap_trace(lua, "tile");
     let nav_table: LuaTable = lua
         .load(include_str!("../../../runtime/nav.lua"))
         .set_name("usagi/nav.lua")
         .eval()?;
     lua.globals().set("nav", nav_table)?;
+    heap_trace(lua, "nav");
     let draw_table: LuaTable = lua
         .load(include_str!("../../../runtime/draw.lua"))
         .set_name("usagi/draw.lua")
         .eval()?;
     lua.globals().set("draw", draw_table)?;
+    heap_trace(lua, "draw");
     let preload_table: LuaTable = lua
         .load(include_str!("../../../runtime/preload.lua"))
         .set_name("usagi/preload.lua")
         .eval()?;
     lua.globals().set("preload", preload_table)?;
+    heap_trace(lua, "preload");
     let i18n_table: LuaTable = lua
         .load(include_str!("../../../runtime/i18n.lua"))
         .set_name("usagi/i18n.lua")
         .eval()?;
     lua.globals().set("i18n", i18n_table)?;
+    heap_trace(lua, "i18n");
 
     // Slab (docs/0108 E2.7): the vendored immediate-mode GUI + its love
     // backend. Registers package.preload entries (`slab` and friends) and

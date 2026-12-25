@@ -57,7 +57,7 @@ local function draw_sheet()
   gfx.text("chord", 192, y + 16, gfx.COLOR_WHITE)
 
   -- arrow
-  gfx.arrow(228, y + 7, 262, y + 7, 9, gfx.COLOR_PURPLE)
+  gfx.arrow(228, y + 7, 262, y + 7, 9, gfx.COLOR_INDIGO)
   gfx.text("arrow", 230, y + 16, gfx.COLOR_WHITE)
 
   -- spline_ex: a rope through 4 control points
@@ -79,12 +79,32 @@ local function draw_effects()
     pts[#pts + 1] = 200 + i * 14
     pts[#pts + 1] = 70 + math.sin(T * 4 + i * 0.7) * 6
   end
-  gfx.ribbon(pts, 8, 1, gfx.COLOR_PURPLE, 0.8)
+  gfx.ribbon(pts, 8, 1, gfx.COLOR_INDIGO, 0.8)
   gfx.bolt(200, 96, 312, 96, gfx.COLOR_WHITE)
 
-  -- Follow: the trail behind the follower dot (called every frame).
-  gfx.trail("dot", State.fx, State.fy, 8, gfx.COLOR_RED)
+  -- Follow: the trail behind the follower dot (called every frame). The
+  -- smoke drives its own two-point trail, so the live one parks.
+  if not State.smoke then
+    gfx.trail("dot", State.fx, State.fy, 8, gfx.COLOR_RED)
+  end
   gfx.circ_fill(State.fx, State.fy, 3, gfx.COLOR_WHITE)
+end
+
+-- The fire band (y 118..140) activity: count pixels that are neither the
+-- black background nor nil in the mirror. The Fire effects (popup glyphs,
+-- burst sparks, the trail band) mark this band; alpha-blended pixels may
+-- read back as nils or re-quantized slots, so the count is the signal.
+local function band_activity()
+  local n = 0
+  for yy = 118, 140 do
+    for xx = 0, 319 do
+      local _, _, _, sl = gfx.get_px(xx, yy)
+      if sl == nil or sl ~= gfx.COLOR_BLACK then
+        n = n + 1
+      end
+    end
+  end
+  return n
 end
 
 function _update(dt)
@@ -115,54 +135,44 @@ function _update(dt)
     log("bolt (Draw: lives one frame, flickers at 15Hz)")
   end
 
-  -- Smoke: static-sheet rows are probe-exact; the Fire rows scan a small
-  -- box (spawn positions are engine-random by design). Prime the readback
-  -- TTL first (the first get_px of a session returns nils).
+  -- Smoke: static-sheet rows probe alpha-1 pixels (exact slots); the
+  -- Fire rows count the band's non-background activity before/after the
+  -- spawn (blended fire pixels read back as nils or re-quantized slots,
+  -- so the honest assertion is "the band came alive", not exact colors).
   if State.smoke then
     State.smoke_frame = State.smoke_frame + 1
     if State.smoke_frame == 8 then
-      gfx.get_px(0, 0) -- prime
+      gfx.get_px(0, 0) -- prime the readback (first call returns nils)
+    elseif State.smoke_frame == 9 then
+      gfx.get_px(0, 0)
+      State.band_before = band_activity()
+      if State.band_before > 4 then
+        error("USAGI_SHAPES_SMOKE: the fire band is not clean pre-fire ("
+          .. State.band_before .. ")")
+      end
     elseif State.smoke_frame == 10 then
       local _, _, _, slot = gfx.get_px(16, 12) -- rect_rot_fill @ rot 0
       if slot ~= gfx.COLOR_RED then
         error("USAGI_SHAPES_SMOKE: rect_rot_fill probe got " .. tostring(slot))
       end
+      local _, _, _, star = gfx.get_px(160, 17) -- star_fill center
+      if star ~= gfx.COLOR_GREEN then
+        error("USAGI_SHAPES_SMOKE: star_fill probe got " .. tostring(star))
+      end
       gfx.popup("+5", 40, 130, gfx.COLOR_GREEN)
       gfx.burst(280, 130, gfx.COLOR_ORANGE, 40)
       gfx.trail("dot", 160, 130, 8, gfx.COLOR_RED)
+    elseif State.smoke_frame == 11 then
+      gfx.trail("dot", 180, 130, 8, gfx.COLOR_RED)
     elseif State.smoke_frame == 12 then
-      -- popup "+5": the glyph stem starts near the anchor; scan a 10x8 box.
-      local hit = false
-      for yy = 120, 128 do
-        for xx = 40, 50 do
-          local _, _, _, s = gfx.get_px(xx, yy)
-          if s == gfx.COLOR_GREEN then hit = true end
-        end
+      gfx.get_px(0, 0)
+      State.band_after = band_activity()
+      if State.band_after < State.band_before + 50 then
+        error("USAGI_SHAPES_SMOKE: the fire band never came alive ("
+          .. State.band_before .. " -> " .. State.band_after .. ")")
       end
-      if not hit then
-        error("USAGI_SHAPES_SMOKE: popup text not found near the anchor")
-      end
-      -- burst: sparks are dense near the center at t ~ 0.03s.
-      local sparks = false
-      for yy = 126, 134 do
-        for xx = 274, 286 do
-          local _, _, _, s = gfx.get_px(xx, yy)
-          if s == gfx.COLOR_ORANGE then sparks = true end
-        end
-      end
-      if not sparks then
-        error("USAGI_SHAPES_SMOKE: no burst sparks near the spawn")
-      end
-      -- trail: the band sits where the call landed (the dot moved off).
-      local band = false
-      for xx = 150, 170 do
-        local _, _, _, s = gfx.get_px(xx, 130)
-        if s == gfx.COLOR_RED then band = true end
-      end
-      if not band then
-        error("USAGI_SHAPES_SMOKE: trail band missing at the follow point")
-      end
-      log("PASS: rect_rot + popup + burst + trail")
+      log("PASS: sheet slots + fire band " .. State.band_before .. " -> "
+        .. State.band_after)
       log("smoke done")
     end
   end
