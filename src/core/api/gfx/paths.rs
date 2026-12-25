@@ -208,7 +208,10 @@ fn vertex_offsets(
     let mut my = n1.y + n2.y;
     let mlen = (mx * mx + my * my).sqrt();
     if mlen < f32::EPSILON {
-        return vec![Vector2::new(cur.x + n1.x * half * side, cur.y + n1.y * half * side)];
+        return vec![Vector2::new(
+            cur.x + n1.x * half * side,
+            cur.y + n1.y * half * side,
+        )];
     }
     mx /= mlen;
     my /= mlen;
@@ -222,7 +225,10 @@ fn vertex_offsets(
         ];
     }
     let scale = half / cos_half;
-    vec![Vector2::new(cur.x + mx * scale * side, cur.y + my * scale * side)]
+    vec![Vector2::new(
+        cur.x + mx * scale * side,
+        cur.y + my * scale * side,
+    )]
 }
 
 /// Unit normal of the edge p->q, pointing to the left of travel in y-down
@@ -299,7 +305,11 @@ fn stroke_closed(path: &[Vector2], thickness: f32) -> Vec<Vector2> {
 
 /// Closed ellipse ring.
 fn ellipse_points(x: f32, y: f32, rx: f32, ry: f32) -> Vec<Vector2> {
-    let segs = if rx.max(ry) > 64.0 { RING_SEGS * 2 } else { RING_SEGS };
+    let segs = if rx.max(ry) > 64.0 {
+        RING_SEGS * 2
+    } else {
+        RING_SEGS
+    };
     (0..segs)
         .map(|i| {
             let a = (i as f32) * std::f32::consts::TAU / segs as f32;
@@ -389,10 +399,10 @@ fn rrect_points(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Vec<Vector2> {
     let mut pts = Vec::new();
     // Walk clockwise on screen from the top-left corner arc.
     let corners = [
-        (x + rad, y + rad, quarter * 2.0), // top-left: sweep 180..270
+        (x + rad, y + rad, quarter * 2.0),     // top-left: sweep 180..270
         (x + w - rad, y + rad, quarter * 3.0), // top-right
-        (x + w - rad, y + h - rad, 0.0),   // bottom-right: 0..90
-        (x + rad, y + h - rad, quarter),   // bottom-left
+        (x + w - rad, y + h - rad, 0.0),       // bottom-right: 0..90
+        (x + rad, y + h - rad, quarter),       // bottom-left
     ];
     for (cx, cy, a0) in corners {
         for i in 0..=corner {
@@ -546,7 +556,15 @@ fn draw_elli_ex(
 
 /// Sector fill via DrawCircleSector (degrees carry raylib's 0 = +x,
 /// clockwise-on-screen sweep - the same convention in radians up here).
-fn draw_pie_fill(x: f32, y: f32, r: f32, a0: f32, a1: f32, slot: Slot, alpha: Alpha) -> LuaResult<()> {
+fn draw_pie_fill(
+    x: f32,
+    y: f32,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    slot: Slot,
+    alpha: Alpha,
+) -> LuaResult<()> {
     if r <= 0.0 || a1 <= a0 {
         return Ok(());
     }
@@ -648,7 +666,13 @@ fn draw_rrect_ex(
     }
     let outer = rrect_points(x, y, w, h, radius);
     let t = thickness.min(w.min(h) / 2.0);
-    let inner = rrect_points(x + t, y + t, w - 2.0 * t, h - 2.0 * t, (radius - t).max(0.0));
+    let inner = rrect_points(
+        x + t,
+        y + t,
+        w - 2.0 * t,
+        h - 2.0 * t,
+        (radius - t).max(0.0),
+    );
     if outer.is_empty() || inner.is_empty() {
         return Ok(());
     }
@@ -666,17 +690,27 @@ const T: &str = "number";
 
 pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaResult<()> {
     // Triangle stroke (the missing _ex).
-    let tri_ex = lua.create_function(|_,
+    let tri_ex = lua.create_function(
+        |_,
          (x1, y1, x2, y2, x3, y3, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, f32, Slot, Alpha,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Slot,
+            Alpha,
         )| {
-        let tri = [
-            Vector2::new(x1, y1),
-            Vector2::new(x2, y2),
-            Vector2::new(x3, y3),
-        ];
-        draw_stroke_closed(&tri, thickness, c, a)
-    })?;
+            let tri = [
+                Vector2::new(x1, y1),
+                Vector2::new(x2, y2),
+                Vector2::new(x3, y3),
+            ];
+            draw_stroke_closed(&tri, thickness, c, a)
+        },
+    )?;
     gfx_tbl.set(
         "tri_ex",
         wrap(lua, tri_ex, "gfx.tri_ex", &[T, T, T, T, T, T, T, T])?,
@@ -685,12 +719,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let tris_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let (x1, y1, x2, y2, x3, y3, t, c): (
-                f32, f32, f32, f32, f32, f32, f32, Slot,
-            ) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)?, entry_f32(&e, 8)? as Slot,
+            let (x1, y1, x2, y2, x3, y3, t, c): (f32, f32, f32, f32, f32, f32, f32, Slot) = (
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)?,
+                entry_f32(&e, 8)? as Slot,
             );
             let a = entry_opt(&e, 9)?;
             let tri = [
@@ -705,36 +742,49 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     gfx_tbl.set("tris_ex", wrap(lua, tris_ex, "gfx.tris_ex", &["table"])?)?;
 
     // Ellipse family.
-    let elli = lua.create_function(|_, (x, y, rx, ry, c, a): (f32, f32, f32, f32, Slot, Alpha)| {
-        if rx <= 0.0 || ry <= 0.0 {
-            return Ok(());
-        }
-        let tint = shape_color(c, a);
-        with_draw(|d| {
-            d.draw_ellipse_lines(x.round() as i32, y.round() as i32, rx, ry, tint);
-        })?;
-        Ok(())
-    })?;
+    let elli = lua.create_function(
+        |_, (x, y, rx, ry, c, a): (f32, f32, f32, f32, Slot, Alpha)| {
+            if rx <= 0.0 || ry <= 0.0 {
+                return Ok(());
+            }
+            let tint = shape_color(c, a);
+            with_draw(|d| {
+                d.draw_ellipse_lines(x.round() as i32, y.round() as i32, rx, ry, tint);
+            })?;
+            Ok(())
+        },
+    )?;
     gfx_tbl.set("elli", wrap(lua, elli, "gfx.elli", &[T, T, T, T, T])?)?;
 
-    let elli_fill =
-        lua.create_function(|_, (x, y, rx, ry, c, a): (f32, f32, f32, f32, Slot, Alpha)| {
+    let elli_fill = lua.create_function(
+        |_, (x, y, rx, ry, c, a): (f32, f32, f32, f32, Slot, Alpha)| {
             draw_elli_fill(x, y, rx, ry, c, a)
-        })?;
-    gfx_tbl.set("elli_fill", wrap(lua, elli_fill, "gfx.elli_fill", &[T, T, T, T, T])?)?;
+        },
+    )?;
+    gfx_tbl.set(
+        "elli_fill",
+        wrap(lua, elli_fill, "gfx.elli_fill", &[T, T, T, T, T])?,
+    )?;
 
-    let elli_ex = lua.create_function(|_,
-         (x, y, rx, ry, thickness, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        draw_elli_ex(x, y, rx, ry, thickness, c, a)
-    })?;
-    gfx_tbl.set("elli_ex", wrap(lua, elli_ex, "gfx.elli_ex", &[T, T, T, T, T, T])?)?;
+    let elli_ex = lua.create_function(
+        |_, (x, y, rx, ry, thickness, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_elli_ex(x, y, rx, ry, thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "elli_ex",
+        wrap(lua, elli_ex, "gfx.elli_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let ellis = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, rx, ry, c) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)? as Slot,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)? as Slot,
             );
             let a = entry_opt(&e, 6)?;
             if rx <= 0.0 || ry <= 0.0 {
@@ -753,20 +803,31 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_elli_fill(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)? as Slot, entry_opt(&e, 6)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)? as Slot,
+                entry_opt(&e, 6)?,
             )?;
         }
         Ok(())
     })?;
-    gfx_tbl.set("ellis_fill", wrap(lua, ellis_fill, "gfx.ellis_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "ellis_fill",
+        wrap(lua, ellis_fill, "gfx.ellis_fill", &["table"])?,
+    )?;
 
     let ellis_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_elli_ex(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)? as Slot,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)? as Slot,
                 entry_opt(&e, 7)?,
             )?;
         }
@@ -775,18 +836,21 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     gfx_tbl.set("ellis_ex", wrap(lua, ellis_ex, "gfx.ellis_ex", &["table"])?)?;
 
     // Polyline family (open path, 2+ points).
-    let polyline =
-        lua.create_function(|_, (points, c, a): (LuaTable, Slot, Alpha)| {
-            let pts = parse_points(&points)?;
-            draw_thin_path(&pts, false, c, a)
-        })?;
-    gfx_tbl.set("polyline", wrap(lua, polyline, "gfx.polyline", &["table", T])?)?;
+    let polyline = lua.create_function(|_, (points, c, a): (LuaTable, Slot, Alpha)| {
+        let pts = parse_points(&points)?;
+        draw_thin_path(&pts, false, c, a)
+    })?;
+    gfx_tbl.set(
+        "polyline",
+        wrap(lua, polyline, "gfx.polyline", &["table", T])?,
+    )?;
 
-    let polyline_ex =
-        lua.create_function(|_, (points, thickness, c, a): (LuaTable, f32, Slot, Alpha)| {
+    let polyline_ex = lua.create_function(
+        |_, (points, thickness, c, a): (LuaTable, f32, Slot, Alpha)| {
             let pts = parse_points(&points)?;
             draw_stroke_open(&pts, thickness, c, a)
-        })?;
+        },
+    )?;
     gfx_tbl.set(
         "polyline_ex",
         wrap(lua, polyline_ex, "gfx.polyline_ex", &["table", T, T])?,
@@ -802,7 +866,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("polylines", wrap(lua, polylines, "gfx.polylines", &["table"])?)?;
+    gfx_tbl.set(
+        "polylines",
+        wrap(lua, polylines, "gfx.polylines", &["table"])?,
+    )?;
 
     let polylines_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
@@ -815,7 +882,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("polylines_ex", wrap(lua, polylines_ex, "gfx.polylines_ex", &["table"])?)?;
+    gfx_tbl.set(
+        "polylines_ex",
+        wrap(lua, polylines_ex, "gfx.polylines_ex", &["table"])?,
+    )?;
 
     // Polygon family (closed path, 3+ points, either winding).
     let poly = lua.create_function(|_, (points, c, a): (LuaTable, Slot, Alpha)| {
@@ -828,14 +898,21 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         let pts = parse_points(&points)?;
         draw_fill(&pts, c, a)
     })?;
-    gfx_tbl.set("poly_fill", wrap(lua, poly_fill, "gfx.poly_fill", &["table", T])?)?;
+    gfx_tbl.set(
+        "poly_fill",
+        wrap(lua, poly_fill, "gfx.poly_fill", &["table", T])?,
+    )?;
 
-    let poly_ex =
-        lua.create_function(|_, (points, thickness, c, a): (LuaTable, f32, Slot, Alpha)| {
+    let poly_ex = lua.create_function(
+        |_, (points, thickness, c, a): (LuaTable, f32, Slot, Alpha)| {
             let pts = parse_points(&points)?;
             draw_stroke_closed(&pts, thickness, c, a)
-        })?;
-    gfx_tbl.set("poly_ex", wrap(lua, poly_ex, "gfx.poly_ex", &["table", T, T])?)?;
+        },
+    )?;
+    gfx_tbl.set(
+        "poly_ex",
+        wrap(lua, poly_ex, "gfx.poly_ex", &["table", T, T])?,
+    )?;
 
     let polys = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
@@ -859,7 +936,10 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("polys_fill", wrap(lua, polys_fill, "gfx.polys_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "polys_fill",
+        wrap(lua, polys_fill, "gfx.polys_fill", &["table"])?,
+    )?;
 
     let polys_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
@@ -875,41 +955,61 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     gfx_tbl.set("polys_ex", wrap(lua, polys_ex, "gfx.polys_ex", &["table"])?)?;
 
     // Regular polygon family: sides >= 3, first vertex at `rotation`.
-    let ngon = lua.create_function(|_,
-         (x, y, r, sides, rotation, c, a): (f32, f32, f32, u32, f32, Slot, Alpha)| {
-        if r <= 0.0 || sides < 3 {
-            return Ok(());
-        }
-        draw_thin_path(&ngon_points(x, y, r, sides, rotation), true, c, a)
-    })?;
+    let ngon = lua.create_function(
+        |_, (x, y, r, sides, rotation, c, a): (f32, f32, f32, u32, f32, Slot, Alpha)| {
+            if r <= 0.0 || sides < 3 {
+                return Ok(());
+            }
+            draw_thin_path(&ngon_points(x, y, r, sides, rotation), true, c, a)
+        },
+    )?;
     gfx_tbl.set("ngon", wrap(lua, ngon, "gfx.ngon", &[T, T, T, T, T])?)?;
 
-    let ngon_fill = lua.create_function(|_,
-         (x, y, r, sides, rotation, c, a): (f32, f32, f32, u32, f32, Slot, Alpha)| {
-        if r <= 0.0 || sides < 3 {
-            return Ok(());
-        }
-        draw_fill(&ngon_points(x, y, r, sides, rotation), c, a)
-    })?;
-    gfx_tbl.set("ngon_fill", wrap(lua, ngon_fill, "gfx.ngon_fill", &[T, T, T, T, T])?)?;
+    let ngon_fill = lua.create_function(
+        |_, (x, y, r, sides, rotation, c, a): (f32, f32, f32, u32, f32, Slot, Alpha)| {
+            if r <= 0.0 || sides < 3 {
+                return Ok(());
+            }
+            draw_fill(&ngon_points(x, y, r, sides, rotation), c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "ngon_fill",
+        wrap(lua, ngon_fill, "gfx.ngon_fill", &[T, T, T, T, T])?,
+    )?;
 
-    let ngon_ex = lua.create_function(|_,
+    let ngon_ex = lua.create_function(
+        |_,
          (x, y, r, sides, rotation, thickness, c, a): (
-            f32, f32, f32, u32, f32, f32, Slot, Alpha,
+            f32,
+            f32,
+            f32,
+            u32,
+            f32,
+            f32,
+            Slot,
+            Alpha,
         )| {
-        if r <= 0.0 || sides < 3 || thickness <= 0.0 {
-            return Ok(());
-        }
-        draw_stroke_closed(&ngon_points(x, y, r, sides, rotation), thickness, c, a)
-    })?;
-    gfx_tbl.set("ngon_ex", wrap(lua, ngon_ex, "gfx.ngon_ex", &[T, T, T, T, T, T])?)?;
+            if r <= 0.0 || sides < 3 || thickness <= 0.0 {
+                return Ok(());
+            }
+            draw_stroke_closed(&ngon_points(x, y, r, sides, rotation), thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "ngon_ex",
+        wrap(lua, ngon_ex, "gfx.ngon_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let ngons = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, r, sides, rot): (f32, f32, f32, u32, f32) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                e.raw_get::<u32>(4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -926,8 +1026,11 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, r, sides, rot): (f32, f32, f32, u32, f32) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                e.raw_get::<u32>(4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -938,14 +1041,20 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("ngons_fill", wrap(lua, ngons_fill, "gfx.ngons_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "ngons_fill",
+        wrap(lua, ngons_fill, "gfx.ngons_fill", &["table"])?,
+    )?;
 
     let ngons_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, r, sides, rot): (f32, f32, f32, u32, f32) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                e.raw_get::<u32>(4)?,
+                entry_f32(&e, 5)?,
             );
             let t = entry_f32(&e, 6)?;
             let c = entry_f32(&e, 7)? as Slot;
@@ -960,30 +1069,36 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     gfx_tbl.set("ngons_ex", wrap(lua, ngons_ex, "gfx.ngons_ex", &["table"])?)?;
 
     // Arc (curve only; arc_ex with a fat thickness makes ring segments).
-    let arc = lua.create_function(|_,
-         (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        if r <= 0.0 || a1 <= a0 {
-            return Ok(());
-        }
-        let sweep_end = a0 + (a1 - a0).min(std::f32::consts::TAU);
-        draw_thin_path(&arc_points(x, y, r, a0, sweep_end), false, c, a)
-    })?;
+    let arc = lua.create_function(
+        |_, (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r <= 0.0 || a1 <= a0 {
+                return Ok(());
+            }
+            let sweep_end = a0 + (a1 - a0).min(std::f32::consts::TAU);
+            draw_thin_path(&arc_points(x, y, r, a0, sweep_end), false, c, a)
+        },
+    )?;
     gfx_tbl.set("arc", wrap(lua, arc, "gfx.arc", &[T, T, T, T, T])?)?;
 
-    let arc_ex = lua.create_function(|_,
-         (x, y, r, a0, a1, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, Slot, Alpha,
-        )| {
-        draw_arc_ex(x, y, r, a0, a1, thickness, c, a)
-    })?;
-    gfx_tbl.set("arc_ex", wrap(lua, arc_ex, "gfx.arc_ex", &[T, T, T, T, T, T])?)?;
+    let arc_ex = lua.create_function(
+        |_, (x, y, r, a0, a1, thickness, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_arc_ex(x, y, r, a0, a1, thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "arc_ex",
+        wrap(lua, arc_ex, "gfx.arc_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let arcs = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, r, a0, a1) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -1001,9 +1116,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_arc_ex(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)? as Slot, entry_opt(&e, 8)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)? as Slot,
+                entry_opt(&e, 8)?,
             )?;
         }
         Ok(())
@@ -1011,33 +1131,44 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     gfx_tbl.set("arcs_ex", wrap(lua, arcs_ex, "gfx.arcs_ex", &["table"])?)?;
 
     // Pie: the arc closed through the center.
-    let pie = lua.create_function(|_,
-         (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        draw_pie(x, y, r, a0, a1, c, a)
-    })?;
+    let pie = lua.create_function(
+        |_, (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_pie(x, y, r, a0, a1, c, a)
+        },
+    )?;
     gfx_tbl.set("pie", wrap(lua, pie, "gfx.pie", &[T, T, T, T, T])?)?;
 
-    let pie_fill = lua.create_function(|_,
-         (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        draw_pie_fill(x, y, r, a0, a1, c, a)
-    })?;
-    gfx_tbl.set("pie_fill", wrap(lua, pie_fill, "gfx.pie_fill", &[T, T, T, T, T])?)?;
+    let pie_fill = lua.create_function(
+        |_, (x, y, r, a0, a1, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_pie_fill(x, y, r, a0, a1, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "pie_fill",
+        wrap(lua, pie_fill, "gfx.pie_fill", &[T, T, T, T, T])?,
+    )?;
 
-    let pie_ex = lua.create_function(|_,
-         (x, y, r, a0, a1, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, Slot, Alpha,
-        )| {
-        draw_pie_ex(x, y, r, a0, a1, thickness, c, a)
-    })?;
-    gfx_tbl.set("pie_ex", wrap(lua, pie_ex, "gfx.pie_ex", &[T, T, T, T, T, T])?)?;
+    let pie_ex = lua.create_function(
+        |_, (x, y, r, a0, a1, thickness, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_pie_ex(x, y, r, a0, a1, thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "pie_ex",
+        wrap(lua, pie_ex, "gfx.pie_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let pies = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_pie(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
-                entry_f32(&e, 6)? as Slot, entry_opt(&e, 7)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)? as Slot,
+                entry_opt(&e, 7)?,
             )?;
         }
         Ok(())
@@ -1048,22 +1179,34 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_pie_fill(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
-                entry_f32(&e, 6)? as Slot, entry_opt(&e, 7)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)? as Slot,
+                entry_opt(&e, 7)?,
             )?;
         }
         Ok(())
     })?;
-    gfx_tbl.set("pies_fill", wrap(lua, pies_fill, "gfx.pies_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "pies_fill",
+        wrap(lua, pies_fill, "gfx.pies_fill", &["table"])?,
+    )?;
 
     let pies_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_pie_ex(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)? as Slot, entry_opt(&e, 8)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)? as Slot,
+                entry_opt(&e, 8)?,
             )?;
         }
         Ok(())
@@ -1072,58 +1215,78 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
 
     // Rounded rect: radius clamps to min(w,h)/2; 0 is a sharp rect. The
     // fill rides DrawRectangleRounded; the stroke is the inward ring.
-    let rrect = lua.create_function(|_,
-         (x, y, w, h, radius, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        if w <= 0.0 || h <= 0.0 {
-            return Ok(());
-        }
-        let rad = radius.max(0.0).min(w.min(h) / 2.0);
-        let tint = shape_color(c, a);
-        with_draw(|d| {
-            d.draw_rectangle_rounded_lines(
-                Rectangle { x, y, width: w, height: h },
-                roundness(rad, w, h),
-                12,
-                tint,
-            );
-        })?;
-        Ok(())
-    })?;
+    let rrect = lua.create_function(
+        |_, (x, y, w, h, radius, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            let rad = radius.max(0.0).min(w.min(h) / 2.0);
+            let tint = shape_color(c, a);
+            with_draw(|d| {
+                d.draw_rectangle_rounded_lines(
+                    Rectangle {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    },
+                    roundness(rad, w, h),
+                    12,
+                    tint,
+                );
+            })?;
+            Ok(())
+        },
+    )?;
     gfx_tbl.set("rrect", wrap(lua, rrect, "gfx.rrect", &[T, T, T, T, T])?)?;
 
-    let rrect_fill = lua.create_function(|_,
-         (x, y, w, h, radius, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        if w <= 0.0 || h <= 0.0 {
-            return Ok(());
-        }
-        let rad = radius.max(0.0).min(w.min(h) / 2.0);
-        let tint = shape_color(c, a);
-        with_draw(|d| {
-            d.draw_rectangle_rounded(
-                Rectangle { x, y, width: w, height: h },
-                roundness(rad, w, h),
-                12,
-                tint,
-            );
-        })?;
-        Ok(())
-    })?;
-    gfx_tbl.set("rrect_fill", wrap(lua, rrect_fill, "gfx.rrect_fill", &[T, T, T, T, T])?)?;
+    let rrect_fill = lua.create_function(
+        |_, (x, y, w, h, radius, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            let rad = radius.max(0.0).min(w.min(h) / 2.0);
+            let tint = shape_color(c, a);
+            with_draw(|d| {
+                d.draw_rectangle_rounded(
+                    Rectangle {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    },
+                    roundness(rad, w, h),
+                    12,
+                    tint,
+                );
+            })?;
+            Ok(())
+        },
+    )?;
+    gfx_tbl.set(
+        "rrect_fill",
+        wrap(lua, rrect_fill, "gfx.rrect_fill", &[T, T, T, T, T])?,
+    )?;
 
-    let rrect_ex = lua.create_function(|_,
-         (x, y, w, h, radius, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, Slot, Alpha,
-        )| {
-        draw_rrect_ex(x, y, w, h, radius, thickness, c, a)
-    })?;
-    gfx_tbl.set("rrect_ex", wrap(lua, rrect_ex, "gfx.rrect_ex", &[T, T, T, T, T, T])?)?;
+    let rrect_ex = lua.create_function(
+        |_, (x, y, w, h, radius, thickness, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_rrect_ex(x, y, w, h, radius, thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "rrect_ex",
+        wrap(lua, rrect_ex, "gfx.rrect_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let rrects = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, w, h, rad) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -1133,7 +1296,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
             let tint = shape_color(c, a);
             with_draw(|d| {
                 d.draw_rectangle_rounded_lines(
-                    Rectangle { x, y, width: w, height: h },
+                    Rectangle {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    },
                     roundness(rad, w, h),
                     12,
                     tint,
@@ -1148,8 +1316,11 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x, y, w, h, rad) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -1159,7 +1330,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
             let tint = shape_color(c, a);
             with_draw(|d| {
                 d.draw_rectangle_rounded(
-                    Rectangle { x, y, width: w, height: h },
+                    Rectangle {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    },
                     roundness(rad, w, h),
                     12,
                     tint,
@@ -1168,57 +1344,81 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("rrects_fill", wrap(lua, rrects_fill, "gfx.rrects_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "rrects_fill",
+        wrap(lua, rrects_fill, "gfx.rrects_fill", &["table"])?,
+    )?;
 
     let rrects_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             draw_rrect_ex(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)? as Slot, entry_opt(&e, 8)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)? as Slot,
+                entry_opt(&e, 8)?,
             )?;
         }
         Ok(())
     })?;
-    gfx_tbl.set("rrects_ex", wrap(lua, rrects_ex, "gfx.rrects_ex", &["table"])?)?;
+    gfx_tbl.set(
+        "rrects_ex",
+        wrap(lua, rrects_ex, "gfx.rrects_ex", &["table"])?,
+    )?;
 
     // Capsule: all points within r of the segment; equal ends give a circle.
-    let capsule = lua.create_function(|_,
-         (x1, y1, x2, y2, r, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        if r <= 0.0 {
-            return Ok(());
-        }
-        draw_thin_path(&capsule_points(x1, y1, x2, y2, r), true, c, a)
-    })?;
-    gfx_tbl.set("capsule", wrap(lua, capsule, "gfx.capsule", &[T, T, T, T, T])?)?;
+    let capsule = lua.create_function(
+        |_, (x1, y1, x2, y2, r, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r <= 0.0 {
+                return Ok(());
+            }
+            draw_thin_path(&capsule_points(x1, y1, x2, y2, r), true, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "capsule",
+        wrap(lua, capsule, "gfx.capsule", &[T, T, T, T, T])?,
+    )?;
 
-    let capsule_fill = lua.create_function(|_,
-         (x1, y1, x2, y2, r, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
-        if r <= 0.0 {
-            return Ok(());
-        }
-        draw_fill(&capsule_points(x1, y1, x2, y2, r), c, a)
-    })?;
-    gfx_tbl.set("capsule_fill", wrap(lua, capsule_fill, "gfx.capsule_fill", &[T, T, T, T, T])?)?;
+    let capsule_fill = lua.create_function(
+        |_, (x1, y1, x2, y2, r, c, a): (f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r <= 0.0 {
+                return Ok(());
+            }
+            draw_fill(&capsule_points(x1, y1, x2, y2, r), c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "capsule_fill",
+        wrap(lua, capsule_fill, "gfx.capsule_fill", &[T, T, T, T, T])?,
+    )?;
 
-    let capsule_ex = lua.create_function(|_,
-         (x1, y1, x2, y2, r, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, Slot, Alpha,
-        )| {
-        if r <= 0.0 || thickness <= 0.0 {
-            return Ok(());
-        }
-        draw_stroke_closed(&capsule_points(x1, y1, x2, y2, r), thickness, c, a)
-    })?;
-    gfx_tbl.set("capsule_ex", wrap(lua, capsule_ex, "gfx.capsule_ex", &[T, T, T, T, T, T])?)?;
+    let capsule_ex = lua.create_function(
+        |_, (x1, y1, x2, y2, r, thickness, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            if r <= 0.0 || thickness <= 0.0 {
+                return Ok(());
+            }
+            draw_stroke_closed(&capsule_points(x1, y1, x2, y2, r), thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "capsule_ex",
+        wrap(lua, capsule_ex, "gfx.capsule_ex", &[T, T, T, T, T, T])?,
+    )?;
 
     let capsules = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x1, y1, x2, y2, r) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -1235,8 +1435,11 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x1, y1, x2, y2, r) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
             let a = entry_opt(&e, 7)?;
@@ -1247,14 +1450,20 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("capsules_fill", wrap(lua, capsules_fill, "gfx.capsules_fill", &["table"])?)?;
+    gfx_tbl.set(
+        "capsules_fill",
+        wrap(lua, capsules_fill, "gfx.capsules_fill", &["table"])?,
+    )?;
 
     let capsules_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let (x1, y1, x2, y2, r) = (
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
             );
             let t = entry_f32(&e, 6)?;
             let c = entry_f32(&e, 7)? as Slot;
@@ -1266,51 +1475,108 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         }
         Ok(())
     })?;
-    gfx_tbl.set("capsules_ex", wrap(lua, capsules_ex, "gfx.capsules_ex", &["table"])?)?;
+    gfx_tbl.set(
+        "capsules_ex",
+        wrap(lua, capsules_ex, "gfx.capsules_ex", &["table"])?,
+    )?;
 
     // Beziers: quadratic (one control) and cubic (two), curve only.
-    let bez2 = lua.create_function(|_,
-         (x1, y1, cx, cy, x2, y2, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
-        draw_thin_path(&bez2_points(x1, y1, cx, cy, x2, y2), false, c, a)
-    })?;
+    let bez2 = lua.create_function(
+        |_, (x1, y1, cx, cy, x2, y2, c, a): (f32, f32, f32, f32, f32, f32, Slot, Alpha)| {
+            draw_thin_path(&bez2_points(x1, y1, cx, cy, x2, y2), false, c, a)
+        },
+    )?;
     gfx_tbl.set("bez2", wrap(lua, bez2, "gfx.bez2", &[T, T, T, T, T, T])?)?;
 
-    let bez2_ex = lua.create_function(|_,
+    let bez2_ex = lua.create_function(
+        |_,
          (x1, y1, cx, cy, x2, y2, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, f32, Slot, Alpha,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Slot,
+            Alpha,
         )| {
-        if thickness <= 0.0 {
-            return Ok(());
-        }
-        draw_stroke_open(&bez2_points(x1, y1, cx, cy, x2, y2), thickness, c, a)
-    })?;
-    gfx_tbl.set("bez2_ex", wrap(lua, bez2_ex, "gfx.bez2_ex", &[T, T, T, T, T, T, T])?)?;
+            if thickness <= 0.0 {
+                return Ok(());
+            }
+            draw_stroke_open(&bez2_points(x1, y1, cx, cy, x2, y2), thickness, c, a)
+        },
+    )?;
+    gfx_tbl.set(
+        "bez2_ex",
+        wrap(lua, bez2_ex, "gfx.bez2_ex", &[T, T, T, T, T, T, T])?,
+    )?;
 
-    let bez3 = lua.create_function(|_,
+    let bez3 = lua.create_function(
+        |_,
          (x1, y1, c1x, c1y, c2x, c2y, x2, y2, c, a): (
-            f32, f32, f32, f32, f32, f32, f32, f32, Slot, Alpha,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Slot,
+            Alpha,
         )| {
-        draw_thin_path(&bez3_points(x1, y1, c1x, c1y, c2x, c2y, x2, y2), false, c, a)
-    })?;
-    gfx_tbl.set("bez3", wrap(lua, bez3, "gfx.bez3", &[T, T, T, T, T, T, T, T])?)?;
+            draw_thin_path(
+                &bez3_points(x1, y1, c1x, c1y, c2x, c2y, x2, y2),
+                false,
+                c,
+                a,
+            )
+        },
+    )?;
+    gfx_tbl.set(
+        "bez3",
+        wrap(lua, bez3, "gfx.bez3", &[T, T, T, T, T, T, T, T])?,
+    )?;
 
-    let bez3_ex = lua.create_function(|_,
+    let bez3_ex = lua.create_function(
+        |_,
          (x1, y1, c1x, c1y, c2x, c2y, x2, y2, thickness, c, a): (
-            f32, f32, f32, f32, f32, f32, f32, f32, f32, Slot, Alpha,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Slot,
+            Alpha,
         )| {
-        if thickness <= 0.0 {
-            return Ok(());
-        }
-        draw_stroke_open(&bez3_points(x1, y1, c1x, c1y, c2x, c2y, x2, y2), thickness, c, a)
-    })?;
+            if thickness <= 0.0 {
+                return Ok(());
+            }
+            draw_stroke_open(
+                &bez3_points(x1, y1, c1x, c1y, c2x, c2y, x2, y2),
+                thickness,
+                c,
+                a,
+            )
+        },
+    )?;
     gfx_tbl.set("bez3_ex", wrap(lua, bez3_ex, "gfx.bez3_ex", &[T; 9])?)?;
 
     let bez2s = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let pts = bez2_points(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
             );
             let c = entry_f32(&e, 7)? as Slot;
             let a = entry_opt(&e, 8)?;
@@ -1330,8 +1596,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 continue;
             }
             let pts = bez2_points(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
             );
             draw_stroke_open(&pts, t, c, a)?;
         }
@@ -1343,9 +1613,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
             let pts = bez3_points(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)?, entry_f32(&e, 8)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)?,
+                entry_f32(&e, 8)?,
             );
             let c = entry_f32(&e, 9)? as Slot;
             let a = entry_opt(&e, 10)?;
@@ -1365,9 +1640,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 continue;
             }
             let pts = bez3_points(
-                entry_f32(&e, 1)?, entry_f32(&e, 2)?, entry_f32(&e, 3)?,
-                entry_f32(&e, 4)?, entry_f32(&e, 5)?, entry_f32(&e, 6)?,
-                entry_f32(&e, 7)?, entry_f32(&e, 8)?,
+                entry_f32(&e, 1)?,
+                entry_f32(&e, 2)?,
+                entry_f32(&e, 3)?,
+                entry_f32(&e, 4)?,
+                entry_f32(&e, 5)?,
+                entry_f32(&e, 6)?,
+                entry_f32(&e, 7)?,
+                entry_f32(&e, 8)?,
             );
             draw_stroke_open(&pts, t, c, a)?;
         }
@@ -1421,7 +1701,11 @@ mod tests {
             v(0.0, 8.0),
         ];
         let tris = earclip(&l);
-        assert!((tris.len() as i32) == 4, "n-2 triangles, got {}", tris.len());
+        assert!(
+            (tris.len() as i32) == 4,
+            "n-2 triangles, got {}",
+            tris.len()
+        );
         let poly_area = signed_area(&l).abs();
         let tri_area: f32 = tris
             .iter()
@@ -1496,8 +1780,7 @@ mod tests {
     fn capsule_equal_ends_is_a_circle() {
         let pts = capsule_points(5.0, 5.0, 5.0, 5.0, 3.0);
         // Degenerate segment falls back to the ellipse ring (a circle).
-        let (mut minx, mut maxx, mut miny, mut maxy) =
-            (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        let (mut minx, mut maxx, mut miny, mut maxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         for p in &pts {
             minx = minx.min(p.x);
             maxx = maxx.max(p.x);

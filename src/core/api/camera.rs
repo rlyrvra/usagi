@@ -38,9 +38,7 @@ pub(crate) fn register(lua: &Lua, cam_tbl: &LuaTable) -> LuaResult<()> {
     })?;
     cam_tbl.set("native_set_zoom", native_set_zoom)?;
 
-    let native_zoom = lua.create_function(|_, ()| {
-        Ok(crate::core::draw_context::cam_zoom())
-    })?;
+    let native_zoom = lua.create_function(|_, ()| Ok(crate::core::draw_context::cam_zoom()))?;
     cam_tbl.set("native_zoom", native_zoom)?;
     Ok(())
 }

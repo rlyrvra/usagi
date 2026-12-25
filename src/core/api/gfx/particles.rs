@@ -282,7 +282,13 @@ const DESKTOP: bool = false;
 /// buffers (64 B/particle) stay comfortably under the GL 4.3 minimum
 /// SSBO block size (16 MB) and the draw stays one reasonable call.
 const MAX_CAP: usize = 100_000;
-/// `u_att` slots (GL 4.3 guarantees far more than 8 vec4s).
+/// `u_att` slots (GL 4.3 guarantees far more than 8 vec4s). Desktop-only:
+/// the stub attractor paths never read it (the runtime gate refuses first).
+#[cfg(all(
+    not(target_os = "emscripten"),
+    not(target_os = "android"),
+    not(feature = "gles")
+))]
 const MAX_ATTRACTORS: usize = 8;
 /// Compute workgroup size — must match `layout(local_size_x = ...)` in
 /// PART_COMPUTE.
@@ -325,6 +331,12 @@ fn force_vs_150() -> bool {
 /// body with a displacement SSBO read added (a `#version 430 core` header
 /// and `binding = 1`). The attributes carry the whole spawn state; see the
 /// module header for the integration math and KIN_FLOATS for the layout.
+/// Desktop-only: the stub targets never build a pool, so no shader source.
+#[cfg(all(
+    not(target_os = "emscripten"),
+    not(target_os = "android"),
+    not(feature = "gles")
+))]
 fn particle_vs(pal_len: usize) -> String {
     particle_vs_body(pal_len, disp_variant())
 }
@@ -340,11 +352,12 @@ fn disp_variant() -> bool {
     cfg!(has_compute) && !force_vs_150()
 }
 
-#[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
-fn disp_variant() -> bool {
-    false
-}
-
+/// The shared body builder — desktop-only like its only caller.
+#[cfg(all(
+    not(target_os = "emscripten"),
+    not(target_os = "android"),
+    not(feature = "gles")
+))]
 fn particle_vs_body(pal_len: usize, disp: bool) -> String {
     let version = if disp { "430 core" } else { "330 core" };
     let disp_decl = if disp {
@@ -500,6 +513,12 @@ void main() {{
 /// supports). Shape discrimination rides on the per-particle `v_shape`:
 /// 0 square, 1 disc, 2 ring, 3 spark. Straight alpha out, matching the
 /// default shader and the stock batch family's output convention.
+/// Desktop-only: the stub targets never build a pool, so no shader source.
+#[cfg(all(
+    not(target_os = "emscripten"),
+    not(target_os = "android"),
+    not(feature = "gles")
+))]
 const PART_FS: &[u8] = b"#version 330 core
 in vec2 v_uv;
 in vec4 v_color;
@@ -710,6 +729,12 @@ thread_local! {
 
 /// Highest number of live pools. Eight covers every layering pattern the
 /// proposal sketches (dust behind, sparks in front, per-emitter pools).
+/// Desktop-only: the stub pool_init refuses before the count matters.
+#[cfg(all(
+    not(target_os = "emscripten"),
+    not(target_os = "android"),
+    not(feature = "gles")
+))]
 const MAX_POOLS: usize = 8;
 
 /// Resolves the optional trailing handle: None -> the active pool, Some ->
@@ -724,9 +749,7 @@ fn resolve_pool(fn_name: &str, handle: Option<usize>) -> Result<usize, String> {
         None => {
             let a = ACTIVE.get();
             if a == 0 {
-                return Err(format!(
-                    "{fn_name}: no pool — call gfx.gpu_part_init first"
-                ));
+                return Err(format!("{fn_name}: no pool — call gfx.gpu_part_init first"));
             }
             a
         }
@@ -749,6 +772,16 @@ fn resolve_pool(fn_name: &str, handle: Option<usize>) -> Result<usize, String> {
         ));
     }
     Ok(idx - 1)
+}
+
+// The mobile/gles stub: the register closures run through the resolve on
+// every backend (the compile must succeed everywhere), the runtime gate
+// above is what actually refuses the call. Mirrors the pool_* stub pair
+// convention in this file.
+#[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
+fn resolve_pool(fn_name: &str, _handle: Option<usize>) -> Result<usize, String> {
+    require_pool_backend(fn_name).map_err(|e| e.to_string())?;
+    unreachable!("require_pool_backend errors on every stub target")
 }
 
 // The engine clock, shared with the session (the same `usagi.elapsed`
@@ -861,7 +894,10 @@ pub(crate) struct PoolOpts {
 /// Validates one init-opts table. `time_scale` clamps to >= 0 (negative is
 /// a game bug; freeze with 0).
 pub(crate) fn parse_pool_opts(fn_name: &str, tbl: &LuaTable) -> Result<PoolOpts, String> {
-    let mut opts = PoolOpts { blend_add: false, time_scale: 1.0 };
+    let mut opts = PoolOpts {
+        blend_add: false,
+        time_scale: 1.0,
+    };
     for pair in tbl.pairs::<String, LuaValue>() {
         let (k, v) = pair.map_err(|e| format!("{fn_name}: opts: {e}"))?;
         match k.as_str() {
@@ -885,9 +921,7 @@ pub(crate) fn parse_pool_opts(fn_name: &str, tbl: &LuaTable) -> Result<PoolOpts,
                     LuaValue::Number(n) => n,
                     LuaValue::Integer(i) => i as f64,
                     _ => {
-                        return Err(format!(
-                            "{fn_name}: opts.time_scale must be a number"
-                        ));
+                        return Err(format!("{fn_name}: opts.time_scale must be a number"));
                     }
                 };
                 if !(nv.is_finite()) || nv < 0.0 {
@@ -1289,13 +1323,7 @@ fn pool_clear(_idx: usize) -> LuaResult<()> {
     not(target_os = "android"),
     not(feature = "gles")
 ))]
-fn pool_attractor(
-    idx: usize,
-    x: f32,
-    y: f32,
-    strength: f32,
-    radius: f32,
-) -> LuaResult<u32> {
+fn pool_attractor(idx: usize, x: f32, y: f32, strength: f32, radius: f32) -> LuaResult<u32> {
     if !super::gpu::probe().compute {
         return Err(mlua::Error::external(format!(
             "gfx.gpu_part_attractor: attractors ride the compute layer, which \
@@ -1401,16 +1429,19 @@ fn pool_attractor_remove(idx: usize, id: usize) -> LuaResult<()> {
 }
 
 #[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
-fn pool_attractor(
-    _idx: usize, _x: f32, _y: f32, _strength: f32, _radius: f32,
-) -> LuaResult<u32> {
+fn pool_attractor(_idx: usize, _x: f32, _y: f32, _strength: f32, _radius: f32) -> LuaResult<u32> {
     require_pool_backend("gfx.gpu_part_attractor")?;
     unreachable!("require_pool_backend errors on every stub target")
 }
 
 #[cfg(any(target_os = "emscripten", target_os = "android", feature = "gles"))]
 fn pool_attractor_set(
-    _idx: usize, _id: usize, _x: f32, _y: f32, _strength: f32, _radius: f32,
+    _idx: usize,
+    _id: usize,
+    _x: f32,
+    _y: f32,
+    _strength: f32,
+    _radius: f32,
 ) -> LuaResult<()> {
     require_pool_backend("gfx.gpu_part_attractor_set")?;
     unreachable!("require_pool_backend errors on every stub target")
@@ -1487,13 +1518,8 @@ fn pool_draw(idx: usize) -> LuaResult<()> {
                     gl::rlBindShaderBuffer(pool.disp_ssbo, 1);
                     gl::rlEnableShader(pool.comp_prog);
                     // Only the ALIVE slots upload (removed ids leave holes).
-                    let alive: Vec<[f32; 4]> = pool
-                        .attractors
-                        .iter()
-                        .filter_map(|a| *a)
-                        .collect();
-                    let att_flat: Vec<f32> =
-                        alive.iter().flat_map(|a| a.iter().copied()).collect();
+                    let alive: Vec<[f32; 4]> = pool.attractors.iter().filter_map(|a| *a).collect();
+                    let att_flat: Vec<f32> = alive.iter().flat_map(|a| a.iter().copied()).collect();
                     gl::rlSetUniform(
                         pool.loc_att,
                         att_flat.as_ptr().cast(),
@@ -1777,11 +1803,7 @@ pub(crate) fn spawn_rand(state: &mut u32) -> f32 {
 }
 
 /// One number-or-{min,max} range field. Returns (lo, hi).
-pub(crate) fn parse_range(
-    fn_name: &str,
-    key: &str,
-    v: LuaValue,
-) -> Result<(f64, f64), String> {
+pub(crate) fn parse_range(fn_name: &str, key: &str, v: LuaValue) -> Result<(f64, f64), String> {
     let as_f64 = match &v {
         LuaValue::Number(n) => Some(*n),
         LuaValue::Integer(i) => Some(*i as f64),
@@ -1835,7 +1857,10 @@ pub(crate) fn expand_spec(
         ));
     }
     let count = count as usize;
-    let has_angle = tbl.get::<Option<f64>>("angle").map_err(|e| e.to_string())?.is_some();
+    let has_angle = tbl
+        .get::<Option<f64>>("angle")
+        .map_err(|e| e.to_string())?
+        .is_some();
     let angle = get("angle", 0.0)?;
     let spread = get("spread", 0.0)?;
     if !spread.is_finite() || spread < 0.0 {
@@ -1847,11 +1872,17 @@ pub(crate) fn expand_spec(
         .get::<Option<LuaValue>>("speed")
         .map_err(|e| e.to_string())?
         .is_some();
-    let speed_lohi = match tbl.get::<Option<LuaValue>>("speed").map_err(|e| e.to_string())? {
+    let speed_lohi = match tbl
+        .get::<Option<LuaValue>>("speed")
+        .map_err(|e| e.to_string())?
+    {
         None => (0.0, 0.0),
         Some(v) => parse_range(fn_name, "speed", v)?,
     };
-    let life_lohi = match tbl.get::<Option<LuaValue>>("life").map_err(|e| e.to_string())? {
+    let life_lohi = match tbl
+        .get::<Option<LuaValue>>("life")
+        .map_err(|e| e.to_string())?
+    {
         None => (0.0, 0.0),
         Some(v) => parse_range(fn_name, "life", v)?,
     };
@@ -1881,13 +1912,12 @@ pub(crate) fn expand_spec(
     let base = parse_spec(fn_name, tbl, pal_len)?;
     if has_life_range {
         match saved_life {
-            Some(v) => {
-                tbl.raw_set("life", v).map_err(|e| format!("{fn_name}: field 'life': {e}"))?
-            }
-            None => {
-                tbl.raw_set("life", LuaValue::Nil)
-                    .map_err(|e| format!("{fn_name}: field 'life': {e}"))?
-            }
+            Some(v) => tbl
+                .raw_set("life", v)
+                .map_err(|e| format!("{fn_name}: field 'life': {e}"))?,
+            None => tbl
+                .raw_set("life", LuaValue::Nil)
+                .map_err(|e| format!("{fn_name}: field 'life': {e}"))?,
         }
     }
     for i in 0..count {
@@ -1977,8 +2007,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let clock = Rc::clone(ctx.clock);
     let pal_len = super::gpu::palette_f32().len();
 
-    let gpu_part_init = lua.create_function(move |_,
-         (cap, opts): (f64, Option<LuaTable>)| {
+    let gpu_part_init = lua.create_function(move |_, (cap, opts): (f64, Option<LuaTable>)| {
         require_pool_backend("gfx.gpu_part_init")?;
         if !cap.is_finite() || cap.fract() != 0.0 || cap < 1.0 || cap > MAX_CAP as f64 {
             return Err(mlua::Error::external(format!(
@@ -1987,8 +2016,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         }
         let parsed = match &opts {
             None => PoolOpts::default(),
-            Some(tbl) => parse_pool_opts("gfx.gpu_part_init", tbl)
-                .map_err(mlua::Error::external)?,
+            Some(tbl) => {
+                parse_pool_opts("gfx.gpu_part_init", tbl).map_err(mlua::Error::external)?
+            }
         };
         pool_init(cap as usize, parsed, Rc::clone(&clock))
     })?;
@@ -1997,27 +2027,24 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         wrap(lua, gpu_part_init, "gfx.gpu_part_init", &["number", "any"])?,
     )?;
 
-    let gpu_part_spawn = lua.create_function(move |_,
-         (value, handle): (LuaValue, Option<f64>)| {
-        require_pool_backend("gfx.gpu_part_spawn")?;
-        let specs = parse_specs("gfx.gpu_part_spawn", value, pal_len)?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_spawn",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
-        let cap = POOL_CAP.with(|c| c.get());
-        if cap > 0 && specs.len() > cap {
-            return Err(mlua::Error::external(format!(
-                "gfx.gpu_part_spawn: {} specs exceed the pool cap {cap} — the \
+    let gpu_part_spawn =
+        lua.create_function(move |_, (value, handle): (LuaValue, Option<f64>)| {
+            require_pool_backend("gfx.gpu_part_spawn")?;
+            let specs = parse_specs("gfx.gpu_part_spawn", value, pal_len)?;
+            let idx = resolve_pool("gfx.gpu_part_spawn", handle.map(|h| h as usize))
+                .map_err(mlua::Error::external)?;
+            let cap = POOL_CAP.with(|c| c.get());
+            if cap > 0 && specs.len() > cap {
+                return Err(mlua::Error::external(format!(
+                    "gfx.gpu_part_spawn: {} specs exceed the pool cap {cap} — the \
                  ring would overwrite the batch with itself; init a bigger \
                  pool or spawn per frame",
-                specs.len()
-            )));
-        }
-        let n = pool_spawn(idx, specs)?;
-        Ok(n)
-    })?;
+                    specs.len()
+                )));
+            }
+            let n = pool_spawn(idx, specs)?;
+            Ok(n)
+        })?;
     gfx_tbl.set(
         "gpu_part_spawn",
         wrap(lua, gpu_part_spawn, "gfx.gpu_part_spawn", &["table", "any"])?,
@@ -2025,11 +2052,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
 
     let gpu_part_count = lua.create_function(|_, handle: Option<f64>| {
         require_pool_backend("gfx.gpu_part_count")?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_count",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_count", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_count(idx)
     })?;
     gfx_tbl.set(
@@ -2039,11 +2063,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
 
     let gpu_part_clear = lua.create_function(|_, handle: Option<f64>| {
         require_pool_backend("gfx.gpu_part_clear")?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_clear",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_clear", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_clear(idx)
     })?;
     gfx_tbl.set(
@@ -2053,11 +2074,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
 
     let gpu_part_draw = lua.create_function(|_, handle: Option<f64>| {
         require_pool_backend("gfx.gpu_part_draw")?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_draw",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_draw", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_draw(idx)
     })?;
     gfx_tbl.set(
@@ -2065,8 +2083,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         wrap(lua, gpu_part_draw, "gfx.gpu_part_draw", &["any"])?,
     )?;
 
-    let gpu_part_time_scale = lua.create_function(|_,
-         (scale, handle): (f64, Option<f64>)| {
+    let gpu_part_time_scale = lua.create_function(|_, (scale, handle): (f64, Option<f64>)| {
         require_pool_backend("gfx.gpu_part_time_scale")?;
         if !scale.is_finite() || scale < 0.0 {
             return Err(mlua::Error::external(format!(
@@ -2074,25 +2091,24 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                  (0 freezes, 1 runs live), got {scale}"
             )));
         }
-        let idx = resolve_pool(
-            "gfx.gpu_part_time_scale",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_time_scale", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_time_scale(idx, scale as f32)
     })?;
     gfx_tbl.set(
         "gpu_part_time_scale",
-        wrap(lua, gpu_part_time_scale, "gfx.gpu_part_time_scale", &["number", "any"])?,
+        wrap(
+            lua,
+            gpu_part_time_scale,
+            "gfx.gpu_part_time_scale",
+            &["number", "any"],
+        )?,
     )?;
 
     let gpu_part_free = lua.create_function(|_, handle: Option<f64>| {
         require_pool_backend("gfx.gpu_part_free")?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_free",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_free", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_free(idx)
     })?;
     gfx_tbl.set(
@@ -2100,40 +2116,38 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         wrap(lua, gpu_part_free, "gfx.gpu_part_free", &["any"])?,
     )?;
 
-    let gpu_part_attractor = lua.create_function(|_,
-         (x, y, strength, radius, handle): (f32, f32, f32, f32, Option<f64>)| {
-        require_pool_backend("gfx.gpu_part_attractor")?;
-        for (name, v) in [
-            ("x", x),
-            ("y", y),
-            ("strength", strength),
-            ("radius", radius),
-        ] {
-            if !v.is_finite() {
+    let gpu_part_attractor = lua.create_function(
+        |_, (x, y, strength, radius, handle): (f32, f32, f32, f32, Option<f64>)| {
+            require_pool_backend("gfx.gpu_part_attractor")?;
+            for (name, v) in [
+                ("x", x),
+                ("y", y),
+                ("strength", strength),
+                ("radius", radius),
+            ] {
+                if !v.is_finite() {
+                    return Err(mlua::Error::external(format!(
+                        "gfx.gpu_part_attractor: {name} must be finite, got {v}"
+                    )));
+                }
+            }
+            if strength == 0.0 {
+                return Err(mlua::Error::external(
+                    "gfx.gpu_part_attractor: strength must not be 0 (positive \
+                 attracts, negative repels)",
+                ));
+            }
+            if radius < 0.0 {
                 return Err(mlua::Error::external(format!(
-                    "gfx.gpu_part_attractor: {name} must be finite, got {v}"
+                    "gfx.gpu_part_attractor: radius must be >= 0 (0 = infinite \
+                 range), got {radius}"
                 )));
             }
-        }
-        if strength == 0.0 {
-            return Err(mlua::Error::external(
-                "gfx.gpu_part_attractor: strength must not be 0 (positive \
-                 attracts, negative repels)",
-            ));
-        }
-        if radius < 0.0 {
-            return Err(mlua::Error::external(format!(
-                "gfx.gpu_part_attractor: radius must be >= 0 (0 = infinite \
-                 range), got {radius}"
-            )));
-        }
-        let idx = resolve_pool(
-            "gfx.gpu_part_attractor",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
-        pool_attractor(idx, x, y, strength, radius)
-    })?;
+            let idx = resolve_pool("gfx.gpu_part_attractor", handle.map(|h| h as usize))
+                .map_err(mlua::Error::external)?;
+            pool_attractor(idx, x, y, strength, radius)
+        },
+    )?;
     gfx_tbl.set(
         "gpu_part_attractor",
         wrap(
@@ -2144,36 +2158,32 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         )?,
     )?;
 
-    let gpu_part_attractor_set = lua.create_function(|_,
-         (id, x, y, strength, radius, handle): (
-            f64, f32, f32, f32, f32, Option<f64>,
-        )| {
-        require_pool_backend("gfx.gpu_part_attractor_set")?;
-        for (name, v) in [
-            ("x", x),
-            ("y", y),
-            ("strength", strength),
-            ("radius", radius),
-        ] {
-            if !v.is_finite() {
+    let gpu_part_attractor_set = lua.create_function(
+        |_, (id, x, y, strength, radius, handle): (f64, f32, f32, f32, f32, Option<f64>)| {
+            require_pool_backend("gfx.gpu_part_attractor_set")?;
+            for (name, v) in [
+                ("x", x),
+                ("y", y),
+                ("strength", strength),
+                ("radius", radius),
+            ] {
+                if !v.is_finite() {
+                    return Err(mlua::Error::external(format!(
+                        "gfx.gpu_part_attractor_set: {name} must be finite, got {v}"
+                    )));
+                }
+            }
+            if !id.is_finite() || id.fract() != 0.0 || id < 1.0 {
                 return Err(mlua::Error::external(format!(
-                    "gfx.gpu_part_attractor_set: {name} must be finite, got {v}"
+                    "gfx.gpu_part_attractor_set: id must be a whole number >= 1 \
+                 (one of gpu_part_attractor's returns), got {id}"
                 )));
             }
-        }
-        if !id.is_finite() || id.fract() != 0.0 || id < 1.0 {
-            return Err(mlua::Error::external(format!(
-                "gfx.gpu_part_attractor_set: id must be a whole number >= 1 \
-                 (one of gpu_part_attractor's returns), got {id}"
-            )));
-        }
-        let idx = resolve_pool(
-            "gfx.gpu_part_attractor_set",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
-        pool_attractor_set(idx, id as usize, x, y, strength, radius)
-    })?;
+            let idx = resolve_pool("gfx.gpu_part_attractor_set", handle.map(|h| h as usize))
+                .map_err(mlua::Error::external)?;
+            pool_attractor_set(idx, id as usize, x, y, strength, radius)
+        },
+    )?;
     gfx_tbl.set(
         "gpu_part_attractor_set",
         wrap(
@@ -2184,22 +2194,19 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         )?,
     )?;
 
-    let gpu_part_attractor_remove = lua.create_function(|_,
-         (id, handle): (f64, Option<f64>)| {
-        require_pool_backend("gfx.gpu_part_attractor_remove")?;
-        if !id.is_finite() || id.fract() != 0.0 || id < 1.0 {
-            return Err(mlua::Error::external(format!(
-                "gfx.gpu_part_attractor_remove: id must be a whole number >= 1, \
+    let gpu_part_attractor_remove =
+        lua.create_function(|_, (id, handle): (f64, Option<f64>)| {
+            require_pool_backend("gfx.gpu_part_attractor_remove")?;
+            if !id.is_finite() || id.fract() != 0.0 || id < 1.0 {
+                return Err(mlua::Error::external(format!(
+                    "gfx.gpu_part_attractor_remove: id must be a whole number >= 1, \
                  got {id}"
-            )));
-        }
-        let idx = resolve_pool(
-            "gfx.gpu_part_attractor_remove",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
-        pool_attractor_remove(idx, id as usize)
-    })?;
+                )));
+            }
+            let idx = resolve_pool("gfx.gpu_part_attractor_remove", handle.map(|h| h as usize))
+                .map_err(mlua::Error::external)?;
+            pool_attractor_remove(idx, id as usize)
+        })?;
     gfx_tbl.set(
         "gpu_part_attractor_remove",
         wrap(
@@ -2212,11 +2219,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
 
     let gpu_part_attractor_clear = lua.create_function(|_, handle: Option<f64>| {
         require_pool_backend("gfx.gpu_part_attractor_clear")?;
-        let idx = resolve_pool(
-            "gfx.gpu_part_attractor_clear",
-            handle.map(|h| h as usize),
-        )
-        .map_err(mlua::Error::external)?;
+        let idx = resolve_pool("gfx.gpu_part_attractor_clear", handle.map(|h| h as usize))
+            .map_err(mlua::Error::external)?;
         pool_attractor_clear(idx)
     })?;
     gfx_tbl.set(
@@ -2273,13 +2277,7 @@ thread_local! {
 ))]
 fn pool_init(cap: usize, opts: PoolOpts, clock: Rc<Cell<f64>>) -> LuaResult<u32> {
     CLOCK.with(|c| *c.borrow_mut() = Some(clock));
-    if POOLS.with(|p| {
-        p.borrow()
-            .iter()
-            .filter(|slot| slot.is_some())
-            .count()
-    }) >= MAX_POOLS
-    {
+    if POOLS.with(|p| p.borrow().iter().filter(|slot| slot.is_some()).count()) >= MAX_POOLS {
         return Err(mlua::Error::external(format!(
             "gfx.gpu_part_init: at most {MAX_POOLS} live pools (free one with \
              gfx.gpu_part_free first)"
@@ -2291,7 +2289,10 @@ fn pool_init(cap: usize, opts: PoolOpts, clock: Rc<Cell<f64>>) -> LuaResult<u32>
         let mut slots = p.borrow_mut();
         // Reuse a freed slot so handles stay compact; the handle is the
         // 1-based position.
-        let pos = slots.iter().position(|slot| slot.is_none()).unwrap_or(slots.len());
+        let pos = slots
+            .iter()
+            .position(|slot| slot.is_none())
+            .unwrap_or(slots.len());
         if pos == slots.len() {
             slots.push(None);
         }

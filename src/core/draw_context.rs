@@ -77,7 +77,11 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { x: 0, y: 0, zoom: 1.0 }
+        Self {
+            x: 0,
+            y: 0,
+            zoom: 1.0,
+        }
     }
 }
 
@@ -121,7 +125,11 @@ impl CameraStack {
     }
 
     fn set(&mut self, x: i32, y: i32) {
-        self.current = Camera { x, y, zoom: self.current.zoom };
+        self.current = Camera {
+            x,
+            y,
+            zoom: self.current.zoom,
+        };
     }
 
     fn set_zoom(&mut self, zoom: f32) {
@@ -201,7 +209,9 @@ impl Drop for DrawScope {
         // an empty-flush no-op.
         let live = CAM_STACK.with(|s| s.borrow().offset());
         if !live.is_identity() {
-            unsafe { rlDrawRenderBatchActive(); }
+            unsafe {
+                rlDrawRenderBatchActive();
+            }
         }
         cam_clear_matrix();
         // And for the target stack: an unclosed target must not leak past
@@ -383,23 +393,32 @@ pub fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::Matrix {
         ],
         [
             right.m0, right.m1, right.m2, right.m3, right.m4, right.m5, right.m6, right.m7,
-            right.m8, right.m9, right.m10, right.m11, right.m12, right.m13, right.m14,
-            right.m15,
+            right.m8, right.m9, right.m10, right.m11, right.m12, right.m13, right.m14, right.m15,
         ],
     );
     let mut out = [0.0f32; 16];
     for row in 0..4 {
         for col in 0..4 {
-            out[row * 4 + col] = (0..4)
-                .map(|k| l[row * 4 + k] * r[k * 4 + col])
-                .sum();
+            out[row * 4 + col] = (0..4).map(|k| l[row * 4 + k] * r[k * 4 + col]).sum();
         }
     }
     ffi::Matrix {
-        m0: out[0], m1: out[1], m2: out[2], m3: out[3],
-        m4: out[4], m5: out[5], m6: out[6], m7: out[7],
-        m8: out[8], m9: out[9], m10: out[10], m11: out[11],
-        m12: out[12], m13: out[13], m14: out[14], m15: out[15],
+        m0: out[0],
+        m1: out[1],
+        m2: out[2],
+        m3: out[3],
+        m4: out[4],
+        m5: out[5],
+        m6: out[6],
+        m7: out[7],
+        m8: out[8],
+        m9: out[9],
+        m10: out[10],
+        m11: out[11],
+        m12: out[12],
+        m13: out[13],
+        m14: out[14],
+        m15: out[15],
     }
 }
 
@@ -435,7 +454,6 @@ pub fn cam_apply() {
     };
     unsafe { rlSetMatrixModelview(m) };
 }
-
 
 /// Restores the identity modelview. Called from the `DrawScope` drop so the
 /// engine's own overlay draws (flash, transition, fps) stay in RT pixels.
