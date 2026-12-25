@@ -238,18 +238,21 @@ enum Command {
         #[arg(long)]
         list: bool,
     },
-    /// One-time port of an Usagi project to a Love2D 11.5 project.
-    /// Copies the source dir to a new destination, applying Lua source
-    /// transforms (compound assignment expansion) for LuaJIT compat,
-    /// drops in the Love shim runtime (`usagi-shim.lua`, `conf.lua`),
-    /// and includes the bundled monogram font when the source has no
-    /// custom `font.png`. Refuses to write if the destination already
-    /// exists.
+    /// Pack the Love2D shim package into an Usagi project under the
+    /// historical name. The non-invasive builder behind `usagi shim
+    /// love2d`: scans the project, packs only the shim functions it
+    /// calls plus the always-required core, writes the guarded update
+    /// manifest, and ships the syntax_conversion.md guide. The old
+    /// one-shot invasive port path is retired (docs/0114 P5); the name
+    /// and positionals survive, and the destination is now optional
+    /// (defaults to the project itself, in place).
     Loveify {
-        /// Path to the source Usagi project (directory with main.lua).
+        /// Path to the Usagi project (directory with main.lua).
         src: String,
-        /// Path to the destination directory. Must not exist.
-        dst: String,
+        /// Destination. Defaults to the source project itself (in
+        /// place). An explicit destination must be an Usagi project
+        /// copy (it needs a main.lua to receive the require lines).
+        dst: Option<String>,
     },
 }
 
@@ -384,7 +387,7 @@ pub fn run() -> ExitCode {
                 }
             }
             Some(Command::Loveify { src, dst }) => {
-                loveify::run(&src, &dst).map_err(crate::Error::Cli)
+                loveify::run(&src, dst.as_deref()).map_err(crate::Error::Cli)
             }
         };
         finish(result)

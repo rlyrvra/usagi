@@ -41,9 +41,12 @@ push:
     cd website && just deploy
 
 # Regenerate examples/shims/loveify/notetris/ from the canonical sources. Run after editing notetris or the Love shim.
+# P5 (docs/0114): the port is a project copy packed in place - the pack is
+# non-invasive and re-runnable, so the copy step is the recipe's job.
 loveify:
     rm -rf examples/shims/loveify/notetris
-    cargo run -- loveify examples/games/notetris examples/shims/loveify/notetris
+    cp -r examples/games/notetris examples/shims/loveify/notetris
+    cargo run -- loveify examples/shims/loveify/notetris
 
 [doc("""
 Regenerate THIRD_PARTY_LICENSES.md from the current Cargo.lock. Requires

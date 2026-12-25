@@ -1,168 +1,108 @@
-//! cli/loveify/tests.rs (v2.0)
+//! cli/loveify/tests.rs (v3.0)
 //!
-//! The three refusal paths, shim/conf/font drop-in, the compound-op transform,
-//! and the root-only scope of the skip list. 9 tests, moved verbatim from the
-//! inline module.
+//! The alias flip (docs/0114 P5): `usagi loveify` is the love2d target
+//! pack under its historical name. The refusal paths, the non-invasive
+//! writes, and the package shape are the builder's contracts (covered in
+//! `cli/shim/tests.rs`); what is proven here is the delegation itself and
+//! the two things the alias must keep doing: leave main.lua untouched,
+//! and refuse non-projects before writing anything.
 use super::*;
+use std::fs;
 use tempfile::tempdir;
 
 #[test]
-fn refuses_when_destination_exists() {
+fn alias_packs_the_love2d_package_in_place() {
     let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    let dst = tmp.path().join("dst");
-    fs::create_dir(&dst).unwrap();
-    let err = run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap_err();
-    assert!(err.contains("already exists"), "got: {err}");
-}
-
-#[test]
-fn refuses_when_destination_is_inside_source() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    // dst nested under src, as with `usagi loveify . love_example`.
-    let dst = src.join("love_example");
-    let err = run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap_err();
-    assert!(err.contains("inside the source"), "got: {err}");
-    assert!(!dst.exists(), "nothing should be written");
-}
-
-#[test]
-fn refuses_when_source_lacks_main_lua() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir(&src).unwrap();
-    // No main.lua written.
-    let dst = tmp.path().join("dst");
-    let err = run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap_err();
-    assert!(err.contains("no main.lua"), "got: {err}");
-}
-
-#[test]
-fn copies_main_and_drops_shim_files() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    assert!(dst.join("main.lua").exists());
-    assert!(dst.join("usagi_shim.lua").exists());
-    assert!(dst.join("conf.lua").exists());
-    // No source font.png → default monogram should land.
-    assert!(dst.join("font.png").exists());
-    let main = fs::read_to_string(dst.join("main.lua")).unwrap();
-    assert!(
-        main.starts_with("require \"usagi_shim\""),
-        "main.lua should start with require; got:\n{main}"
-    );
-}
-
-#[test]
-fn preserves_user_font_png_when_present() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    let user_font = b"USER FONT BYTES";
-    fs::write(src.join("font.png"), user_font).unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    let out_font = fs::read(dst.join("font.png")).unwrap();
-    assert_eq!(out_font, user_font, "user's font.png should be preserved");
-}
-
-#[test]
-fn applies_compound_assignment_transform() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
+    let src = tmp.path().join("game");
     fs::create_dir(&src).unwrap();
     fs::write(
         src.join("main.lua"),
-        b"function _update(dt)\n  State.t += dt\nend\n",
+        b"function _draw() gfx.px(1, 2, 9) end\n",
     )
     .unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    let main = fs::read_to_string(dst.join("main.lua")).unwrap();
-    assert!(
-        main.contains("State.t = State.t + (dt)"),
-        "compound op should be rewritten; got:\n{main}"
-    );
-}
-
-#[test]
-fn skips_top_level_usagi_dirs() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir_all(src.join("export")).unwrap();
-    fs::create_dir_all(src.join("meta")).unwrap();
-    fs::create_dir_all(src.join(".git")).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    fs::write(src.join("export/build.zip"), b"ZIP").unwrap();
-    fs::write(src.join("meta/usagi.lua"), b"-- stubs").unwrap();
-    fs::write(src.join(".git/HEAD"), b"ref").unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    assert!(!dst.join("export").exists(), "export/ should be skipped");
-    assert!(!dst.join("meta").exists(), "meta/ should be skipped");
-    assert!(!dst.join(".git").exists(), ".git/ should be skipped");
-    assert!(dst.join("main.lua").exists());
-}
-
-#[test]
-fn does_not_skip_dirs_named_export_at_nested_paths() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    // A nested data/export/ should be copied even though the
-    // top-level `export/` is in the skip list.
-    fs::create_dir_all(src.join("data/export")).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    fs::write(src.join("data/export/level.json"), b"{}").unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    assert!(
-        dst.join("data/export/level.json").exists(),
-        "nested data/export/ should still be copied"
-    );
-}
-
-#[test]
-fn copies_nested_assets() {
-    let tmp = tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir_all(src.join("sfx")).unwrap();
-    fs::create_dir_all(src.join("data")).unwrap();
-    fs::write(src.join("main.lua"), b"function _draw() end\n").unwrap();
-    fs::write(src.join("sfx/jump.wav"), b"WAV_BYTES").unwrap();
-    fs::write(src.join("data/levels.json"), b"{\"hi\":1}").unwrap();
-    let dst = tmp.path().join("dst");
-    run(src.to_str().unwrap(), dst.to_str().unwrap()).unwrap();
-    assert_eq!(fs::read(dst.join("sfx/jump.wav")).unwrap(), b"WAV_BYTES");
+    run(src.to_str().unwrap(), None).unwrap();
+    // The new package shape: bootstrap + core + the used domains + compat.
+    assert!(src.join("usagi_shim/init.lua").exists());
+    assert!(src.join("usagi_shim/core.lua").exists());
+    assert!(src.join("usagi_shim/domains/gfx.lua").exists());
+    assert!(src.join("lib/compat.lua").exists());
+    assert!(src.join("syntax_conversion.md").exists());
+    // The retired invasive artifacts are gone for good.
+    assert!(!src.join("usagi_shim.lua").exists());
+    // main.lua untouched: the user adds the require lines per the guide.
     assert_eq!(
-        fs::read(dst.join("data/levels.json")).unwrap(),
-        b"{\"hi\":1}"
+        fs::read_to_string(src.join("main.lua")).unwrap(),
+        "function _draw() gfx.px(1, 2, 9) end\n"
     );
 }
 
 #[test]
-fn shim_source_compiles_as_one_chunk() {
-    // The shim ships as a single require-able chunk: a syntax error
-    // anywhere breaks every loveified project at boot. Compile the real
-    // file through the engine's own Lua - load-only, never executed (the
-    // shim body expects love.* globals it does not have here).
-    //
-    // P1 (docs/0114): the monolith moved to legacy/ as the behavior
-    // oracle; this command still ships it verbatim until the alias flip.
+fn alias_explicit_dst_still_works_on_an_existing_project_copy() {
+    let tmp = tempdir().unwrap();
+    let src = tmp.path().join("game");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join("main.lua"),
+        b"function _draw() gfx.px(1, 2, 9) end\n",
+    )
+    .unwrap();
+    // The non-invasive flow packs ON TOP of a project: copy first, pack
+    // the copy (the old flow's copy step became the user's cp).
+    let dst = tmp.path().join("port");
+    fs::create_dir(&dst).unwrap();
+    fs::write(
+        dst.join("main.lua"),
+        b"function _draw() gfx.px(1, 2, 9) end\n",
+    )
+    .unwrap();
+    run(src.to_str().unwrap(), Some(dst.to_str().unwrap())).unwrap();
+    assert!(dst.join("usagi_shim/core.lua").exists());
+    // The source stays shim-free when a dst is given.
+    assert!(!src.join("usagi_shim").exists());
+}
+
+#[test]
+fn alias_refuses_a_non_project_before_writing() {
+    let tmp = tempdir().unwrap();
+    let src = tmp.path().join("empty");
+    fs::create_dir(&src).unwrap();
+    let err = run(src.to_str().unwrap(), None).unwrap_err();
+    assert!(err.contains("no main.lua"), "got: {err}");
+    assert!(
+        !src.join("usagi_shim").exists(),
+        "nothing written on refusal"
+    );
+}
+
+#[test]
+fn alias_repack_is_idempotent() {
+    let tmp = tempdir().unwrap();
+    let src = tmp.path().join("game");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join("main.lua"),
+        b"function _draw() gfx.px(1, 2, 9) end\n",
+    )
+    .unwrap();
+    run(src.to_str().unwrap(), None).unwrap();
+    let manifest_before = fs::read(src.join("usagi_shim/manifest.json")).unwrap();
+    run(src.to_str().unwrap(), None).unwrap();
+    assert_eq!(
+        manifest_before,
+        fs::read(src.join("usagi_shim/manifest.json")).unwrap()
+    );
+}
+
+#[test]
+fn legacy_monolith_still_compiles_as_the_oracle() {
+    // The v2.18 monolith moved to legacy/ as the behavior oracle (0114 P1)
+    // and retired from shipping (P5), but it stays the reference the split
+    // package is diffed against - so it must keep compiling as one chunk.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/shims/loveify/legacy/usagi_shim_v2.18.lua");
     let source = fs::read_to_string(&path).unwrap();
     let lua = mlua::Lua::new();
     lua.load(source)
         .into_function()
-        .expect("usagi_shim.lua must compile as one chunk");
+        .expect("legacy usagi_shim_v2.18.lua must compile as one chunk");
 }
