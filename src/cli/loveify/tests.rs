@@ -155,8 +155,11 @@ fn shim_source_compiles_as_one_chunk() {
     // anywhere breaks every loveified project at boot. Compile the real
     // file through the engine's own Lua - load-only, never executed (the
     // shim body expects love.* globals it does not have here).
+    //
+    // P1 (docs/0114): the monolith moved to legacy/ as the behavior
+    // oracle; this command still ships it verbatim until the alias flip.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("examples/shims/loveify/usagi_shim.lua");
+        .join("examples/shims/loveify/legacy/usagi_shim_v2.18.lua");
     let source = fs::read_to_string(&path).unwrap();
     let lua = mlua::Lua::new();
     lua.load(source)

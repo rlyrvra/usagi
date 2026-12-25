@@ -22,7 +22,13 @@ use std::path::{Path, PathBuf};
 
 /// Canonical Love shim source. Edits in the example dir bake in on the next
 /// `cargo build`.
-const SHIM_LUA: &str = include_str!("../../examples/shims/loveify/usagi_shim.lua");
+///
+/// P1 of the shim-package overhaul (docs/0114) moved the v2.18 monolith to
+/// `legacy/usagi_shim_v2.18.lua` (the behavior oracle for the core+domains
+/// decomposition). This v2.1 command still ships the monolith verbatim, so
+/// its behavior is byte-identical to before the move; the new builder
+/// (`usagi shim`) lands in P3 and the alias flip in P5.
+const SHIM_LUA: &str = include_str!("../../examples/shims/loveify/legacy/usagi_shim_v2.18.lua");
 const CONF_LUA: &str = include_str!("../../examples/shims/loveify/conf.lua");
 
 /// Bundled default font in Usagi's baked PNG-with-zTXt format — the exact
