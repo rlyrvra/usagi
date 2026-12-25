@@ -3,6 +3,87 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v3.2.0 - December 26, 2026
+
+The shim overhaul: the loveify feature becomes the shimming feature of
+docs/0114 — non-invasive, tree-shaken, multi-target, idempotent — with
+the compat layer, the package decomposition, the builder, the alias flip,
+and the pico8 target. The migration plan's six phases all landed.
+
+Features:
+- compat v1.0.0 (0114 P0): `lib/compat.lua`, the shared runtime layer
+  required once at the top of main.lua. Unifies bit ops across LuaJIT
+  (signed 32), Lua 5.2 (unsigned 32) and Lua 5.3+/5.5 (signed 64) with a
+  pure-Lua unsigned-32 fallback, back-fills `math.atan2`/`math.log10`/
+  `table.unpack`/`math.idiv`, ports the `load`-with-env signature onto
+  5.1, and carries the goto emulation (`compat.has_goto` probe,
+  `goto_load` top-level block state machine, `goto_pcall`/`goto_jump`) and
+  the loop-continue idiom (`continue`/`pcontinue` — a pcall'd IIFE return
+  that preserves loop state on every runtime). Two review findings beyond
+  the plan's five notes landed with the acceptance tests: Lua 5.5 no
+  longer defaults an explicit-nil `load` env (the shipped compat_load
+  forwards env only when supplied), and the goto block-probe compiled as
+  a statement chunk (now `return function(...) ... end`).
+- the monolith decomposition (0114 P1): the 4,932-line v2.18
+  `usagi_shim.lua` became the package — `init.lua` (the bootstrap: the
+  shared registry environment), `core.lua` (the orchestrator: palette,
+  canvas/scale, font state, config, PACKED_ORDER-driven globals install,
+  the byte-verbatim Love callback wiring), and twenty `domains/*.lua`
+  modules, extract-verbatim (the only departures are the documented
+  top-level `local`-to-registry drops). The monolith moved to
+  `legacy/usagi_shim_v2.18.lua` as the behavior oracle: the surface
+  oracle test deep-compares all twenty domain tables of the split
+  package against it on both engine flavors, and wiring/load provenance
+  is asserted headlessly (boot callbacks, the chained input handlers
+  after love.load, the byte-matched efx pre-seeds).
+- `syntax_conversion.md` (0114 P2): the per-target conversion guide that
+  replaces the invasive rewrite — the exact Lua 5.5 → LuaJIT conversion
+  for compound assignments, floor division, the five bitwise operators
+  (compat route vs LuaJIT-only route), string.pack, `<const>`/`<close>`,
+  the goto story, plus a worked example. Ships into every pack.
+- the builder (0114 P3): `usagi shim <target> <src> [dst]` with
+  `--dry-run` / `--force` / `--list`. Scans the project with a
+  comment/string-aware scanner (qualified + method forms for outbound
+  targets, bare-globals mode for inbound ones; dynamic access marks the
+  whole domain and is named in the report; registry-unknown names
+  surface as pending rows), packs core + used domains (+ declared and
+  core deps) byte-verbatim with PACKED_ORDER as the single generated
+  line, writes the sha256 manifest last, and enforces the update
+  contract: equal-version no-op, grown-call delta pack, newer-manifest
+  refusal, user-edited refusal (--force overrides loudly), targets never
+  mix. The default destination is the project itself; main.lua is never
+  written; font.png is created only when absent.
+- the alias flip (0114 P5): `usagi loveify` is now the love2d target
+  pack under its historical name — non-invasive, re-runnable, and
+  self-teaching. The invasive v2.1 port path (project copy, compound-
+  assignment rewrite, monolith drop, require prepend) is retired; the
+  justfile recipe copies the project then packs the copy in place.
+- pico8 packs (0114 P6): the inbound target registers data-only
+  (`examples/shims/pico8/target.json`, shim v1.0.0, five domains
+  decomposed verbatim from the 271-line monolith — bare-globals
+  domains as plain require-able chunks) and packs through the same
+  builder; the engine-path test requires the packed package through the
+  real VFS searcher (globals live, `sgn(0) == 1` and friends preserved),
+  and legacy `pico8.lua` shadowing the packed package is warned, never
+  deleted.
+
+Docs:
+- docs/0113 shim-maintenance: the registry rows move to the packaged
+  versions (loveify v3.0.0, pico8 v1.0.0); the ≤ v2.18 baseline rule
+  records the re-home.
+- docs/0114 shim-package-architecture: Active, with the implementation
+  record for all six phases and the registry-environment realization.
+- docs/0115 shim-love2d: re-baselined at shim v3.0.0 (Identity, source
+  dir, installer, Current state = the packed layout and the non-invasive
+  flow; the registry's function set unchanged).
+- docs/0116 shim-pico8: the Packing section (target.json, the
+  decomposition, the inbound scan mode, the packed layout, the shadow
+  warning, the engine-path verification).
+- README: "Porting to Love2D" rewritten for the pack flow (in place by
+  default, the two require lines by hand, the guarded update path, the
+  copy-then-pack variant, the corrected shader status per 0115);
+  examples/shims/loveify/README.md matches the package.
+
 ## v3.1.0 - December 26, 2026
 
 The shapes-and-effects cycle: usagi_shapes waves 2-4 land on top of wave
