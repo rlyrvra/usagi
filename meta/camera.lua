@@ -1,5 +1,5 @@
 ---@meta
--- meta/camera.lua (v1.0)
+-- meta/camera.lua (v1.1)
 -- usagi.camera API stubs for lua-language-server.
 -- Declarations only; never executed.
 
@@ -10,6 +10,12 @@
 ---clamps, and transforms through the functions below. Composes with
 ---`effect.screen_shake` (camera translates inside the RT, shake moves the
 ---blit afterwards).
+---
+---Frame contract (the anti-flicker guarantee): the frame's queued draws
+---flush while the camera matrix is live, so a camera move is never one
+---frame behind - sprites drawn under a moving camera cannot pop at the
+---old offset (the 3.0 zoom round root-caused that order and locked it in
+---with a headless probe).
 camera = {}
 
 ---The current view offset, in game pixels. Mirrors maintained by the
@@ -80,11 +86,20 @@ function camera.screen_to_world(sx, sy) end
 ---@return number sx, number sy
 function camera.world_to_screen(wx, wy) end
 
+---The visible world rect at the current offset and zoom: `x, y, w, h` in
+---world pixels. The culling pattern: read once per `_draw`, skip every
+---draw whose box falls outside - the engine does not cull for you, so a
+---scene with thousands of entities gates its own queue (the systems/camera
+---example demos it with a toggle + a saved-draws counter).
+---@return number x, number y, number w, number h
+function camera.view() end
+
 ---Internal: the seam tick entry (follow math). Called by the engine's
 ---subsystem tick; do not call from game code.
 ---@param dt number  seconds since the last tick
 function camera.tick(dt) end
 
 ---Internal: the engine half registers `native_set` / `native_push` /
----`native_pop` / `native_offset` on this table at setup; they are the
----bridge into the modelview apply and are not game-facing.
+---`native_pop` / `native_offset` / `native_set_zoom` / `native_zoom` on
+---this table at setup; they are the bridge into the modelview apply and
+---are not game-facing.
