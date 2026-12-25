@@ -38,6 +38,7 @@ First hour: read top to bottom.
 | --- | --- | --- | --- |
 | `hello_usagi.lua` | First run; the cross-frame `State` global pattern and what live reload does (and does not) preserve | `_init`, `_update`, `_draw` | starter |
 | `shapes.lua` | Kitchen sink of every shape primitive | `gfx.rect_fill`, `gfx.circ_fill`, `gfx.line`, `gfx.tri` | starter |
+| `usagi_shapes.lua` | Wireframe cube, starfield, rasterbar: math-heavy drawing | `gfx.*`, trig | medium |
 | `spinning_tri.lua` | Rotating a triangle by hand: compute rotated vertices, no `_ex` rotation | `gfx.tri`, `gfx.tri_fill`, trig | starter |
 | `text.lua` | Scaled and rotated text; extended-character coverage | `gfx.text`, `gfx.text_ex` | starter |
 | `easing.lua` | Every easing function side by side | `util.ease`, `util.lerp` | starter |
