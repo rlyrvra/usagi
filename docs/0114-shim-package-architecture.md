@@ -1,14 +1,46 @@
 # The Shim Package — Architecture of the Shimming Feature
 
-Status: Semi-Active - Maintainers. Last reviewed: v3.1.0
-(a plan waiting for its implementation triggers; flips to Active on P0 of
-the migration plan)
+Status: Active - Maintainers. Last reviewed: v3.2.0
+(the migration plan below has landed: P0 through P6 shipped across the
+3.2.0 patch series; this doc is the architecture of record for the
+shimming feature)
 
 Base: `rlyrvra/usagi@feature` = v3.1.0 (`67830bc`). The maintenance workflow
 around this feature is `0113-shim-maintenance.md`; the reference shim this
-doc is written against is the Love2D shim (`0115-shim-love2d.md`, the
-v2.18 monolith at `examples/shims/loveify/usagi_shim.lua`, 4,931 lines
-verified).
+doc is written against is the Love2D shim (`0115-shim-love2d.md`). The
+v2.18 monolith it decomposes lives at
+`examples/shims/loveify/legacy/usagi_shim_v2.18.lua` (4,932 lines, the
+behavior oracle; compile-checked by tests and never shipped).
+
+Implementation status (what landed, where to look):
+
+- P0: `examples/shims/lib/compat.lua` (v1.0.0) + the flavor-asserting
+  test file (`src/cli/shim/tests.rs`). Two review findings beyond the
+  doc's five landed with it (Lua 5.5's explicit-nil `load` env, and the
+  goto block-probe chunk shape) - see the P0 commit message.
+- P1: the decomposition under `examples/shims/loveify/` (`init.lua`
+  bootstrap + `core.lua` orchestrator + `domains/*.lua`, 20 modules),
+  monolith moved to `legacy/`. The shared-registry-environment design
+  (this doc's "core orchestrator" section) is realized as: the packed
+  core and every packed domain run inside ONE registry environment
+  (metatable falling back to _G), so top-level assignments land in the
+  registry and bare cross-section references resolve through it - which
+  is what kept the extraction verbatim (the only departures are the
+  documented top-level `local` drops; the surface oracle test
+  deep-compares all twenty domain tables against the monolith).
+- P2: `syntax_conversion.md` in the target dir, shipped verbatim into
+  every pack.
+- P3: the builder (`src/cli/shim.rs`): `usagi shim <target> <src> [dst]`
+  with `--dry-run/--force/--list`, the scanner (comment/string-aware,
+  qualified + bare-globals modes, dynamic-access fallback, pending
+  rows), the packing algorithm, the manifest, the update contract, the
+  target-never-mix check, and 13 builder tests including the pico8 pack
+  driven through the engine's real require path.
+- P4/P5: the docs flip (this line), the alias flip (`usagi loveify` =
+  the love2d target pack; the invasive v2.1 path retired), the README
+  porting section rewritten, the justfile recipe updated.
+- P6: pico8 packs as the second registered target (its data-only
+  target.json + the packed layout below); 0116 documents the packing.
 
 ## Contents
 

@@ -1,6 +1,6 @@
 # The Pico-8 Shim
 
-Status: Semi-Active - Maintainers. Last reviewed: v3.1.0
+Status: Semi-Active - Maintainers. Last reviewed: v3.2.0
 
 Base: `rlyrvra/usagi@feature` = v3.1.0 (`67830bc`). This doc centralizes
 the facts about the inbound Pico-8 shim (0113 §per-shim docs). It is a
@@ -78,16 +78,52 @@ row (the T1-style record for future work):
 | map, `mget`/`mset` | tile maps exist in usagi (`tile.*`) but the Pico-8 map-string format needs a loader decision |
 | sfx (index-keyed) | usagi sfx are name-keyed, same decision as music |
 
+## Packing (as of shim v1.0.0 — the 0114 P6 target)
+
+pico8 packs through the same builder, the same logistics, zero new code
+paths (0114's "adding a target = adding data" claim, realized):
+
+- **Registration**: `examples/shims/pico8/target.json` — inbound, shim
+  v1.0.0, compat v1.0.0, five domains (`draw`, `input`, `math`, `table`,
+  `string`), no guide, no extras, no assets.
+- **Decomposition**: the single-file `pico8.lua` monolith (271 lines)
+  decomposed into `pico8/init.lua` (bootstrap: the compat safety net +
+  `require("pico8.core")`), `pico8/core.lua` (PACKED_ORDER-driven domain
+  requires; the one packer-written line), and
+  `pico8/domains/{draw,input,math,table,string}.lua` — verbatim extracts.
+  The inbound shim has no cross-domain file-local state, so the love2d
+  target's shared registry environment is not needed here: the domains
+  are plain require-able chunks whose top-level global assignments ARE
+  the install (the engine's VFS searcher maps
+  `require("pico8.domains.draw")` onto `pico8/domains/draw.lua`). The
+  monolith stays at `pico8.lua` as the probe example's require target and
+  the single-file alternative.
+- **Scan mode**: the API surface is bare globals (`cls`, `spr`, `btn`,
+  `flr`, ...), so the scanner runs its inbound mode — bare-globals name
+  maps harvested from the domain sources, word-boundary matching.
+- **Packed layout**: `pico8/init.lua`, `pico8/core.lua`,
+  `pico8/domains/<used>.lua`, `lib/compat.lua`, `pico8/manifest.json`.
+  Tree-shaken like every target: only the globals the cart calls pack
+  (plus their domain's declared deps). The manifest follows the same
+  update contract — version check, sha256 user-edit guard, refuse-don't-
+  delete.
+- **Shadow warning**: require resolves `pico8.lua` (file) BEFORE
+  `pico8/init.lua` (directory), so a legacy hand-copied monolith would
+  silently win over a packed package. The packer warns loudly when the
+  root has `pico8.lua`; it never deletes it (non-invasive).
+- **Verified**: the engine-path test packs a cart project and requires
+  `pico8` through the real VFS searcher + engine API — globals live,
+  pico-8 semantics preserved (`sgn(0) == 1`, `mid(3,1,2) == 2`,
+  `flr(1.5) == 1`).
+- Install lines for the cart's `main.lua`, in this order:
+  `require "lib.compat"` then `require "pico8"` (the compat layer serves
+  carts that use `//` or bitwise operators under the luajit flavor).
+
 ## Maintenance notes
 
 - Triggers: T1 (a usagi API the covered list maps onto changes — e.g. the
   gfx call shapes or the input mask), T2 (a cart pattern misbehaves), T6
   (a maintainer revives it). Everything else leaves this shim alone.
-- The packing feature (0114) treats pico8 as the second registered target:
-  an inbound target's `target.json` packs `pico8.lua` + `lib/compat.lua`
-  into a project (the compat layer serves carts that use `//` or bitwise
-  operators under the luajit flavor). That section of 0114 (§per-shim
-  adaptation) is the plan of record; this doc updates when P6 lands.
 - Flavor rule: the shim is engine-side Lua and already honors the
   two-flavor gate (no 5.3+-only syntax); keep it that way (0113 §workflow,
   flavor note).

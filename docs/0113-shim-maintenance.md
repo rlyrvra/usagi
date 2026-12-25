@@ -1,6 +1,6 @@
 # Shim Maintenance — the Registry, the Triggers, the Workflow
 
-Status: Active - Maintainers. Last reviewed: v3.1.0
+Status: Active - Maintainers. Last reviewed: v3.2.0
 
 Base: `rlyrvra/usagi@feature` = v3.1.0 (`67830bc`). Verified against the
 cloned tree at that commit; every file/line claim below was checked against
@@ -87,8 +87,8 @@ or a maintainer pushes it back into relevance.
 
 | Shim | Direction | Target runtime | Source dir | Shim version | Status | Own doc |
 | --- | --- | --- | --- | --- | --- | --- |
-| loveify (Usagi → Love2D) | outbound | Love2D 11.5 / LuaJIT | `examples/shims/loveify/` | v2.18 (monolith) | **Active** — the graduation pathway; highest priority | `0115-shim-love2d.md` |
-| pico8 (Pico-8 → usagi) | inbound | usagi engine itself | `examples/shims/pico8/` | unversioned (registry baseline: v3.1.0) | Semi-Active | `0116-shim-pico8.md` |
+| loveify (Usagi → Love2D) | outbound | Love2D 11.5 / LuaJIT | `examples/shims/loveify/` | v3.0.0 (package: core + domains + compat, `target.json`) | **Active** — the graduation pathway; highest priority | `0115-shim-love2d.md` |
+| pico8 (Pico-8 → usagi) | inbound | usagi engine itself | `examples/shims/pico8/` | v1.0.0 (package: core + 5 domains, `target.json`) | Semi-Active | `0116-shim-pico8.md` |
 | impactjs (Impact → usagi) | inbound | usagi engine itself | `examples/impactjs/` | unversioned (see 0105) | Semi-Active | `0105-impactjs-shim.md` + `0106-impactjs-parity.md` |
 | *(future targets)* | outbound | any runtime with a Lua story | `examples/shims/<target>/` | — | Semi-Active on creation | created with the shim |
 
@@ -234,7 +234,9 @@ exactly these columns (see 0115 for the filled love2d example):
 Baseline rule: the fork did not historically record per-function shim
 versions, so everything present at the registry's adoption is recorded
 `≤ v2.18` (the loveify monolith's version at adoption) — meaning "present
-at baseline, exact introduction unknown". From the adoption commit forward,
+at baseline, exact introduction unknown". The 0114 migration re-homed that
+same function set as shim v3.0.0 (the packed package) without changing it;
+the `≤ v2.18` rows stay as history. From the adoption commit forward,
 `Since` is exact: a new row always names the SHIM-SEMVER that shipped it,
 and a status change bumps the row's `Since` too. The registry is the
 contract the packing scanner checks against (0114): a function in the

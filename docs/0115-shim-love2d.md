@@ -1,6 +1,6 @@
 # The Love2D Shim
 
-Status: Active - Maintainers. Last reviewed: v3.1.0
+Status: Active - Maintainers. Last reviewed: v3.2.0
 
 Base: `rlyrvra/usagi@feature` = v3.1.0 (`67830bc`). This doc centralizes
 every fact about the fork's outbound Love2D shim (0113 §per-shim docs).
@@ -27,11 +27,11 @@ overhaul that re-homes this shim as a package: `0114-shim-package-architecture.m
 | Name | loveify (the Usagi → Love2D shim) |
 | Direction | outbound — Usagi's API re-hosted on a foreign runtime (0113 §what counts as a shim) |
 | Target runtime | Love2D 11.5 / LuaJIT (Lua 5.1 base + cherry-picks) |
-| Source dir | `examples/shims/loveify/` (`usagi_shim.lua`, `conf.lua`, README) |
-| Shim version | v2.18 (monolith header, `usagi_shim.lua:20`) — the registry baseline |
+| Source dir | `examples/shims/loveify/` (`init.lua` bootstrap, `core.lua` orchestrator, `domains/*.lua`, `conf.lua`, `syntax_conversion.md`, `target.json`; the v2.18 monolith at `legacy/` is the behavior oracle) |
+| Shim version | v3.0.0 (`target.json`; the packed package) — the 0114 migration baseline |
 | Status | **Active** — highest priority; the graduation pathway |
-| Installed by | `usagi loveify <src> <dst>` (`src/cli/loveify.rs`, v2.1) |
-| Verified against | engine v3.1.0 (`67830bc`); `just loveify` + `love examples/shims/loveify/notetris` |
+| Installed by | `usagi shim love2d <src> [dst]`, aka `usagi loveify <src> [dst]` (`src/cli/shim.rs`; the alias flip retired the invasive v2.1 port) |
+| Verified against | engine v3.1.0 (`67830bc`) + the 3.2.0 shim series; the surface oracle test (split vs monolith, both flavors) and the packed notetris probe (`just loveify` + `love .`) |
 
 ## Why Love2D is the priority (the graduation pathway)
 
@@ -60,22 +60,33 @@ documented stubs or not at all — see
 
 ## Current state
 
-Today the shim ships as ONE file: `usagi_shim.lua`, v2.18, 4,931 lines
-(TOC at lines 35-81), embedded into `usagi loveify` via `include_str!`
-(`src/cli/loveify.rs:25`). The command copies the project to a destination,
-preprocesses compound assignments, drops the shim + `conf.lua`, prepends
-`require "usagi_shim"` to `main.lua`, and bundles `font.png` (monogram)
-when the project has none.
+As of shim v3.0.0 the shim ships as the 0114 package: `usagi_shim/init.lua`
+(the bootstrap: the shared registry environment), `usagi_shim/core.lua`
+(the orchestrator: palette, canvas/scale, font state, config resolution,
+Love callback wiring, PACKED_ORDER-driven globals install), and
+`usagi_shim/domains/*.lua` — one module per API domain, packed only when
+the project calls it. Every pack also lands `lib/compat.lua` (v1.0.0, the
+runtime compatibility layer), `syntax_conversion.md` (the Lua 5.5 → LuaJIT
+guide that replaced the old invasive rewrite), `conf.lua`, and
+`usagi_shim/manifest.json` (the update contract: versions, per-domain
+function counts, sha256 per packed file). The installer is
+`usagi shim love2d` (alias `usagi loveify`); it is non-invasive — game
+files are read-only to the packer, main.lua is never written, and the two
+require lines (`require "lib.compat"` then `require "usagi_shim"`) go into
+main.lua by hand per the guide.
 
 `conf.lua` sets `t.window = false` so the shim's `love.load` opens the
 window at the project's `_config()` game size in one step (avoids the
 default-800x600 flash).
 
-The 0114 overhaul re-homes this file as a package (core + per-domain
-modules + `lib/compat.lua` + manifest). Until P1 lands, the monolith is
-the canonical shim and every registry row below describes code inside it.
-The registry's function set is the contract that survives the re-home
-unchanged.
+The v2.18 monolith (`legacy/usagi_shim_v2.18.lua`, 4,932 lines) is the
+behavior oracle: the registry's function set is the contract that survived
+the decomposition unchanged, and the surface oracle test in
+`src/cli/shim/tests.rs` deep-compares all twenty domain tables of the
+split package against the monolith on both engine flavors. Registry rows
+below still name `≤ v2.18` as their baseline (present at adoption,
+introduction unrecorded); the function set inside the package is that
+same set, re-homed into the domain modules.
 
 ## The supported API registry
 

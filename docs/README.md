@@ -41,7 +41,7 @@ should it be relevant or referenced by other files.
 | 0111 | Camera View | Active | The flicker root cause (drop flushes the batch camera-live), the zoom model, and the camera.view() culling pattern |
 | 0112 | usagi_shapes | Shapes & Effects Plan | Active | The fork's shape philosophy (the star already has a name), the landed wave 1 (fills + Draw/Fire/Follow effects), the standing waves 2-4 plan |
 | 0113 | Shim Maintenance | Active | THE entry point for everything shim-related: the shim registry, the maintenance triggers, SHIM-SEMVER, the decoupling from the main workflow |
-| 0114 | Shim Package Architecture | Semi-Active | The shimming-feature plan: non-invasive packing, the orchestrator split, lib/compat.lua, the scanner, the manifest contract, the migration phases |
+| 0114 | Shim Package Architecture | Active | The shimming feature (implemented at v3.2.0): non-invasive packing, the orchestrator split, lib/compat.lua, the scanner, the manifest contract, the migration record |
 | 0115 | Love2D Shim | Active | The graduation-pathway shim: the full supported-API registry with semantic versions, the mapping, the gaps, the verification recipe |
 | 0116 | Pico-8 Shim | Semi-Active | The inbound muscle-memory shim: covered/missing tables, preserved behaviors, packing notes |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |

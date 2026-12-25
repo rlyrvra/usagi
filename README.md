@@ -2849,9 +2849,10 @@ spr(0, 20, 30)
 ```
 
 Other Game Engines to Usagi Engine shims ship with the engine: the Love2D
-shim (`examples/shims/loveify/usagi_shim.lua`) is the deepest one and is what
-`usagi loveify` installs (see [Porting to Love2D](#porting-to-love2d)); the
-Pico-8 shim covers the familiar drawing/input vocabulary.
+shim (`examples/shims/loveify/` — the packed core + domain modules) is the
+deepest one and is what `usagi loveify` packs (see
+[Porting to Love2D](#porting-to-love2d)); the Pico-8 shim covers the
+familiar drawing/input vocabulary.
 
 ### Console (Lua REPL)
 
@@ -3245,62 +3246,97 @@ the game still boots and runs, it just decodes assets on the main thread.
 
 ## Porting to Love2D
 
-When a project outgrows Usagi (you want iOS, the
-full Love2D module surface), there's a one-shot port path to
-[Love2D](https://love2d.org) 11.5.
+When a project outgrows Usagi (you want iOS, the full Love2D module
+surface), the graduation path is the Love2D shim: `usagi loveify` (the
+historical name of `usagi shim love2d`) scans your project and packs the
+shim package INTO it. It is **non-invasive**: your game files are
+read-only to the packer, and `main.lua` is never written.
 
 ```sh
-usagi loveify path/to/your-game path/to/your-game-love
-cd path/to/your-game-love
-love .
+usagi loveify path/to/your-game
+# then add two lines to the TOP of main.lua:
+#   require "lib.compat"
+#   require "usagi_shim"
+cd path/to/your-game && love .
 ```
 
-`usagi loveify` walks the source dir, rewrites compound-assignment operators
-for LuaJIT compat, copies all assets verbatim, and drops in the Love shim
-runtime: `usagi_shim.lua` (pure Lua that reimplements `gfx.*`, `input.*`,
-`sfx.*`, `music.*`, `usagi.*`, `util.*`, `effect.*`, the fill-buffer family,
-and the custom font.png + palette.png paths against Love's APIs) plus a
-`conf.lua`. If your source has no custom `font.png`, the engine's bundled
-monogram font drops in too. Refuses to overwrite an existing destination.
+The pack is **tree-shaken**: only the shim functions your project
+actually calls get packed (plus the always-required core), so a game that
+draws rects and reads buttons ships a shim measured in hundreds of lines,
+not thousands. Every pack also lands:
 
-This is meant to be a **one-time operation**. After porting, your game has
-"graduated" from Usagi: you keep your gameplay code, but you own the shim file
-and the project layout, and future changes happen in your fork, not by
-re-running `loveify`.
+- `usagi_shim/` — the packed package: `init.lua` (bootstrap), `core.lua`
+  (the orchestrator: window/canvas/scale, palette, custom font, config,
+  Love callback wiring), `domains/<name>.lua` (only the used API domains),
+  and `manifest.json` (versions + sha256 per packed file).
+- `lib/compat.lua` — the runtime compatibility layer (`math.atan2`,
+  `compat.*` bit helpers, the `continue`/goto idioms; required first).
+- `syntax_conversion.md` — the guide that replaced the old invasive
+  rewrite: the exact Lua 5.5 → LuaJIT conversion for every syntax your
+  project uses (compound assignments, `//`, bitwise operators,
+  `<const>`, ...), with worked examples. Nothing is rewritten behind
+  your back; you convert what the guide says, when you want.
+- `conf.lua`, plus `font.png` (the bundled monogram) if your project has
+  none — created, never overwritten.
+
+Re-running is the **update path**: the manifest is checked first
+(versions, and sha256 against your packed files). A shim you never
+touched updates in place; a shim you DID touch is refused loudly — you
+own your copy, so diff, merge, or delete the package yourself and
+re-run (`--force` overrides). The packer never deletes anything.
+
+To port into a copy instead of in place, copy the project first, then
+pack the copy (the destination needs its own `main.lua` to receive the
+require lines):
+
+```sh
+cp -r path/to/your-game path/to/your-game-love
+usagi loveify path/to/your-game-love
+cd path/to/your-game-love && love .
+```
+
+**What the shim covers:** the full registry (the draw primitives,
+sprites/named images, render targets, pixel readback, input across
+keyboard/gamepad/mouse/touch, saves + JSON, effects, `sfx`/`music`, and
+the verbatim `tile`/`spatial`/`draw`/`preload`/`i18n` runtime ports) with
+per-function semantic versions lives in
+[`docs/0115-shim-love2d.md`](docs/0115-shim-love2d.md).
 
 **Use cases the port unlocks:**
 
-- iOS / Android, via [love-android](https://github.com/love2d/love-android) and
-  [love-iOS](https://github.com/love2d/love-ios).
+- iOS / Android, via [love-android](https://github.com/love2d/love-android)
+  and [love-iOS](https://github.com/love2d/love-ios).
 - Multiple sprite files.
 - Render targets, and the rest of `love.graphics`.
 - Steam / Steamworks integration via Love bindings.
 - More than 3 action buttons, custom keymapping UI, etc.
 
-**What's intentionally not carried over.** You reimplement these in your fork:
+**What's intentionally not carried over.** These are documented stubs in
+the shim (they parse, load, and no-op) or absent by design; rebuild them
+on Love's own terms in your fork:
 
-- **Pause menu** (`usagi.menu_item` / `clear_menu_items`). The Lua calls are
-  no-op stubs in the shim, but no overlay renders.
-- **Input remapping.** Roll your own remap UI on top of the shim's default
-  bindings.
-- **Shaders** (`gfx.shader_set` / `gfx.shader_uniform`). No-op stubs. Use Love's
-  native shader API directly.
-- **Live reload / Reset (F5).** Dev-loop features that are Usagi-specific;
-  shipped Love games don't reload.
-- **FPS overlay.** Roll your own with `love.timer.getFPS()` and `gfx.text`.
-- **`usagi tools`, `usagi export`, `usagi font bake`.** Usagi CLI, not runtime
-  APIs.
+- **Pause menu** (`usagi.menu_item` / `clear_menu_items`). The Lua calls
+  are no-op stubs; no overlay renders.
+- **Input remapping.** Roll your own remap UI on top of the shim's
+  default bindings.
+- **Live reload / Reset (F5), the FPS overlay, `usagi tools`,
+  `usagi export`, `usagi font bake`.** Dev-loop features and Usagi CLI,
+  not runtime APIs.
 
-Web export with a loveified project is unverified. Love 11.5 doesn't ship a web
-target. You'd run the port through [love.js](https://github.com/Davidobot/love.js)
-or whatever the current best fork is. Use `usagi export --target web` if web is
-the primary need.
+Web export with a loveified project is unverified. Love 11.5 doesn't ship
+a web target. You'd run the port through
+[love.js](https://github.com/Davidobot/love.js) or whatever the current
+best fork is. Use `usagi export --target web` if web is the primary need.
 
-The shim source is well-commented pure Lua at `<your-project>/usagi_shim.lua`.
-When you `usagi loveify`, it's now your code! Open it, read it, edit it. The
-canonical copy lives in [`examples/shims/loveify/`](examples/shims/loveify/usagi_shim.lua).
-Updates to the shim ship with new Usagi releases; once you've ported, you're on
-your own copy and that's the intended outcome.
+**Shaders** (`gfx.shader_set` / `gfx.shader_uniform`) are real ports
+against Love's shader API (a documented last-pass approximation for the
+chain) — the 0115 registry is the source of truth for every family's
+status.
+
+The packed files are byte-identical copies of the canonical package under
+[`examples/shims/loveify/`](examples/shims/loveify/); the update path
+makes that diffable. Once you've ported, the package in your project is
+yours — that's the intended outcome.
 
 ## Debugging
 

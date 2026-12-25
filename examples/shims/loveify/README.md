@@ -1,44 +1,70 @@
-# `usagi loveify` Shim
+# The Love2D Shim Package
 
-Canonical files used by `usagi loveify`.
+Canonical files packed by `usagi shim love2d` (historical alias:
+`usagi loveify`) — shim v3.0.0, the 0114 package architecture.
 
 This directory exists for two reasons:
 
-1. `usagi_shim.lua` and `conf.lua` here are the **source of truth**. The
-   `usagi loveify` CLI embeds them via `include_str!` at build time, so edits
-   here ship in the next `cargo build`.
+1. Everything under it is the **source of truth**. The builder embeds it
+   via `include_str!` at build time, so edits here ship in the next
+   `cargo build`; the packer writes byte-identical copies into the user's
+   project (the ONE packer-written line is `PACKED_ORDER` inside the
+   packed core).
 2. This README documents how to USE the shim. Every fact about the shim —
    the supported-API registry with semantic versions, what is intentionally
    not shimmed, the Lua-syntax compatibility table, the known gaps — lives
    in its central doc: [`docs/0115-shim-love2d.md`](../../../docs/0115-shim-love2d.md)
    (one home per fact, per the docs conventions). The maintenance workflow
    and the shim registry live in
-   [`docs/0113-shim-maintenance.md`](../../../docs/0113-shim-maintenance.md).
+   [`docs/0113-shim-maintenance.md`](../../../docs/0113-shim-maintenance.md);
+   the architecture is
+   [`docs/0114-shim-package-architecture.md`](../../../docs/0114-shim-package-architecture.md).
 
 ## What the canonical files do
 
-- `usagi_shim.lua` (v2.18, ~4.9k lines): pure Lua. Reimplements Usagi's
-  runtime API (`gfx.*`, `input.*`, `sfx.*`, `music.*`, `usagi.*`, `util.*`,
-  `effect.*`) plus the `font.png` / `palette.png` / `sprites.png` autoloads,
-  against Love2D 11.5's APIs. The per-domain registry — including what is a
-  real port vs a documented stub vs a no-op — is the 0115 doc, not this file.
+- `init.lua`: the packed bootstrap (`usagi_shim/init.lua`). Requires
+  lib.compat as a safety net, creates the shared registry environment,
+  runs the orchestrator body inside it. Fixed across repacks.
+- `core.lua` (v3.0.0): the orchestrator (`usagi_shim/core.lua`) — palette,
+  canvas/scale state, font state, config resolution, the PACKED_ORDER
+  registry-driven globals install, and the Love callback wiring. The one
+  packer-rewritten line is `local PACKED_ORDER = ...`.
+- `domains/*.lua`: one module per API domain (twenty, from `gfx` to
+  `i18n`); the packer packs only the domains the project calls, plus the
+  core's `usagi` dependency. The per-domain registry — including what is
+  a real port vs a documented stub vs a no-op — is the 0115 doc, not this
+  file.
+- `syntax_conversion.md`: the Lua 5.5 → LuaJIT conversion guide shipped
+  into every pack (P2 of 0114; it replaced the old invasive rewrite).
+- `target.json`: the target manifest the builder reads (domains, deps,
+  versions, packed layout, install lines). Data only — no builder code
+  paths for a new target.
 - `conf.lua`: sets `t.window = false` so the shim's `love.load` can open the
   window at your `_config().game_width / game_height` in one step. Without this,
   Love opens a default 800×600 window first and the shim resizes after, causing
   a visible flash.
+- `legacy/usagi_shim_v2.18.lua`: the retired v2.18 monolith (4,932 lines),
+  kept as the behavior oracle the split package is diffed against. Never
+  shipped; compile-checked by tests.
 
 ## How to use the shim
 
-Run `usagi loveify`. Don't copy these files in by hand.
+Run the packer against your project (in place by default), then add the
+two require lines by hand. Don't copy these files in by hand.
 
 ```sh
-usagi loveify path/to/your-usagi-game path/to/your-love-port
-cd path/to/your-love-port
+usagi loveify path/to/your-usagi-game
+#   or, equivalently: usagi shim love2d path/to/your-usagi-game
+# then add to the TOP of main.lua:
+#   require "lib.compat"
+#   require "usagi_shim"
+cd path/to/your-usagi-game
 love .
 ```
 
-See the "Porting to Love2D" section of `README.md` at the Usagi repo root for
-the full workflow.
+Re-running the command is the guarded update path (versions + sha256;
+nothing is ever deleted). See the "Porting to Love2D" section of
+`README.md` at the Usagi repo root for the full workflow.
 
 ## What the shim covers
 
