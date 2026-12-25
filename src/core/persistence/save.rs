@@ -150,7 +150,9 @@ pub fn validate_slot(slot: &str) -> Result<(), String> {
     ))
 }
 
-/// Slot suffix for file names and web keys: empty = the slotless base save.
+/// Slot suffix for file names: empty = the slotless base save. Native
+/// builds only - the web keys use `slot_key_suffix` (dots, not dashes).
+#[cfg(not(target_os = "emscripten"))]
 fn slot_suffix(slot: Option<&str>) -> String {
     match slot {
         None | Some("") => String::new(),
@@ -276,6 +278,7 @@ pub fn list_slots(game_id: &GameId) -> std::io::Result<Vec<String>> {
 
 #[cfg(target_os = "emscripten")]
 mod web {
+    use super::{slot_key_suffix, validate_slot};
     use std::ffi::{CStr, CString};
     use std::os::raw::c_char;
     // Defined by `web/usagi_save.js` and linked via `--js-library`.
@@ -321,9 +324,9 @@ mod web {
         }
         Ok(())
     }
-    /// Enumerates localStorage keys under `prefix` via the JS shim: returns
-    /// a malloc'd JSON array of suffixes the caller frees with
-    /// `usagi_save_free`.
+    // Enumerates localStorage keys under `prefix` via the JS shim: returns
+    // a malloc'd JSON array of suffixes the caller frees with
+    // `usagi_save_free`.
     unsafe extern "C" {
         fn usagi_save_list(prefix: *const c_char) -> *mut c_char;
     }
