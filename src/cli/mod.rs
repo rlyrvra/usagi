@@ -21,6 +21,8 @@ pub mod macos_app;
 #[cfg(not(target_os = "emscripten"))]
 pub mod refresh;
 #[cfg(not(target_os = "emscripten"))]
+pub mod shim;
+#[cfg(not(target_os = "emscripten"))]
 pub mod templates;
 #[cfg(not(target_os = "emscripten"))]
 pub mod update;
