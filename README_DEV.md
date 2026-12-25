@@ -181,7 +181,8 @@ through `record_err` exactly like an `_update` error. When `config.fixed_update`
 is set the same seam is invoked once per fixed step instead (see the
 Fixed Stepper note and docs/0003 P2.11); the contract never changes, only the
 cadence. Subsystems are documented for games in README (each ships meta stubs,
-a loveify shim entry — stub per the no-op policy — an example, and an android
+a shim-registry row per docs/0113 T1 — the shim code itself is decoupled —
+an example, and an android
 probe row); the seam itself is absent from cheatsheet and meta stubs on
 purpose.
 

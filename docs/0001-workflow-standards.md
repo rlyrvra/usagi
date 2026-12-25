@@ -133,7 +133,7 @@ Constants"`, made explicit — **all six or the feature is not done**:
 | 2 | Architecture note (if engine-side) | `README_DEV.md` |
 | 3 | Meta stubs | `meta/<domain>.lua` |
 | 4 | CHANGELOG entry | `CHANGELOG.md` |
-| 5 | Loveify shim stub (no-op acceptable; note it) | `examples/shims/loveify/usagi_shim.lua` |
+| 5 | Shim registry row (T1 record only — shim CODE is its own workflow, not required here) | the shim's doc (`docs/0115-shim-love2d.md` / `docs/0116-shim-pico8.md`; rules in `docs/0113-shim-maintenance.md`) |
 | 6 | Example exercising the feature | `examples/<category>/<name>/` + `justfile` |
 
 Plus: docs are `deno fmt`-formatted (not CI-enforced — run `just fmt`);
@@ -148,7 +148,7 @@ The items below are the ones that actually get missed. Check them even when
 the change feels small:
 
 - [ ] meta stub updated in the **domain file that owns the table** (not always `meta/usagi.lua`)
-- [ ] loveify shim touched (a deliberate no-op is fine — silence is not)
+- [ ] shim surface changed? one registry row recorded in the shim's doc (0113 T1) — the shim code itself is decoupled and follows its own workflow
 - [ ] `justfile` `examples` recipe includes the new example
 - [ ] `examples/android/main.lua` probe extended for the new API surface
 - [ ] Both flavor builds compile the new code (no accidental `lua55`-only syntax)
@@ -189,7 +189,7 @@ How multi-round changes stay coherent:
 [ ] Step 2 artifact: platform/flavor matrix written, gates honored in code
 [ ] Step 3 artifact: example in examples/, justfile updated, reload-safe
 [ ] Step 4 artifact: just ok (both flavors), headless tests, probes, examples sweep
-[ ] Step 5 artifact: README / README_DEV / meta / CHANGELOG / loveify / example
+[ ] Step 5 artifact: README / README_DEV / meta / CHANGELOG / shim-registry-row / example
 [ ] Series: format-patch, one feature, cover letter with invariants
 [ ] Closing note: limits + follow-ups stated
 [ ] Regression notes: (if applicable)
