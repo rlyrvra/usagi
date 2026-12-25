@@ -713,3 +713,492 @@ fn conf_lua_is_present_for_the_love2d_target() {
     // The packer ships conf.lua at the project root (0114 packing assets).
     assert!(CONF_LUA.contains("love.conf"), "conf.lua shapes love.conf");
 }
+
+// ─── P3: the builder ────────────────────────────────────────────────────────
+
+use super::pack;
+use super::scan_project;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+/// A minimal Usagi project with a chosen set of shim calls.
+fn make_project(dir: &Path, main_body: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("main.lua"), main_body).unwrap();
+}
+
+fn tempdir_named(tag: &str) -> tempfile::TempDir {
+    tempfile::Builder::new().prefix(tag).tempdir().unwrap()
+}
+
+#[test]
+fn builder_scan_finds_the_notetris_domains() {
+    let target = super::resolve_target("love2d").unwrap();
+    let notetris = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/games/notetris");
+    let scan = scan_project(&notetris, &target).unwrap();
+    let used: Vec<&String> = scan.used.keys().collect();
+    for dom in ["gfx", "input", "sfx", "usagi", "effect", "music"] {
+        assert!(used.contains(&&dom.to_string()), "notetris uses {dom}");
+    }
+    // draw.piece is notetris's OWN sibling module (examples/games/notetris/
+    // draw.lua), not the shim's draw domain: the scanner's honest-imprecision
+    // contract says report, don't guess - so the shim draw domain stays out
+    // and the unknown names surface as pending rows (docs/0114 §scanner 4).
+    assert!(
+        !used.contains(&&"draw".to_string()),
+        "shim draw not shadow-packed"
+    );
+    assert!(
+        scan.pending
+            .iter()
+            .any(|(d, n, _, _)| d == "draw" && n == "piece"),
+        "draw.piece surfaces as a pending row"
+    );
+    // draw rides gfx anyway, but the closure contract is unit-tested below.
+    let gfx_fns = &scan.used["gfx"];
+    for name in ["text", "rect_fill", "shader_uniform", "clear", "rect"] {
+        assert!(gfx_fns.contains(name), "gfx.{name} detected");
+    }
+}
+
+#[test]
+fn builder_closure_adds_core_deps_and_declared_deps() {
+    let target = super::resolve_target("love2d").unwrap();
+    let mut seed = BTreeSet::new();
+    seed.insert("draw".to_string()); // draw -> gfx (declared)
+    let order = super::dependency_closure(&seed, &target);
+    assert!(order.contains(&"gfx".to_string()), "draw's declared dep");
+    // usagi is a core dep: the wiring reads its constants unconditionally.
+    assert!(order.contains(&"usagi".to_string()), "core dep usagi");
+    // canonical order = the monolith load order
+    let gfx_pos = order.iter().position(|d| d == "gfx").unwrap();
+    let draw_pos = order.iter().position(|d| d == "draw").unwrap();
+    assert!(gfx_pos < draw_pos, "gfx loads before draw");
+}
+
+#[test]
+fn builder_packs_only_the_used_domains() {
+    let tmp = tempdir_named("shim-pack-");
+    let project = tmp.path().join("game");
+    make_project(
+        &project,
+        "function _draw()\n  gfx.rect_fill(0, 0, 10, 10, 9)\n  if input.pressed(input.LEFT) then\n    sfx.play(\"blip\")\n  end\nend\n",
+    );
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "usagi shim love2d <test>",
+    )
+    .unwrap();
+
+    let main_before = "function _draw()\n  gfx.rect_fill(0, 0, 10, 10, 9)\n  if input.pressed(input.LEFT) then\n    sfx.play(\"blip\")\n  end\nend\n";
+    assert_eq!(
+        fs::read_to_string(project.join("main.lua")).unwrap(),
+        main_before,
+        "main.lua is never written by the packer"
+    );
+    // The package tree: init + core + exactly the used domains + core dep.
+    for rel in [
+        "usagi_shim/init.lua",
+        "usagi_shim/core.lua",
+        "usagi_shim/domains/gfx.lua",
+        "usagi_shim/domains/input.lua",
+        "usagi_shim/domains/usagi.lua",
+        "usagi_shim/domains/sfx.lua",
+        "lib/compat.lua",
+        "syntax_conversion.md",
+        "conf.lua",
+        "font.png",
+        "usagi_shim/manifest.json",
+    ] {
+        assert!(project.join(rel).exists(), "{rel} packed");
+    }
+    // Nothing else: unused domains are left out.
+    assert!(!project.join("usagi_shim/domains/music.lua").exists());
+    assert!(!project.join("usagi_shim/domains/draw.lua").exists());
+    // Packed files are byte-identical to canonical sources (verbatim rule).
+    assert_eq!(
+        fs::read_to_string(project.join("usagi_shim/domains/gfx.lua")).unwrap(),
+        DOMAINS.iter().find(|(n, _)| *n == "gfx").unwrap().1
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("lib/compat.lua")).unwrap(),
+        COMPAT_LUA
+    );
+    // The one packer-written line: PACKED_ORDER mirrors the packed set in
+    // canonical order (core dep usagi included).
+    let core = fs::read_to_string(project.join("usagi_shim/core.lua")).unwrap();
+    let line = core
+        .lines()
+        .find(|l| l.starts_with("local PACKED_ORDER = "))
+        .unwrap();
+    assert_eq!(
+        line,
+        "local PACKED_ORDER = { \"gfx\", \"input\", \"usagi\", \"sfx\" }"
+    );
+    // The manifest: target, versions, domains, function counts, hashes.
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("usagi_shim/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["shim_target"], serde_json::json!("love2d"));
+    assert_eq!(manifest["shim_version"], serde_json::json!("3.0.0"));
+    assert_eq!(manifest["compat_version"], serde_json::json!("1.0.0"));
+    assert_eq!(
+        manifest["domains"],
+        serde_json::json!(["gfx", "input", "usagi", "sfx"])
+    );
+    assert_eq!(manifest["functions"]["gfx"], serde_json::json!(1));
+    // input.pressed + the input.LEFT constant: registry names include
+    // constants (docs/0115 lists them in the same namespace).
+    assert_eq!(manifest["functions"]["input"], serde_json::json!(2));
+    assert_eq!(manifest["user_edited"], serde_json::json!(false));
+    // Every manifest hash matches the packed bytes on disk.
+    for (rel, hash) in manifest["files"].as_object().unwrap() {
+        let bytes = fs::read(project.join(rel)).unwrap();
+        assert_eq!(
+            super::sha256_hex(&bytes),
+            hash.as_str().unwrap(),
+            "manifest hash for {rel}"
+        );
+    }
+}
+
+#[test]
+fn builder_repack_is_a_noop_when_nothing_changed() {
+    let tmp = tempdir_named("shim-repack-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t1",
+    )
+    .unwrap();
+    let manifest_before = fs::read(project.join("usagi_shim/manifest.json")).unwrap();
+    let gfx_before = fs::read(project.join("usagi_shim/domains/gfx.lua")).unwrap();
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t2",
+    )
+    .unwrap();
+    assert_eq!(
+        manifest_before,
+        fs::read(project.join("usagi_shim/manifest.json")).unwrap(),
+        "the equal-version path writes nothing"
+    );
+    assert_eq!(
+        gfx_before,
+        fs::read(project.join("usagi_shim/domains/gfx.lua")).unwrap()
+    );
+}
+
+#[test]
+fn builder_repack_picks_up_grown_calls() {
+    let tmp = tempdir_named("shim-grow-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t1",
+    )
+    .unwrap();
+    fs::write(
+        project.join("main.lua"),
+        "function _draw() gfx.px(1, 2, 9) music.loop(\"theme\") end\n",
+    )
+    .unwrap();
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t2",
+    )
+    .unwrap();
+    assert!(
+        project.join("usagi_shim/domains/music.lua").exists(),
+        "the grown call packs its domain on repack"
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("usagi_shim/manifest.json")).unwrap())
+            .unwrap();
+    let domains: Vec<String> = manifest["domains"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert!(domains.contains(&"music".to_string()));
+}
+
+#[test]
+fn builder_refuses_a_user_edited_package_and_force_overrides() {
+    let tmp = tempdir_named("shim-edit-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t1",
+    )
+    .unwrap();
+    // The user owns their copy: an edit flips the guard.
+    let dom_path = project.join("usagi_shim/domains/gfx.lua");
+    let edited = fs::read_to_string(&dom_path).unwrap() + "\n-- my local patch\n";
+    fs::write(&dom_path, &edited).unwrap();
+    let err = pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t2",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("user_edited") || err.contains("modified"),
+        "got: {err}"
+    );
+    // Nothing was overwritten by the refusal.
+    assert_eq!(fs::read_to_string(&dom_path).unwrap(), edited);
+    // --force overrides, loudly (the run prints it), and restores the
+    // canonical bytes.
+    pack("love2d", project.to_str().unwrap(), None, false, true, "t3").unwrap();
+    assert_eq!(
+        fs::read_to_string(&dom_path).unwrap(),
+        DOMAINS.iter().find(|(n, _)| *n == "gfx").unwrap().1,
+        "--force restores the canonical file"
+    );
+}
+
+#[test]
+fn builder_refuses_a_newer_manifest() {
+    let tmp = tempdir_named("shim-newer-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t1",
+    )
+    .unwrap();
+    let manifest_path = project.join("usagi_shim/manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["shim_version"] = serde_json::json!("9.9.9");
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let err = pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t2",
+    )
+    .unwrap_err();
+    assert!(err.contains("NEWER"), "got: {err}");
+}
+
+#[test]
+fn builder_refuses_mixed_targets() {
+    let tmp = tempdir_named("shim-mix-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack(
+        "love2d",
+        project.to_str().unwrap(),
+        None,
+        false,
+        false,
+        "t1",
+    )
+    .unwrap();
+    let err = pack("pico8", project.to_str().unwrap(), None, false, false, "t2").unwrap_err();
+    assert!(err.contains("never mix"), "got: {err}");
+}
+
+#[test]
+fn builder_dry_run_writes_nothing() {
+    let tmp = tempdir_named("shim-dry-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    pack("love2d", project.to_str().unwrap(), None, true, false, "t").unwrap();
+    assert!(
+        !project.join("usagi_shim").exists(),
+        "dry run writes nothing"
+    );
+    assert!(!project.join("lib").exists());
+    assert!(!project.join("font.png").exists());
+}
+
+#[test]
+fn builder_refuses_dst_inside_src_but_allows_in_place() {
+    let tmp = tempdir_named("shim-dst-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.px(1, 2, 9) end\n");
+    // Nested dst: refused.
+    let nested = project.join("nested");
+    let err = pack(
+        "love2d",
+        project.to_str().unwrap(),
+        nested.to_str(),
+        false,
+        false,
+        "t",
+    )
+    .unwrap_err();
+    assert!(err.contains("inside the source"), "got: {err}");
+    assert!(!nested.exists());
+    // In place (the default): allowed.
+    pack("love2d", project.to_str().unwrap(), None, false, false, "t").unwrap();
+    assert!(project.join("usagi_shim/core.lua").exists());
+}
+
+#[test]
+fn builder_unknown_target_is_an_error() {
+    let err = pack("nope", ".", None, false, false, "t").unwrap_err();
+    assert!(err.contains("unknown shim target"), "got: {err}");
+}
+
+#[test]
+fn builder_pending_rows_report_registry_unknown_calls() {
+    let tmp = tempdir_named("shim-pending-");
+    let project = tmp.path().join("game");
+    make_project(&project, "function _draw() gfx.time_travel(1) end\n");
+    let target = super::resolve_target("love2d").unwrap();
+    let scan = scan_project(&project, &target).unwrap();
+    assert!(
+        scan.pending
+            .iter()
+            .any(|(d, n, _, _)| d == "gfx" && n == "time_travel"),
+        "the pending row is the user-visible T1 trigger"
+    );
+}
+
+#[test]
+fn builder_dynamic_access_marks_the_whole_domain() {
+    let tmp = tempdir_named("shim-dyn-");
+    let project = tmp.path().join("game");
+    make_project(
+        &project,
+        "local g = gfx\nfunction _draw()\n  for k, v in pairs(g) do print(k, v) end\nend\n",
+    );
+    let target = super::resolve_target("love2d").unwrap();
+    let scan = scan_project(&project, &target).unwrap();
+    assert!(
+        scan.dynamic.contains_key("gfx"),
+        "bare-table value use marks the whole domain"
+    );
+    // The builder packs the dynamic domain even with zero qualified calls.
+    pack("love2d", project.to_str().unwrap(), None, false, false, "t").unwrap();
+    assert!(
+        project.join("usagi_shim/domains/gfx.lua").exists(),
+        "dynamic-detected domains pack whole"
+    );
+}
+
+#[test]
+fn builder_packs_pico8_and_the_engine_requires_it() {
+    let tmp = tempdir_named("shim-pico8-");
+    let project = tmp.path().join("cart");
+    make_project(
+        &project,
+        "function _draw()\n  cls(8)\n  spr(0, 10, 10)\n  local a = btnp(4)\n  local n = flr(1.5) + sgn(0)\nend\n",
+    );
+    pack("pico8", project.to_str().unwrap(), None, false, false, "t").unwrap();
+    for rel in [
+        "pico8/init.lua",
+        "pico8/core.lua",
+        "pico8/domains/draw.lua",
+        "pico8/domains/input.lua",
+        "pico8/domains/math.lua",
+        "lib/compat.lua",
+        "pico8/manifest.json",
+    ] {
+        assert!(project.join(rel).exists(), "{rel} packed");
+    }
+    assert!(!project.join("pico8/domains/table.lua").exists());
+    assert!(!project.join("pico8/domains/string.lua").exists());
+    let core = fs::read_to_string(project.join("pico8/core.lua")).unwrap();
+    assert!(core.contains("local PACKED_ORDER = { \"draw\", \"input\", \"math\" }"));
+
+    // The engine path: the VFS searcher + engine API, then require "pico8".
+    let lua = new_lua();
+    crate::core::api::setup_api(&lua, false).unwrap();
+    let vfs = std::rc::Rc::new(crate::core::vfs::FsBacked::from_script_path(
+        &project.join("main.lua"),
+    ));
+    crate::core::assets::install_require(&lua, vfs).unwrap();
+    lua.load("require \"pico8\"").exec().unwrap();
+    let r: LuaTable = lua
+        .load(
+            r#"
+return {
+  cls = type(cls) == "function",
+  spr = type(spr) == "function",
+  btnp = type(btnp) == "function",
+  sgn0 = sgn(0),
+  flr = flr(1.5),
+  mid = mid(3, 1, 2),
+}
+"#,
+        )
+        .eval()
+        .unwrap();
+    for k in ["cls", "spr", "btnp"] {
+        let v: bool = r.get(k).unwrap();
+        assert!(v, "pico8 global {k} installed through the engine require");
+    }
+    let sgn0: i64 = r.get("sgn0").unwrap();
+    assert_eq!(sgn0, 1, "pico-8 sgn(0) semantics preserved");
+    let flr: f64 = r.get("flr").unwrap();
+    assert_eq!(flr, 1.0);
+    let mid: i64 = r.get("mid").unwrap();
+    assert_eq!(mid, 2, "mid(3,1,2) == 2");
+}
+
+#[test]
+fn builder_pico8_warns_when_the_legacy_single_file_shadows() {
+    let tmp = tempdir_named("shim-shadow-");
+    let project = tmp.path().join("cart");
+    make_project(&project, "function _draw() cls(8) end\n");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/shims/pico8/pico8.lua"),
+        project.join("pico8.lua"),
+    )
+    .unwrap();
+    // The pack succeeds (non-invasive: it never deletes), and the run
+    // prints the shadow warning.
+    pack("pico8", project.to_str().unwrap(), None, false, false, "t").unwrap();
+    assert!(
+        project.join("pico8.lua").exists(),
+        "the packer never deletes"
+    );
+    assert!(project.join("pico8/core.lua").exists());
+}

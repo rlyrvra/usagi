@@ -215,6 +215,29 @@ enum Command {
         #[command(subcommand)]
         cmd: FontCmd,
     },
+    /// Scan a project and pack the shim package for a target into it:
+    /// only the shim functions the project calls, plus the always-required
+    /// core. Non-invasive (game files stay read-only; re-runs are the
+    /// guarded update path). See docs/0114; `usagi loveify` below stays
+    /// the v2.1 port command until the alias flip.
+    Shim {
+        /// Target shim name (love2d, pico8). `usagi shim --list` shows them.
+        target: Option<String>,
+        /// Path to the Usagi project (directory with main.lua). Defaults
+        /// to the current directory.
+        src: Option<String>,
+        /// Destination. Defaults to the source project itself (in place).
+        dst: Option<String>,
+        /// Scan + report only; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Overwrite despite the user-edited guard.
+        #[arg(long)]
+        force: bool,
+        /// List registered targets and exit.
+        #[arg(long)]
+        list: bool,
+    },
     /// One-time port of an Usagi project to a Love2D 11.5 project.
     /// Copies the source dir to a new destination, applying Lua source
     /// transforms (compound assignment expansion) for LuaJIT compat,
@@ -335,6 +358,31 @@ pub fn run() -> ExitCode {
                 refresh::run(path.as_deref().unwrap_or("."), yes, dry_run)
             }
             Some(Command::Font { cmd }) => run_font_cmd(cmd),
+            Some(Command::Shim {
+                target,
+                src,
+                dst,
+                dry_run,
+                force,
+                list,
+            }) => {
+                if list {
+                    shim::list().map_err(crate::Error::Cli)
+                } else {
+                    let Some(target) = target else {
+                        return finish(Err(crate::Error::Cli(
+                            "usagi shim needs a target - see `usagi shim --list`".into(),
+                        )));
+                    };
+                    let src = src.as_deref().unwrap_or(".");
+                    let command_line = match dst.as_deref() {
+                        Some(d) => format!("usagi shim {target} {src} {d}"),
+                        None => format!("usagi shim {target} {src}"),
+                    };
+                    shim::pack(&target, src, dst.as_deref(), dry_run, force, &command_line)
+                        .map_err(crate::Error::Cli)
+                }
+            }
             Some(Command::Loveify { src, dst }) => {
                 loveify::run(&src, &dst).map_err(crate::Error::Cli)
             }

@@ -1,0 +1,49 @@
+{
+  "name": "love2d",
+  "direction": "outbound",
+  "runtime": "Love2D 11.5 / LuaJIT 2.1",
+  "shim_version": "3.0.0",
+  "compat": "../lib/compat.lua",
+  "compat_version": "1.0.0",
+  "core": "core.lua",
+  "core_deps": ["usagi"],
+  "domains": {
+    "gfx": { "file": "domains/gfx.lua", "deps": [] },
+    "input": { "file": "domains/input.lua", "deps": [] },
+    "usagi": { "file": "domains/usagi.lua", "deps": [] },
+    "util": { "file": "domains/util.lua", "deps": [] },
+    "sfx": { "file": "domains/sfx.lua", "deps": [] },
+    "music": { "file": "domains/music.lua", "deps": [] },
+    "effect": { "file": "domains/effect.lua", "deps": [] },
+    "timer": { "file": "domains/timer.lua", "deps": [] },
+    "tween": { "file": "domains/tween.lua", "deps": [] },
+    "anim": { "file": "domains/anim.lua", "deps": [] },
+    "camera": { "file": "domains/camera.lua", "deps": [] },
+    "audio": { "file": "domains/audio.lua", "deps": [] },
+    "rng": { "file": "domains/rng.lua", "deps": [] },
+    "tile": { "file": "domains/tile.lua", "deps": [] },
+    "nav": { "file": "domains/nav.lua", "deps": [] },
+    "physics": { "file": "domains/physics.lua", "deps": [] },
+    "spatial": { "file": "domains/spatial.lua", "deps": [] },
+    "draw": { "file": "domains/draw.lua", "deps": ["gfx"] },
+    "preload": { "file": "domains/preload.lua", "deps": [] },
+    "i18n": { "file": "domains/i18n.lua", "deps": [] }
+  },
+  "canonical_order": [
+    "gfx", "input", "usagi", "util", "sfx", "music", "effect", "timer",
+    "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics",
+    "spatial", "draw", "preload", "i18n"
+  ],
+  "extras": ["conf.lua"],
+  "assets": { "default_font": "../../../assets/monogram.png" },
+  "guide": "syntax_conversion.md",
+  "require_prefix": "",
+  "install_doc": ["require \"lib.compat\"", "require \"usagi_shim\""],
+  "packed_layout": {
+    "core": "usagi_shim/core.lua",
+    "init": "usagi_shim/init.lua",
+    "domains": "usagi_shim/domains/",
+    "compat": "lib/compat.lua",
+    "manifest": "usagi_shim/manifest.json"
+  }
+}

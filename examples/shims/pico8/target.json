@@ -1,0 +1,30 @@
+{
+  "name": "pico8",
+  "direction": "inbound",
+  "runtime": "Usagi Engine (pico8-flavored globals)",
+  "shim_version": "1.0.0",
+  "compat": "../lib/compat.lua",
+  "compat_version": "1.0.0",
+  "core": "core.lua",
+  "core_deps": [],
+  "domains": {
+    "draw": { "file": "domains/draw.lua", "deps": ["input"] },
+    "input": { "file": "domains/input.lua", "deps": [] },
+    "math": { "file": "domains/math.lua", "deps": ["usagi"] },
+    "table": { "file": "domains/table.lua", "deps": [] },
+    "string": { "file": "domains/string.lua", "deps": [] }
+  },
+  "canonical_order": ["draw", "input", "math", "table", "string"],
+  "extras": [],
+  "assets": {},
+  "guide": null,
+  "require_prefix": "pico8",
+  "install_doc": ["require \"lib.compat\"", "require \"pico8\""],
+  "packed_layout": {
+    "core": "pico8/core.lua",
+    "init": "pico8/init.lua",
+    "domains": "pico8/domains/",
+    "compat": "lib/compat.lua",
+    "manifest": "pico8/manifest.json"
+  }
+}
