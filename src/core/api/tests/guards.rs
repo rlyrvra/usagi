@@ -219,23 +219,34 @@ fn wrap_tags_cover_required_args_only_trailing_option_passes() {
     let lua = Lua::new();
     install_wrap_helper(&lua).unwrap();
     let raw = lua
-        .create_function(|_, (a, b, c, opts): (LuaString, f32, f32, Option<LuaTable>)| {
-            Ok(format!(
-                "{}|{}|{}|{}",
-                a.to_string_lossy(),
-                b,
-                c,
-                opts.is_none()
-            ))
-        })
+        .create_function(
+            |_, (a, b, c, opts): (LuaString, f32, f32, Option<LuaTable>)| {
+                Ok(format!(
+                    "{}|{}|{}|{}",
+                    a.to_string_lossy(),
+                    b,
+                    c,
+                    opts.is_none()
+                ))
+            },
+        )
         .unwrap();
-    let wrapped = wrap(&lua, raw, "test.target_new", &["string", "number", "number"]).unwrap();
+    let wrapped = wrap(
+        &lua,
+        raw,
+        "test.target_new",
+        &["string", "number", "number"],
+    )
+    .unwrap();
     lua.globals().set("tnew", wrapped).unwrap();
     let got: String = lua
         .load("return tnew('minimap', 64, 64)")
         .eval()
         .expect("the 3-arg form against a 3-tag/4-tuple wrap must pass");
-    assert!(got.contains("minimap") && got.contains("true"), "got: {got}");
+    assert!(
+        got.contains("minimap") && got.contains("true"),
+        "got: {got}"
+    );
     // The 4-arg form still validates its typed prefix.
     let got: String = lua
         .load("return tnew('soft', 64, 64, { filter = 'linear' })")

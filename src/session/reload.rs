@@ -46,6 +46,10 @@ use super::helpers::load_palette_from_vfs;
 use crate::core::assets::{clear_user_modules, compile_scripts, load_script};
 #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use crate::core::vfs::{for_each_data_file, for_each_lua_file};
+// The mtimes type lives in the desktop-only snapshot struct; on the
+// bundle-backed targets nothing else names SystemTime and the bare import
+// would warn.
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 use std::time::SystemTime;
 
 /// The reload-relevant mtimes as of the last applied reload (v2.2). See the

@@ -773,3 +773,58 @@ Manual:
       second pipeline.
 - [ ] Entities spawned with a settings z draw in z order (the shim's
       roster sorts at update); zero-z ports pay nothing.
+
+## The 3.0.0 CI + shapes + heap round (patches 117-120)
+
+The device round after the Windows full-example sweep: the CI matrix
+died on one missing cfg stub, the fmt gate re-swept under rustfmt
+1.101, the usagi_shapes wave 1 landed, the camera view got its culling
+helper, and the boot heap got audited and halved.
+
+| # | Commit | What |
+| --- | --- | --- |
+| 117 | fix: the CI matrix compiles again | resolve_pool's mobile/gles stub (the 10x E0425), the 2 unused imports cfg'd, the dead-code consts gated, the rustfmt 1.101 sweep |
+| 118 | feat: the usagi_shapes first wave | 8 fills + glow/ribbon/bolt + burst/shockwave/slash/popup + trail, the fx store, the render seam, 13 tests |
+| 119 | feat: camera.view() | the culling helper, meta/camera v1.1 (the flush contract), the example's culling + jump rows |
+| 120 | perf: the boot heap | evolved lazy proxy (-26%), the boot GC pass, USAGI_HEAP_TRACE |
+
+Manual:
+
+- [ ] CI matrix green on all four runners (windows/macos/emscripten/ubuntu):
+      fmt, clippy -D warnings both flavors, tests, `--features gles`.
+- [ ] android.yml green: three ABI cross-builds + NEEDED audits + the APK job.
+- [ ] `USAGI_CAMERA_SMOKE=1` (systems/camera): translation, zoom, jump
+      (no one-frame lag), culling counts — all PASS.
+- [ ] `USAGI_SHAPES_SMOKE=1` (usagi_shapes): sheet slots + fire band PASS.
+- [ ] `USAGI_HEAP_TRACE=1` prints the per-stage boot heap (the next audit's tool).
+
+### The boot heap budget (section 6b)
+
+`USAGI_HEAP_TRACE=1` attributions (bunnymark, lua55 debug, 320x180):
+
+| Stage | Before | After |
+| --- | --- | --- |
+| runtime modules (16) | ~700 KB | ~200 KB |
+| evolved.lua | ~650 KB | 0 (lazy proxy, first-touch eval) |
+| binding surface (wrap validators + closures) | ~1.2 MB | ~1.2 MB (documented trade-off) |
+| game _init (bunnymark) | ~75 KB | ~75 KB |
+| **startup snapshot (lua-heap-after-init)** | **1993 KB** | **1477 KB** |
+
+Official 2.3.1 baseline: 267 KB — the delta is the fork's feature
+surface. The remaining ~1.2 MB is the binding validators: compiling
+shared chunks would shave part of it but slow every Lua→Rust call on
+the hot path (the bunnymark stress design keeps per-call cost king) —
+the deliberate trade-off. The trace tool re-runs the audit any time:
+
+```
+USAGI_HEAP_TRACE=1 ./usagi run examples/perf/bunnymark.lua
+```
+
+### Sign-off log additions
+
+| Row | Patch | Rig | Result |
+| --- | --- | --- | --- |
+| CI matrix compile (gles + mobile cfg) | 117 | z.ai agent (headless) | check clean gles/lua55/luajit, clippy -D warnings both flavors, 880/879 tests |
+| usagi_shapes wave 1 | 118 | z.ai agent (headless) | USAGI_SHAPES_SMOKE PASS (sheet slots + fire band 0→143) |
+| Camera view + culling + jump rows | 119 | z.ai agent (headless) | USAGI_CAMERA_SMOKE 4/4 PASS |
+| Boot heap audit + lazy evolved | 120 | z.ai agent (headless) | 1993→1477 KB, evolved headless tests green through the proxy |

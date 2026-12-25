@@ -14,6 +14,10 @@ mod bundle_backed;
 mod fs_backed;
 mod safe_path;
 mod walk;
+// The re-export only has a consumer on the desktop targets (session/reload's
+// watcher); the bundle-backed targets import the walkers through super::walk
+// directly, so the un-gated re-export warns there.
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
 pub(crate) use walk::{for_each_data_file, for_each_lua_file};
 
 pub use bundle::Bundle;

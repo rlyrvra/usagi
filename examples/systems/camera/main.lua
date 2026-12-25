@@ -3,18 +3,23 @@
 -- The camera subsystem (P2.1): one integer world-to-screen offset applied
 -- by the engine as a single modelview translation, so every draw call moves
 -- together. Follow (deadzone + lerp), world bounds, the screen/world
--- conversions for mouse picking, and HUD that stays in screen space.
+-- conversions for mouse picking, HUD that stays in screen space, the 3.0
+-- zoom, and the camera.view() culling pattern.
 --   Arrows / d-pad -> drive the player; the camera follows (deadzone+lerp)
 --   BTN1 / 1 -> toggle the deadzone box visualization (20x14)
 --   BTN2 / 2 -> cycle follow mode: lerp -> tight -> manual camera.set
 --   BTN3 / 3 -> print screen_to_world under the mouse (the picking pattern)
 --   4 / 6    -> zoom out / in (the view scales; the follow covers
 --               GAME_W / zoom world pixels, bounds still clamp)
+--   BTN4 / 5 -> toggle view culling: only landmarks inside camera.view()
+--               queue a draw; the HUD shows drawn/skipped per frame
 --   Z (BTN5) -> USAGI_CAMERA_SMOKE=1 probe: shift the camera 40px and
 --               verify world content moved (gfx.get_px), HUD did not
 --
 -- Smoke: USAGI_CAMERA_SMOKE=1 runs frames, probes via gfx.get_px, exits
--- nonzero on failure.
+-- nonzero on failure. The pan rows double as the flicker regression: world
+-- content must render at the NEW offset on the very first frame after a
+-- camera.set (the drop-flush contract), never the old one.
 
 function _init()
   State = State or {}
@@ -36,6 +41,16 @@ end
 
 local WORLD_W, WORLD_H = 480, 300
 
+-- Landmarks for the culling demo: a fixed 6x4 grid with stable world
+-- boxes, so drawn/skipped counts read directly off the HUD.
+local LANDMARKS = {}
+for gy = 0, 3 do
+  for gx = 0, 5 do
+    local lx, ly = 30 + gx * 80, 30 + gy * 80
+    table.insert(LANDMARKS, { x = lx, y = ly })
+  end
+end
+
 local function draw_world()
   -- World-space furniture at world coords; the camera does the translating.
   for i = 0, 6 do
@@ -48,6 +63,26 @@ local function draw_world()
   gfx.rect_fill(420, 60, 8, 8, gfx.COLOR_ORANGE)
   gfx.rect_fill(240, 240, 8, 8, gfx.COLOR_GREEN)
   gfx.text("world " .. WORLD_W .. "x" .. WORLD_H, 8, 8, gfx.COLOR_WHITE)
+end
+
+-- The culling pattern (key 5): one camera.view() read per frame, then a
+-- box test per entity. Only the survivors reach gfx.*; the HUD prints the
+-- per-frame drawn/skipped split so the saving is visible, not vibes.
+local cull_counts = { drawn = 0, skipped = 0 }
+
+local function draw_landmarks_culled()
+  local vx, vy, vw, vh = camera.view()
+  cull_counts.drawn = 0
+  cull_counts.skipped = 0
+  for _, m in ipairs(LANDMARKS) do
+    -- Box test with an 8px landmark: inside if it overlaps the view rect.
+    if m.x + 8 >= vx and m.x <= vx + vw and m.y + 8 >= vy and m.y <= vy + vh then
+      gfx.rect_fill(m.x, m.y, 8, 8, gfx.COLOR_YELLOW)
+      cull_counts.drawn = cull_counts.drawn + 1
+    else
+      cull_counts.skipped = cull_counts.skipped + 1
+    end
+  end
 end
 
 function _update(dt)
@@ -80,6 +115,10 @@ function _update(dt)
     local mx, my = input.mouse()
     local wx, wy = camera.screen_to_world(mx, my)
     log("mouse " .. mx .. "," .. my .. " = world " .. math.floor(wx) .. "," .. math.floor(wy))
+  end
+  if input.key_pressed(input.KEY_5) or input.pressed(input.BTN4) then
+    State.cull = not State.cull
+    log("culling " .. (State.cull and "on (view() box test)" or "off"))
   end
   if input.key_pressed(input.KEY_4) or input.key_pressed(input.KEY_6) then
     -- 4 zooms out (more world), 6 zooms in (less world).
@@ -144,6 +183,46 @@ function _update(dt)
         log("FAIL: zoom probe got " .. tostring(slot))
         error("USAGI_CAMERA_SMOKE: zoom did not scale the view")
       end
+    elseif State.smoke_frame == 26 then
+      -- The flicker row (the drop-flush contract): a long camera jump, then
+      -- the very next frame's snapshot must already show the world at the
+      -- NEW offset. The yellow ring sits on the player at world (240,150);
+      -- after the jump to (100,30) it renders at screen (140,120) - the
+      -- ring's top pixel sits at (140,110). A stale one-frame-late frame
+      -- would still show the pre-jump view (the ring at (140,120) from
+      -- offset (0,0) - different pixels).
+      camera.follow(nil)
+      camera.set(100, 30)
+    elseif State.smoke_frame == 28 then
+      gfx.get_px(0, 0) -- re-prime the readback TTL after the jump frame
+    elseif State.smoke_frame == 30 then
+      local ring = false
+      for yy = 106, 114 do
+        for xx = 136, 144 do
+          local _, _, _, sl = gfx.get_px(xx, yy)
+          if sl == gfx.COLOR_YELLOW then ring = true end
+        end
+      end
+      if ring then
+        log("PASS: the jump frame renders at the new offset (no one-frame lag)")
+      else
+        log("FAIL: the ring is not at the jumped view")
+        error("USAGI_CAMERA_SMOKE: camera jump lagged a frame (flicker regression)")
+      end
+    elseif State.smoke_frame == 34 then
+      -- The culling row: cull on, the grid keeps 24 landmarks, the view
+      -- (320x180 at zoom 1 at offset 100,30) overlaps 8 of them.
+      State.cull = true
+    elseif State.smoke_frame == 36 then
+      if cull_counts.skipped > 0 and cull_counts.drawn > 0
+        and cull_counts.drawn + cull_counts.skipped == #LANDMARKS then
+        log("PASS: culling drew " .. cull_counts.drawn .. ", skipped " .. cull_counts.skipped)
+      else
+        log("FAIL: drawn=" .. tostring(cull_counts.drawn) .. " skipped=" .. tostring(cull_counts.skipped))
+        error("USAGI_CAMERA_SMOKE: culling counts do not add up")
+      end
+      State.cull = false
+      log("smoke done")
     end
   end
 end
@@ -151,6 +230,9 @@ end
 function _draw()
   gfx.clear(gfx.COLOR_BLACK)
   draw_world()
+  if State.cull then
+    draw_landmarks_culled()
+  end
 
   -- World-anchored marker (moves with the camera): a ring on the player.
   gfx.circ(State.px, State.py, 10, gfx.COLOR_YELLOW)
@@ -158,8 +240,12 @@ function _draw()
   -- HUD in screen space: these never move with the camera.
   gfx.text("player " .. math.floor(State.px) .. "," .. math.floor(State.py)
     .. "  cam " .. camera.x .. "," .. camera.y, 4, 4, gfx.COLOR_WHITE)
-  gfx.text("1: dz box  2: follow mode  3: pick  4/6: zoom ("
-    .. string.format("%.2f", camera.zoom) .. ")  Z: smoke", 4, 14, gfx.COLOR_WHITE)
+  gfx.text("1: dz  2: mode  3: pick  4/6: zoom ("
+    .. string.format("%.2f", camera.zoom) .. ")  5: cull  Z: smoke", 4, 14, gfx.COLOR_WHITE)
+  if State.cull then
+    gfx.text("culled: " .. cull_counts.drawn .. " drawn, "
+      .. cull_counts.skipped .. " skipped", 4, 24, gfx.COLOR_ORANGE)
+  end
   if State.show_dz then
     gfx.rect(160 - 20, 90 - 15, 40, 30, gfx.COLOR_PINK)
     gfx.rect(160 - 1, 90 - 1, 3, 3, gfx.COLOR_WHITE)

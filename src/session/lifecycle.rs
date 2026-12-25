@@ -131,6 +131,7 @@ fn install_game_apis(
     screen_px_used: &Rc<std::cell::Cell<bool>>,
     last_clear: &Rc<std::cell::Cell<i32>>,
     clock: &Rc<std::cell::Cell<f64>>,
+    fx: &Rc<std::cell::RefCell<crate::core::api::gfx::fx::FxStore>>,
     thread: &RaylibThread,
 ) -> crate::Result<()> {
     use crate::core::api;
@@ -156,6 +157,7 @@ fn install_game_apis(
         res: (config.resolution.w, config.resolution.h),
         targets,
         sprite_shaders,
+        fx,
     };
     api::gfx::register(lua, gfx_tbl, &gfx_ctx)?;
     api::usagi::register_fullscreen_api(lua, fullscreen_state)?;
@@ -191,6 +193,12 @@ impl Session {
         // entry chunk runs (top-level registration re-runs on every save).
         let menu_items = crate::features::menu_items::new_store();
         install_core_apis(&lua, dev, &vfs, &menu_items)?;
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after core apis: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
+        }
 
         // Read the text sources once; they feed both the pre-script seed and
         // the authoritative resolve below.
@@ -449,6 +457,11 @@ impl Session {
         // The engine clock: created here so the gfx registrations below share
         // the same Rc the session will own (see GfxCtx::clock).
         let elapsed = Rc::new(std::cell::Cell::new(0.0_f64));
+        // The usagi_shapes effect store: seeded from the same clock, owned
+        // by the session, rendered inside the frame's draw scope (frame.rs).
+        let fx = Rc::new(std::cell::RefCell::new(
+            crate::core::api::gfx::fx::FxStore::new(Rc::clone(&elapsed)),
+        ));
 
         let usagi_tbl: LuaTable = lua.globals().get("usagi")?;
         let gfx_tbl: LuaTable = lua.globals().get("gfx")?;
@@ -477,11 +490,30 @@ impl Session {
             &screen_px_used,
             &last_clear_rc,
             &elapsed,
+            &fx,
             &thread,
         )?;
 
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after game apis: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
+        }
+
         if let Ok(init) = lua.globals().get::<LuaFunction>("_init") {
             record_err(&mut last_error, "_init", init.call::<()>(()));
+        }
+        // One full collect at the boot boundary: the eval pass leaves
+        // one-time chunk closures and scratch tables in the nursery; a
+        // single collect (~1ms, once) drops the startup heap reading to
+        // the true steady-state baseline the snapshot reports.
+        let _ = lua.gc_collect();
+        if std::env::var_os("USAGI_HEAP_TRACE").is_some() {
+            crate::msg::dbg!(
+                "[heap-trace] after _init: {kb} KB",
+                kb = lua.used_memory() / 1024
+            );
         }
         let update: Option<LuaFunction> = lua.globals().get("_update").ok();
         let draw: Option<LuaFunction> = lua.globals().get("_draw").ok();
@@ -553,6 +585,7 @@ impl Session {
             display_logged: false,
             config,
             elapsed,
+            fx,
             effects,
             buses,
             last_clear: last_clear_rc,
@@ -625,6 +658,7 @@ impl Session {
             &self.screen_px_used,
             &self.last_clear,
             &self.elapsed,
+            &self.fx,
             &self.thread,
         )
     }

@@ -32,6 +32,34 @@ Features:
   `data/level_test.json`. Library research (hand-rolled immediate UI vs
   Slab vs Tiled vs Rust GUIs) and the E2.1-E2.7 roadmap live in 0108. The
   model contract is headless-tested on both flavors.
+- usagi_shapes wave 1 (docs/usagi_shapes.md): the fork's shape surface -
+  the star already has a name. Eight fills (`rect_rot_fill`,
+  `elli_rot_fill`, `taper_fill`, `star_fill`, `chord_fill`, `arrow`,
+  `spline_ex`, `spline_fill`) built on the one-mesh winding-normalized
+  core, plus the three effect kinds: Draw (`glow`, `ribbon`, `bolt`),
+  Fire (`burst`, `shockwave`, `slash`, `popup` - the engine plays them
+  out and removes them, cap 256, no Lua tick) and Follow (`trail` - the
+  newest 32 points over a 0.35s window, dissolving when calls stop).
+  Engine-owned time/randomness/memory; renders on top of the game's own
+  drawing with the camera live. Demo: examples/usagi_shapes (smoke:
+  USAGI_SHAPES_SMOKE=1).
+- camera.view() (3.0): the visible world rect (x, y, w, h) at the
+  current offset AND zoom - the culling pattern helper. The engine
+  culls nothing for you by design (a draw outside the view is a cheap
+  clipped batch entry); scenes with thousands of entities gate their
+  own queue. Documented in meta/camera.lua v1.1 with the anti-flicker
+  flush contract, analyzed in docs/0111-camera-view.md. The camera
+  example demos it (key 5/BTN4) with a live drawn/skipped counter, and
+  its smoke gained the jump row (the flicker regression: a camera jump
+  renders at the new offset on the very next frame) and the culling row.
+- Boot heap (3.0): the startup snapshot's lua-heap-after-init dropped
+  1993 -> 1477 KB on the bunnymark baseline. evolved.lua now loads
+  lazily (a proxy global that evals the real module on first field
+  access and redirects itself - games that never touch the ECS never
+  pay its ~650 KB eval), one full GC pass pins the boot-boundary
+  baseline, and USAGI_HEAP_TRACE=1 prints the per-stage attribution
+  (docs/0104 section 6b records the budget and the binding-surface
+  trade-off).
 - Camera zoom (3.0): `camera.set_zoom(z)` plus the `camera.zoom` mirror -
   the view scale rides the RT modelview as `S(zoom) * T(-offset)` (screen =
   (world - offset) * zoom; the zoom pivots at the camera position). zoom != 1

@@ -285,6 +285,17 @@ function camera.world_to_screen(wx, wy)
   return (wx - camera.x) * camera.zoom, (wy - camera.y) * camera.zoom
 end
 
+--- The visible world rect: (x, y, w, h) in world pixels at the current
+--- offset and zoom. The culling pattern reads this once per frame and
+--- skips every draw whose box falls outside it - the engine still culls
+--- nothing for you (a draw outside the view is a cheap clipped batch
+--- entry, not free), so a scene with thousands of entities should gate
+--- its own queue. The camera example demos the pattern (key 5 / BTN4).
+function camera.view()
+  local gw, gh = view_size()
+  return camera.x, camera.y, gw, gh
+end
+
 --- Internal: the seam tick entry (follow math). Registered below.
 function camera.tick(dt)
   if type(dt) ~= "number" then

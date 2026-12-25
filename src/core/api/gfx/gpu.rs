@@ -1187,7 +1187,8 @@ fn write_ssbo(_id: u32, _bytes: &[u8], _offset: u32, _len: u32) -> LuaResult<()>
 // never corrupt a draw. Eight slots keep even a bullet-hell frame's
 // per-family flush count away from any stall, and the slots grow lazily
 // to the largest draw seen so games with small batches never pay for
-// the full-size storage.
+// the full-size storage. Compute-only: the const only feeds staging_take.
+#[cfg(has_compute)]
 const STAGING_SLOTS: usize = 8;
 
 #[cfg(has_compute)]

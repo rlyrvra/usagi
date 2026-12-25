@@ -225,7 +225,10 @@ fn expand_spec_burst() {
         .map(|r| (r[5] as f64).atan2(r[4] as f64))
         .collect();
     angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert!((angles[0] - -std::f64::consts::FRAC_PI_2).abs() < 0.01, "angles {angles:?}");
+    assert!(
+        (angles[0] - -std::f64::consts::FRAC_PI_2).abs() < 0.01,
+        "angles {angles:?}"
+    );
     assert!((angles[4] - std::f64::consts::FRAC_PI_2).abs() < 0.01);
     // Speeds land in the requested range.
     for r in &out {
@@ -267,7 +270,10 @@ fn expand_spec_guards() {
     let bad_life = lua.create_table().unwrap();
     bad_life.raw_set("life", range_tbl(&lua, 0.9, 0.1)).unwrap();
     let err = expand_spec("gfx.gpu_part_spawn", &bad_life, 16, &mut out).unwrap_err();
-    assert!(err.contains("'life'") && err.contains("min <= max"), "got: {err}");
+    assert!(
+        err.contains("'life'") && err.contains("min <= max"),
+        "got: {err}"
+    );
 
     let bad_speed = lua.create_table().unwrap();
     bad_speed.raw_set("speed", "fast").unwrap();
@@ -308,18 +314,8 @@ fn parse_range_shapes() {
     let lua = Lua::new();
     let scalar = parse_range("t", "speed", LuaValue::Number(30.0)).unwrap();
     assert_eq!(scalar, (30.0, 30.0));
-    let ranged = parse_range(
-        "t",
-        "speed",
-        LuaValue::Table(range_tbl(&lua, 10.0, 40.0)),
-    )
-    .unwrap();
+    let ranged = parse_range("t", "speed", LuaValue::Table(range_tbl(&lua, 10.0, 40.0))).unwrap();
     assert_eq!(ranged, (10.0, 40.0));
-    let err = parse_range(
-        "t",
-        "speed",
-        LuaValue::Table(range_tbl(&lua, 40.0, 10.0)),
-    )
-    .unwrap_err();
+    let err = parse_range("t", "speed", LuaValue::Table(range_tbl(&lua, 40.0, 10.0))).unwrap_err();
     assert!(err.contains("min <= max"), "got: {err}");
 }

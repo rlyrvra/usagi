@@ -162,9 +162,8 @@ pub(crate) fn register_targets(
     // frame, so games need a cheap readiness probe before target_begin
     // (the render_target example's first _draw died on the deferral).
     let has_targets = Rc::clone(targets);
-    let has_fn = lua.create_function(move |_, name: String| {
-        Ok(has_targets.borrow().get(&name).is_some())
-    })?;
+    let has_fn =
+        lua.create_function(move |_, name: String| Ok(has_targets.borrow().get(&name).is_some()))?;
     gfx_tbl.set(
         "target_exists",
         wrap(lua, has_fn, "gfx.target_exists", &["string"])?,
