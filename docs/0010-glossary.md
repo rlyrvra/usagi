@@ -62,6 +62,21 @@ commit that introduces it.
 | dev/release build | `usagi dev` (watcher, recorder, captures, reload) vs `usagi run` / exports (dev machinery compiled out). |
 | game_id | The reverse-DNS persistence namespace resolved from config or the project path; keys saves, settings, keymaps. |
 
+## Shims
+
+| Term | Meaning |
+| --- | --- |
+| shim | A Lua package that hosts one API surface on top of another runtime. Registry + workflow: `0113-shim-maintenance.md`. |
+| outbound shim | Usagi's API re-hosted on a foreign runtime so a Usagi project runs outside the engine (the love2d shim). |
+| inbound shim | A foreign engine's API hosted on the usagi surface so that engine's muscle memory carries over (pico8, impactjs). |
+| shim package | The packed tree a user project receives: core + used domain modules + manifest (+ compat and guide for outbound targets). |
+| core (orchestrator) | The always-packed shim module that owns config, frame state, the domain hook contract, and the target's callback wiring. |
+| domain module | One shim file = one API table (`domains/gfx.lua` provides `gfx`); the unit the packer includes or leaves out. |
+| packing scan | The comment/string-aware, deliberately-imprecise pass that finds which shim functions a project calls; drives tree-shaken packing. |
+| shim manifest | `usagi_shim/manifest.json`: versions, domain list, per-file hashes; the re-run update contract reads it. |
+| SHIM-SEMVER | The per-shim version protocol (MAJOR = surface/layout break, MINOR = new surface or stub→real, PATCH = fixes); independent of the engine version. |
+| graduation | Moving a game from Usagi onto a mature host runtime with its codebase intact; today's pathway is Love2D via the loveify shim. |
+
 ## Process
 
 | Term | Meaning |
