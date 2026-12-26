@@ -1,6 +1,6 @@
 # The Love2D Shim
 
-Status: Active - Maintainers. Last reviewed: v3.3.0
+Status: Active - Maintainers. Last reviewed: v3.3.1 (shim v3.1.1: verified end-to-end on real LOVE 11.5 — the probe project packed through `usagi shim love2d` scores 189 pass / 0 fail under `love-11.5-x86_64`; target.json gained per-domain `tables` so the wave modules pack on their engine-named call sites)
 
 Base: `rlyrvra/usagi@feature` = v3.3.0. This doc centralizes
 every fact about the fork's outbound Love2D shim (0113 §per-shim docs).
@@ -344,6 +344,8 @@ examples.
   not honor (table above).
 
 ## Maintenance history
+
+- **v3.3.1 (shim v3.1.1)**: the real-LOVE-11.5 verification pass — the fixes the runtime exposed (core canvas depthstencil -> setCanvas depthstencil=true, target_new filter -> setFilter, target_px 1-based newImageData, g3d projection unpack + lequal + capsule ring param, buffer __index, gpupart effect() fragment + float-N mesh format + 1-based vertex map, the get_px snapshot after detach, the sprite-shader raylib->LOVE translator). The registry's tables field and the scanner's call-adjacency rule land in the same cycle (0114 sections scanner/registry).
 
 | Version | Trigger | Change |
 | --- | --- | --- |

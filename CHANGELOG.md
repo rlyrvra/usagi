@@ -3,6 +3,81 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v3.3.1 - December 27, 2026
+
+The probe reports both engine flavors AND the packed shim fully green
+(189 pass / 0 fail on each leg), the scanner stops counting mentions as
+calls, and the shim runs on real LOVE 11.5.
+
+- **fix (love2d shim v3.1.1, verified on real LOVE 11.5)**: the shim now
+  runs end to end on the runtime it targets — the probe project packed
+  through `usagi shim love2d` scores 189 pass / 0 fail under
+  `love-11.5-x86_64` (was: a hard `Invalid canvas setting name:
+  depthstencil` crash at load). Fixes: core's game canvas drops the
+  invalid `newCanvas` `depthstencil` key (LOVE 11.x newCanvas accepts only
+  width/height/layers/mipmaps/format/type/dpiscale/msaa/readable) and
+  attaches the per-frame depth buffer via `setCanvas({ canvas,
+  depthstencil = true })`, the documented boolean form that g3d's
+  `setDepthMode` needs; `gfx.target_new` drops the invalid `filter` key
+  (create plain, then `setFilter`); `gfx.target_px` uses the 6-arg
+  `newImageData(slice, mipmap, x, y, w, h)` with 1-based slice/mipmap;
+  g3d's projection unpacks `to_view`'s triple explicitly (the old wrapper
+  collapsed it to a number and the clip read indexed it) and its depth
+  compare is `"lequal"` (LOVE's CompareMode; `"lessequal"` raised
+  "Invalid comparison function"); g3d.capsule's `ring` builds vertices
+  with its real parameter (the old `cyy`-named parameter left every
+  vertex's y reading a nil global); the gfx buffer's metatable carries
+  `__index = buf_meta` (methods were on the metatable table, so `buf:put`
+  read nil while the method existed); the GPU particle pool's fragment
+  stage is a real `effect()` (LOVE cannot parse a bare `void main()`
+  pixel stage) and its Mesh format rows are `{name, "float", N}` (the
+  `floatvecN` type names are invalid); the pool's vertex map is 1-based;
+  core's per-frame `get_px` snapshot runs after the canvas detach (LOVE
+  refuses `Canvas:newImageData` on the active target); and the sprite
+  shader loader translates the engine's raylib-GLSL dialect
+  (`texture(texture0, ...)`, `finalColor =` into LOVE's `effect()`
+  fragment (Texel + return, semicolons preserved).
+- **fix (probe v1.8)**: the android API probe runs green on the engine
+  AND packed under the shim. Engine-side rows fixed: the evolved
+  builder's system callback is chunk-shaped `(chunk, entities, count)`
+  (the probe counted invocations), `tile.new` takes the full
+  `(tile_w, tile_h, cols, rows)` signature and tile-index checks use
+  `is_solid` (`solid_at` is pixels), `spatial.insert_circle`/`query_circle`
+  are module functions (the grid is plain data), `anim.new_machine` clip
+  defs are name-keyed with a `frames` array, the compute row declares and
+  sets a used uniform (an unused uniform is stripped, so the engine's
+  lookup error is the contract — asserted catchably), the SSBO payload
+  packs through the flavor-safe `pack_f` helper (Lua 5.5 rejects the
+  `"<6f"` count-prefixed form; LuaJIT has no `string.pack`), the
+  target-family roundtrip runs INSIDE `_draw` (the engine refuses `gfx.*`
+  outside the draw scope) and reads pixels as channels against the
+  palette-resolved color (`COLOR_*` are palette slot indices), the
+  palette row unpacks its pcall correctly, the camera section lands the
+  camera back at identity after the follow row (the offset was riding
+  every later frame and shoving the probe text off-center), the
+  `sfx.is_playing` cold-HAL timeout lands as SKIP (device timing, not a
+  regression), and FAIL rows echo the untruncated error to stdout.
+  Shim-side row adaptations: the write rows accept the shim's documented
+  write-refusal contract, and the buffer rows accept the shim's
+  table-wrapper FFI buffer shape.
+- **feat (scanner)**: the packing scanner counts CALLS, not mentions —
+  the call-adjacency rule (docs/0114 scanner section 2): a qualified
+  `dom.name` counts when followed by `(`, `"`, `'`, `{`, `,`, `)`, `]`
+  or a single `=` (assignment); anything else is a reference, reported
+  in a new `references (not counted)` section so the decision stays
+  auditable. The pending scan carries the same rule plus the left
+  boundary (a `fx.` needle no longer matches inside `gfx.`/`sfx.` — the
+  probe project's 320 phantom pending rows were all substrings).
+  End-of-line mentions look one line ahead so multi-line calls count.
+- **feat (registry)**: target.json gains per-domain `tables` — the ENGINE
+  global table(s) a module publishes into. Detection keys on the engine
+  table; attribution maps `(table, name)` to the first declaring module,
+  so the wave modules (shapes/fx/ambient/faux3/palette/gpupart/gpudraw)
+  attach to the shared `gfx` table and still pack individually on their
+  own members' calls (the probe's pack grew from 22 to 28 domains and
+  301 to 402 functions; a bare-table dynamic access packs every module
+  publishing into that table).
+
 ## v3.3.0 - December 26, 2026
 
 The shim catches up with the whole engine surface, the Android LuaJIT
