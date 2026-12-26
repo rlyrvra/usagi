@@ -75,6 +75,10 @@ const DOMAINS: &[(&str, &str)] = &[
         include_str!("../../../examples/shims/loveify/domains/g3d.lua"),
     ),
     (
+        "evolved",
+        include_str!("../../../examples/shims/loveify/domains/evolved.lua"),
+    ),
+    (
         "input",
         include_str!("../../../examples/shims/loveify/domains/input.lua"),
     ),
@@ -249,6 +253,8 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
         "    -- compile error when a context refuses it.",
     ),
     ("gfx", "    particles = true,"),
+    ("gfx", "function gfx.target_exists(name)"),
+    ("gfx", "  return target_registry[name] ~= nil"),
 ];
 
 /// The Lua that serves canonical package files to the core's domain loader.
@@ -786,6 +792,11 @@ want("anim", "tick")
 want("physics", "tick")
 -- the util.ease table the tween port bootstraps (engine tween depends on it)
 want("util", "ease", "table")
+-- the evolved ECS global (the verbatim vendored port)
+for _, name in ipairs({
+  "id", "spawn", "set", "get", "has", "remove", "clear", "each", "clone",
+  "destroy", "alive", "builder", "execute", "process",
+}) do want("evolved", name) end
 -- the real GPU particle pool (gpupart module)
 for _, name in ipairs({
   "gpu_part_init", "gpu_part_spawn", "gpu_part_count", "gpu_part_clear",

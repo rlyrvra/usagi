@@ -838,6 +838,15 @@ function gfx.tri_ex(x1, y1, x2, y2, x3, y3, thickness, c, alpha)
     { { x1, y1 }, { x2, y2 }, { x3, y3 } }, thickness, c, alpha)
 end
 
+-- gfx.tris_ex: the stroked-triangle batch; entries are
+-- {x1, y1, x2, y2, x3, y3, thickness, color, alpha?}.
+function gfx.tris_ex(entries)
+  for i = 1, #entries do
+    local e = entries[i]
+    gfx.tri_ex(e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9])
+  end
+end
+
 -- ===========================================================================
 -- usagi_shapes wave-1 fills (docs/0112, paths.rs)
 -- ===========================================================================

@@ -745,11 +745,138 @@ end
 --      fx_render_seam()
 --    Empty store = zero work: the seam's first line is one is_empty check.
 
+-- ---------------------------------------------------------------------------
+-- Image fx (wave 2): gfx.img_quad / gfx.img_outline / gfx.dissolve.
+-- Port of src/core/api/gfx/draw.rs register_image_fx. All three read the
+-- named image's CPU mirror (the gfx domain's img_data_cache registry) or
+-- its texture; a missing image is the usual silent no-op.
+-- ---------------------------------------------------------------------------
+
+-- Deterministic per-pixel hash in 0..1 (the dissolve keep-mask): the
+-- engine's (u * 73856093) XOR (v * 19349663), low 16 of the >>8 shift, all
+-- 32-bit. Pure integer mix -- no RNG state, so a reload replays the same
+-- dissolve. The xor walks bit-by-bit (no bitwise operators under LuaJIT).
+local function bxor32(a, b)
+  local r, bit = 0, 1
+  for _ = 1, 32 do
+    if (a % 2) ~= (b % 2) then r = r + bit end
+    a = math.floor(a / 2)
+    b = math.floor(b / 2)
+    bit = bit * 2
+    if a == 0 and b == 0 then break end
+  end
+  return r
+end
+
+local function pixel_hash(u, v)
+  local x = bxor32((u * 73856093) % 4294967296, (v * 19349663) % 4294967296)
+  return math.floor(x / 256) % 65536 / 65535.0
+end
+
+-- gfx.img_quad(name, x1, y1, x2, y2, x3, y3, x4, y4, alpha?): the image
+-- bent to four corners (card flips, floors, walls). Corner order
+-- (x1,y1)..(x4,y4) maps to UV (0,0), (1,0), (1,1), (0,1).
+-- shim approx: the engine emits one rlgl textured quad with raylib's
+-- backface-culling reversal; Love draws both windings, so the shoelace
+-- reversal is a no-op here (the quad renders either way, UVs glued the
+-- same).
+function gfx.img_quad(name, x1, y1, x2, y2, x3, y3, x4, y4, a)
+  local img = load_img(name)
+  if not img then return end
+  local verts = {
+    { x1, y1, 0, 0 },
+    { x2, y2, 1, 0 },
+    { x3, y3, 1, 1 },
+    { x4, y4, 0, 1 },
+  }
+  local ok, mesh = pcall(love.graphics.newMesh,
+    { { "VertexPosition", "floatvec2" }, { "VertexTexCoord", "floatvec2" } },
+    verts, "fan", "dynamic")
+  if not ok or not mesh then return end
+  mesh:setTexture(img)
+  local alpha = a or 1.0
+  love.graphics.setColor(1, 1, 1, alpha)
+  love.graphics.draw(mesh)
+  love.graphics.setColor(1, 1, 1, 1)
+  mesh:release()
+end
+
+-- The 8-neighborhood for the outline stamp (diagonals included so the
+-- outline hugs corners without pinching).
+local NEIGHBORS_8 = {
+  { -1, -1 }, { 0, -1 }, { 1, -1 },
+  { -1, 0 },             { 1, 0 },
+  { -1, 1 },  { 0, 1 },  { 1, 1 },
+}
+
+-- gfx.img_outline(name, x, y, c, alpha?): a 1px silhouette hugging the
+-- image. Edge pixels (an opaque pixel with a transparent 8-neighbor) stamp
+-- their slot color into the empty neighbors, then the image draws on top.
+function gfx.img_outline(name, x, y, c, a)
+  local img = load_img(name)
+  local data = img_data_cache and img_data_cache[name]
+  if not img or not data then return end
+  local w, h = data:getDimensions()
+  local sx, sy = snap(x), snap(y)
+  local p = rgb(c)
+  local alpha = a or 1.0
+  love.graphics.setColor(p[1], p[2], p[3], alpha)
+  local at = function(u, v)
+    if u < 0 or v < 0 or u >= w or v >= h then return false end
+    local r, g, b, pa = data:getPixel(u, v)
+    return pa > 0
+  end
+  for v = 0, h - 1 do
+    for u = 0, w - 1 do
+      if at(u, v) then
+        for _, nb in ipairs(NEIGHBORS_8) do
+          if not at(u + nb[1], v + nb[2]) then
+            love.graphics.rectangle("fill", sx + u + nb[1], sy + v + nb[2], 1, 1)
+          end
+        end
+      end
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(img, sx, sy)
+end
+
+-- gfx.dissolve(name, x, y, progress): the image breaking into pixels.
+-- progress 0 = the plain image (one draw), 1 = gone; between, every pixel
+-- whose deterministic hash fell below the progress disappears.
+function gfx.dissolve(name, x, y, progress)
+  local img = load_img(name)
+  local data = img_data_cache and img_data_cache[name]
+  if not img or not data then return end
+  progress = progress or 0
+  if progress < 0 then progress = 0 end
+  if progress > 1 then progress = 1 end
+  local sx, sy = snap(x), snap(y)
+  if progress <= 0 then
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(img, sx, sy)
+    return
+  end
+  if progress >= 1 then return end
+  local w, h = data:getDimensions()
+  love.graphics.setColor(1, 1, 1, 1)
+  for v = 0, h - 1 do
+    for u = 0, w - 1 do
+      if pixel_hash(u, v) >= progress then
+        local r, g, b, a = data:getPixel(u, v)
+        if a > 0 then
+          love.graphics.draw(img, love.graphics.newQuad(u, v, 1, 1,
+            img:getDimensions()), sx + u, sy + v)
+        end
+      end
+    end
+  end
+end
+
 -- Domain registration (docs/0114): install(S) attaches the export and
 -- marks the domain as packed. fx merges into the shared gfx table (the
 -- engine registers these on the same Lua surface), so __domains.fx points
--- at the same table -- core's globals install then also exposes the `fx`
--- alias, making fx.render_seam() resolve to the seam.
+-- at the same table; core's globals install publishes it once as _G.gfx.
 return {
   name = "fx",
   install = function(S)

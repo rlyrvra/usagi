@@ -79,6 +79,10 @@ const LOVE2D_DOMAINS: &[(&str, &str)] = &[
         include_str!("../../examples/shims/loveify/domains/g3d.lua"),
     ),
     (
+        "evolved",
+        include_str!("../../examples/shims/loveify/domains/evolved.lua"),
+    ),
+    (
         "input",
         include_str!("../../examples/shims/loveify/domains/input.lua"),
     ),

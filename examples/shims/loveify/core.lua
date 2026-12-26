@@ -281,7 +281,7 @@ end
 -- The ordered domain list baked into the packed core at pack time. The
 -- packer rewrites exactly this declaration (0114: the ONE generated line);
 -- the canonical default lists every domain so the repo tree itself runs.
-local PACKED_ORDER = { "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d", "input", "usagi", "util", "sfx", "music", "effect", "timer", "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics", "spatial", "draw", "preload", "i18n" }
+local PACKED_ORDER = { "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d", "evolved", "input", "usagi", "util", "sfx", "music", "effect", "timer", "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics", "spatial", "draw", "preload", "i18n" }
 
 -- === registry environment handle + domain loading ===
 

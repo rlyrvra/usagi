@@ -1143,6 +1143,13 @@ function gfx.target_size(name)
   return canvas:getWidth(), canvas:getHeight()
 end
 
+-- gfx.target_exists(name): true when the target is in the registry. The
+-- engine defers creation to the next frame (so the first begin must gate
+-- on this); the shim creates eagerly, so exists answers true right away.
+function gfx.target_exists(name)
+  return target_registry[name] ~= nil
+end
+
 function gfx.target_px(name, x, y)
   local canvas = target_registry[name]
   if not canvas then return nil, nil, nil, nil end

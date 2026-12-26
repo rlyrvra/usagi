@@ -17,6 +17,7 @@
     "gpupart": { "file": "domains/gpupart.lua", "deps": ["gfx"] },
     "gpudraw": { "file": "domains/gpudraw.lua", "deps": ["gfx"] },
     "g3d": { "file": "domains/g3d.lua", "deps": ["gfx"] },
+    "evolved": { "file": "domains/evolved.lua", "deps": [] },
     "input": { "file": "domains/input.lua", "deps": [] },
     "usagi": { "file": "domains/usagi.lua", "deps": [] },
     "util": { "file": "domains/util.lua", "deps": [] },
@@ -38,7 +39,7 @@
     "i18n": { "file": "domains/i18n.lua", "deps": [] }
   },
   "canonical_order": [
-    "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d",
+    "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d", "evolved",
     "input", "usagi", "util", "sfx", "music", "effect", "timer",
     "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics",
     "spatial", "draw", "preload", "i18n"
