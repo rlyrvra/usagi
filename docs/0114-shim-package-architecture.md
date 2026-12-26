@@ -825,6 +825,18 @@ today's walk — `export/`, `meta/`, `.git/`):
    - qualified: `gfx.rect_fill(`, `gfx\.rect_fill%s*[({"]` — the name map
      is a single alternation regex per domain; matches record
      (domain, function).
+   - **call-adjacency (3_3_1)**: a qualified `dom.name` counts as a use
+     only when it sits in a call or argument position — after the name
+     (and horizontal whitespace) comes `(`, `"`, `'`, `{` (call forms),
+     `,`, `)`, `]` (argument and index forms), or a single `=` (assignment
+     target; `==` reads as a comparison and does not count). A mention
+     followed by anything else — an operator, a comparison, end of line —
+     is a **reference**: reported in the pack report (`references (not
+     counted)`) but not counted, so prose mentions and bare reads stop
+     packing whole domains on phantom hits. A mention at end of line looks
+     one line ahead (the first non-blank char of the next line) so a call
+     split across lines still counts. The left boundary applies the same
+     way: a `fx.` needle never matches inside `gfx.`/`sfx.`.
    - suffix families: a match on `gfx.rect` also records nothing extra —
      but the map includes every registry name explicitly (`rect`,
      `rect_fill`, `rect_ex`, `rects`, `rects_fill`, …), so no inference
@@ -847,10 +859,25 @@ today's walk — `export/`, `meta/`, `.git/`):
    registry (0113 §API registry format). A detected name the registry
    does not know means the shim is older than the project's engine — the
    packer reports it as a `pending` row (T1 trigger visible to the user,
-   not a crash).
+   not a crash). The pending scan carries the same left boundary and the
+   same call-adjacency rule — a pending row is an uncovered CALL, not a
+   mention (the 3_3_1 fix: the probe project reported 320 phantom `fx.*`
+   rows, all of them `gfx.`/`sfx.` substrings).
+
+**The registry's `tables` field (3_3_1)**: a domain module publishes into
+one or more ENGINE global tables, declared per domain in target.json
+(`"tables": ["gfx"]`). Detection keys on the engine table — the needle a
+game's call uses — while attribution maps `(table, name)` back to the
+FIRST domain module that declares it, in canonical order. This is what
+lets the wave modules (`shapes`/`fx`/`ambient`/`faux3`/`palette`/
+`gpupart`/`gpudraw`) attach to the shared `gfx` table and still pack
+individually on their own members' call sites; a bare-table dynamic
+access (`pack(gfx)`) packs every module publishing into that table.
+Domains that omit `tables` publish under their own key, as before.
 
 Output: the used-set, plus a per-file/per-line report (the same shape as
-today's warnings so the CLI output stays familiar).
+today's warnings so the CLI output stays familiar), the references list,
+and the pending rows.
 
 ## The packing algorithm
 

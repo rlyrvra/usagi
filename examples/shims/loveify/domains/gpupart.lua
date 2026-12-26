@@ -177,13 +177,15 @@ vec4 position(mat4 clipSpaceFromLocal, vec4 localPosition) {
 ]]
 
 local PART_FS = [[
+#pragma language glsl3
+
 varying vec4 v_color;
 varying vec2 v_uv;
 varying float v_shape;
 varying float v_ring;
 varying float v_size;
 
-void main() {
+vec4 effect(vec4 _color, Image _tex, vec2 _uv, vec2 _sc) {
   if (v_color.a <= 0.0) discard;
   if (v_shape > 0.5 && v_shape < 1.5) {
     // disc: circle-discard on the quad UV
@@ -197,7 +199,7 @@ void main() {
     float inner = 1.0 - 2.0 * v_ring / max(v_size, 1.0);
     if (dist < inner) discard;
   }
-  gl_FragColor = v_color;
+  return v_color;
 }
 ]]
 
@@ -221,16 +223,18 @@ end
 
 -- The mesh vertex format: 4 verts per particle; each carries the spawn
 -- spec. VertexPosition stays a zeroed dummy (the shader computes world
--- coords from the spec attributes).
+-- coords from the spec attributes). LOVE attribute rows are
+-- {name, data_type, components} — the type is "float" (or byte/unorm16)
+-- plus a component count; "floatvecN" is not a valid type name.
 local VERT_FORMAT = {
-  { "VertexPosition", "floatvec2" },
-  { "ap",   "floatvec4" },
-  { "ad",   "floatvec4" },
-  { "ac",   "floatvec4" },
-  { "ash",  "floatvec4" },
-  { "acol", "floatvec4" },
-  { "axf",  "floatvec4" },
-  { "aseed", "float" },
+  { "VertexPosition", "float", 2 },
+  { "ap",   "float", 4 },
+  { "ad",   "float", 4 },
+  { "ac",   "float", 4 },
+  { "ash",  "float", 4 },
+  { "acol", "float", 4 },
+  { "axf",  "float", 4 },
+  { "aseed", "float", 1 },
 }
 
 -- ---------------------------------------------------------------------------
@@ -304,15 +308,17 @@ function gfx.gpu_part_init(cap, opts)
     error("gfx.gpu_part_init: mesh allocation failed (" .. tostring(mesh) .. ")", 2)
   end
   -- The quad vertex map: 2 triangles per particle over its 4 verts.
+  -- LOVE vertex indices are 1-based (the 3_3_1 fix: a 0-based map raises
+  -- "Invalid vertex map value: 0").
   local map = {}
   for i = 0, cap - 1 do
     local b = i * 4
-    map[#map + 1] = b
     map[#map + 1] = b + 1
     map[#map + 1] = b + 2
-    map[#map + 1] = b + 2
     map[#map + 1] = b + 3
-    map[#map + 1] = b
+    map[#map + 1] = b + 3
+    map[#map + 1] = b + 4
+    map[#map + 1] = b + 1
   end
   mesh:setVertexMap(map)
   opts = opts or {}

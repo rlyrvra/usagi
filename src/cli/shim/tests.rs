@@ -255,6 +255,88 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
     ("gfx", "    particles = true,"),
     ("gfx", "function gfx.target_exists(name)"),
     ("gfx", "  return target_registry[name] ~= nil"),
+    // 3_3_1: LOVE 11.x newCanvas accepts only width/height/layers/mipmaps/
+    // format/type/dpiscale/msaa/readable — a 'filter' key raises "Invalid
+    // canvas setting name" (the monolith's v2.18 line predates 11.5's
+    // strict table validation). Create plain, then setFilter on the Canvas.
+    (
+        "gfx",
+        "  -- LOVE 11.x newCanvas accepts only width/height/layers/mipmaps/format/",
+    ),
+    (
+        "gfx",
+        "  -- type/dpiscale/msaa/readable — a 'filter' key raises \"Invalid canvas",
+    ),
+    (
+        "gfx",
+        "  -- setting name\" (the same class of bug core.lua carried for",
+    ),
+    (
+        "gfx",
+        "  -- 'depthstencil'). Create plain, then setFilter on the Canvas.",
+    ),
+    (
+        "gfx",
+        "  local ok, canvas = pcall(love.graphics.newCanvas, w, h, { msaa = 0 })",
+    ),
+    ("gfx", "  pcall(canvas.setFilter, canvas, linear and \"linear\" or \"nearest\")"),
+    // 3_3_1 (continued): the buffer method table needs its own __index
+    // (methods were plain metatable fields, so `buf:put` read nil while
+    // the method existed); target_px's newImageData slice/mipmap are
+    // 1-based on LOVE 11.x; and the sprite-shader loader translates the
+    // engine's raylib-GLSL dialect into LOVE's effect() fragment.
+    ("gfx", "  buf_meta.__index = buf_meta"),
+    (
+        "gfx",
+        "  -- LOVE 11.x Canvas:newImageData is (slice, mipmap, x, y, w, h) with the",
+    ),
+    (
+        "gfx",
+        "  -- slice and mipmap 1-BASED (the 3_3_1 fix: 0-1 became slice -1 and the",
+    ),
+    (
+        "gfx",
+        "  -- rect check read \"Invalid rectangle dimensions\"; the plain rect form is",
+    ),
+    (
+        "gfx",
+        "  -- the 4th-arg onward variant of the same call).",
+    ),
+    ("gfx", "  local data = canvas:newImageData(1, 1, xi, yi, 1, 1)"),
+    ("gfx", "local function love_fragment(code)"),
+    ("gfx", "  local out_lines = {}"),
+        ("gfx", "-- Translate the engine's sprite-shader dialect (raylib GLSL: #version 330,"),
+    ("gfx", "-- fragTexCoord/fragColor ins, texture(texture0, ...), finalColor out) into"),
+    ("gfx", "-- LOVE's effect() fragment form. Heuristic line surgery on the documented"),
+    ("gfx", "-- dialect shape; anything else passes through and reports its compile"),
+    ("gfx", "-- error through the existing pcall path."),
+    ("gfx", "local function love_fragment(code)"),
+    ("gfx", "  local out_lines = {}"),
+    ("gfx", "  for line in code:gsub(\"\\r\\n\", \"\\n\"):gmatch(\"([^\\n]*)\\n?\") do"),
+    ("gfx", "    local t = line:match(\"^%s*(.-)%s*$\") or \"\""),
+    ("gfx", "    if t:find(\"#version\") == 1"),
+    ("gfx", "      or t:find(\"in vec2 fragTexCoord;\") == 1"),
+    ("gfx", "      or t:find(\"in vec4 fragColor;\") == 1"),
+    ("gfx", "      or t:find(\"uniform sampler2D texture0;\") == 1"),
+    ("gfx", "      or t:find(\"out vec4 finalColor;\") == 1 then"),
+    ("gfx", "      -- dropped (LOVE supplies these as effect() parameters)"),
+    ("gfx", "    elseif t:find(\"void main%(%)\") == 1 or t:find(\"void main%(%) {\") == 1 then"),
+    ("gfx", "      out_lines[#out_lines + 1] ="),
+    ("gfx", "        \"vec4 effect(vec4 fragColor, Image texture, vec2 fragTexCoord, vec2 screen_coords) {\""),
+    ("gfx", "    else"),
+    ("gfx", "      out_lines[#out_lines + 1] = line"),
+    ("gfx", "    end"),
+    ("gfx", "  end"),
+    ("gfx", "  local body = table.concat(out_lines, \"\\n\")"),
+    ("gfx", "  -- raylib's sampler call and output variable map onto LOVE's Texel +"),
+    ("gfx", "  -- return (the semicolon is kept — GLSL wants it before the closing"),
+    ("gfx", "  -- brace, and its loss reads as \"unexpected RIGHT_BRACE\")."),
+    ("gfx", "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*\\n\", \"return %1;\\n\")"),
+    ("gfx", "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*$\", \"return %1;\")"),
+    ("gfx", "  body = body:gsub(\"texture%s*%(%s*texture0%s*,\", \"Texel(texture,\")"),
+    ("gfx", "  return body"),
+    ("gfx", "end"),
+    ("gfx", "    local ok2, shader = pcall(love.graphics.newShader, love_fragment(code))"),
 ];
 
 /// The Lua that serves canonical package files to the core's domain loader.
@@ -1120,7 +1202,7 @@ fn builder_packs_only_the_used_domains() {
         serde_json::from_slice(&fs::read(project.join("usagi_shim/manifest.json")).unwrap())
             .unwrap();
     assert_eq!(manifest["shim_target"], serde_json::json!("love2d"));
-    assert_eq!(manifest["shim_version"], serde_json::json!("3.1.0"));
+    assert_eq!(manifest["shim_version"], serde_json::json!("3.1.1"));
     assert_eq!(manifest["compat_version"], serde_json::json!("1.0.0"));
     assert_eq!(
         manifest["domains"],
@@ -1373,6 +1455,87 @@ fn builder_pending_rows_report_registry_unknown_calls() {
             .iter()
             .any(|(d, n, _, _)| d == "gfx" && n == "time_travel"),
         "the pending row is the user-visible T1 trigger"
+    );
+}
+
+// 3_3_1: the pending scan carries the same left boundary as the used scan —
+// a `fx.` needle must not match inside `gfx.`/`sfx.` (the phantom-pending
+// bug reported 320 rows on the probe project, all of them substring hits).
+#[test]
+fn scanner_pending_left_boundary_no_phantom_fx_rows() {
+    let tmp = tempdir_named("shim-pbound-");
+    let project = tmp.path().join("game");
+    make_project(
+        &project,
+        "function _draw()\n  sfx.play('probe')\n  gfx.text('hi', 1, 2)\n  draw.piece(1)\nend\n",
+    );
+    let target = super::resolve_target("love2d").unwrap();
+    let scan = scan_project(&project, &target).unwrap();
+    assert!(
+        scan.pending.iter().all(|(d, _, _, _)| d != "fx"),
+        "no phantom fx.* rows from gfx./sfx. substrings"
+    );
+    assert!(
+        scan.pending
+            .iter()
+            .any(|(d, n, _, _)| d == "draw" && n == "piece"),
+        "real uncovered calls still surface"
+    );
+    assert!(
+        !scan.pending.iter().any(|(d, _, _, _)| d == "sfx")
+            && !scan.pending.iter().any(|(d, _, _, _)| d == "gfx"),
+        "registry-known calls are not pending"
+    );
+}
+
+// 3_3_1: the call-adjacency rule (docs/0114 scanner §2). A qualified
+// `dom.name` counts when it sits in a call/argument position — `(`, `"`,
+// `{`, `,`, `)`, `]`, or a single `=` (assignment). Anything else is a
+// reference: reported, not counted, so prose mentions stop packing domains.
+#[test]
+fn scanner_call_adjacency_counts_uses_not_mentions() {
+    let tmp = tempdir_named("shim-adj-");
+    let project = tmp.path().join("game");
+    make_project(
+        &project,
+        concat!(
+            "local GREEN = gfx.COLOR_GREEN\n",       // trailing mention: reference
+            "function _draw()\n",
+            "  gfx.clear(0)\n",                      // call: use
+            "  gfx.rect(0, 0, 8, 8, GREEN)\n",       // call: use
+            "  if camera.x > 0 then end\n",          // comparison read: reference
+            "  camera.x = 4\n",                      // assignment write: use
+            "  print(gfx.gpu_caps())\n",             // argument read: use
+            "  gfx.rect_fill(\n",                    // call split across lines: use
+            "    0, 0, 8, 8)\n",
+            "end\n",
+        ),
+    );
+    let target = super::resolve_target("love2d").unwrap();
+    let scan = scan_project(&project, &target).unwrap();
+    let gfx_used = scan.used.get("gfx").unwrap();
+    for name in ["clear", "rect", "gpu_caps", "rect_fill"] {
+        assert!(gfx_used.contains(name), "use counts: gfx.{name}");
+    }
+    assert!(
+        scan.used
+            .get("gfx")
+            .is_none_or(|s| !s.contains("COLOR_GREEN")),
+        "a trailing read does not count"
+    );
+    let cam_used = scan.used.get("camera").unwrap();
+    assert!(cam_used.contains("x"), "an assignment write counts");
+    assert!(
+        scan.references
+            .iter()
+            .any(|(d, n, _, _)| d == "gfx" && n == "COLOR_GREEN"),
+        "the skipped mention is reported as a reference"
+    );
+    assert!(
+        scan.references
+            .iter()
+            .any(|(d, n, _, _)| d == "camera" && n == "x"),
+        "the comparison read is reported as a reference"
     );
 }
 

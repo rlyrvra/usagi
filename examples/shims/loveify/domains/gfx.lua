@@ -689,6 +689,7 @@ local ffi_available = ffi ~= nil
 
 if ffi_available then
   local buf_meta = {}
+  buf_meta.__index = buf_meta
 
   function buf_meta.addr(buf)
     -- v2.2.3 parity: the float* cdata itself (never tonumber() — a Lua
@@ -844,6 +845,7 @@ else
   -- pointer to hand out without the FFI, so it returns an opaque handle
   -- (games that ffi.cast it need the FFI branch).
   local buf_meta = {}
+  buf_meta.__index = buf_meta
 
   function buf_meta.addr(buf)
     return buf
@@ -1086,10 +1088,15 @@ function gfx.target_new(name, w, h, opts)
       end
     end
   end
-  local ok, canvas = pcall(love.graphics.newCanvas, w, h, { filter = linear and "linear" or "nearest" })
+  -- LOVE 11.x newCanvas accepts only width/height/layers/mipmaps/format/
+  -- type/dpiscale/msaa/readable — a 'filter' key raises "Invalid canvas
+  -- setting name" (the same class of bug core.lua carried for
+  -- 'depthstencil'). Create plain, then setFilter on the Canvas.
+  local ok, canvas = pcall(love.graphics.newCanvas, w, h, { msaa = 0 })
   if not ok then
     error("gfx.target_new: canvas creation failed: " .. tostring(canvas), 2)
   end
+  pcall(canvas.setFilter, canvas, linear and "linear" or "nearest")
   target_registry[name] = canvas
   return true
 end
@@ -1156,7 +1163,11 @@ function gfx.target_px(name, x, y)
   local w, h = canvas:getWidth(), canvas:getHeight()
   local xi, yi = snap(x), snap(y)
   if xi < 0 or yi < 0 or xi >= w or yi >= h then return nil, nil, nil, nil end
-  local data = canvas:newImageData(xi, yi, 1, 1)
+  -- LOVE 11.x Canvas:newImageData is (slice, mipmap, x, y, w, h) with the
+  -- slice and mipmap 1-BASED (the 3_3_1 fix: 0-1 became slice -1 and the
+  -- rect check read "Invalid rectangle dimensions"; the plain rect form is
+  -- the 4th-arg onward variant of the same call).
+  local data = canvas:newImageData(1, 1, xi, yi, 1, 1)
   local r, g, b, a = data:getPixel(0, 0)
   return math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
     math.floor(b * 255 + 0.5), math.floor(a * 255 + 0.5)
@@ -1176,13 +1187,45 @@ end
 sprite_shader_registry = {}
 sprite_shader_scope = nil
 
+-- Translate the engine's sprite-shader dialect (raylib GLSL: #version 330,
+-- fragTexCoord/fragColor ins, texture(texture0, ...), finalColor out) into
+-- LOVE's effect() fragment form. Heuristic line surgery on the documented
+-- dialect shape; anything else passes through and reports its compile
+-- error through the existing pcall path.
+local function love_fragment(code)
+  local out_lines = {}
+  for line in code:gsub("\r\n", "\n"):gmatch("([^\n]*)\n?") do
+    local t = line:match("^%s*(.-)%s*$") or ""
+    if t:find("#version") == 1
+      or t:find("in vec2 fragTexCoord;") == 1
+      or t:find("in vec4 fragColor;") == 1
+      or t:find("uniform sampler2D texture0;") == 1
+      or t:find("out vec4 finalColor;") == 1 then
+      -- dropped (LOVE supplies these as effect() parameters)
+    elseif t:find("void main%(%)") == 1 or t:find("void main%(%) {") == 1 then
+      out_lines[#out_lines + 1] =
+        "vec4 effect(vec4 fragColor, Image texture, vec2 fragTexCoord, vec2 screen_coords) {"
+    else
+      out_lines[#out_lines + 1] = line
+    end
+  end
+  local body = table.concat(out_lines, "\n")
+  -- raylib's sampler call and output variable map onto LOVE's Texel +
+  -- return (the semicolon is kept — GLSL wants it before the closing
+  -- brace, and its loss reads as "unexpected RIGHT_BRACE").
+  body = body:gsub("finalColor%s*=%s*(.-);%s*\n", "return %1;\n")
+  body = body:gsub("finalColor%s*=%s*(.-);%s*$", "return %1;")
+  body = body:gsub("texture%s*%(%s*texture0%s*,", "Texel(texture,")
+  return body
+end
+
 function load_sprite_shader(name)
   local cached = sprite_shader_registry[name]
   if cached ~= nil then return cached or nil end
   local path = "shaders/" .. name .. ".fs"
   local ok, code = pcall(love.filesystem.read, path)
   if ok and code then
-    local ok2, shader = pcall(love.graphics.newShader, code)
+    local ok2, shader = pcall(love.graphics.newShader, love_fragment(code))
     if ok2 then
       sprite_shader_registry[name] = shader
       return shader

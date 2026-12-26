@@ -1,7 +1,7 @@
 # The Love2D Shim Package
 
 Canonical files packed by `usagi shim love2d` (historical alias:
-`usagi loveify`) — shim v3.0.0, the 0114 package architecture.
+`usagi loveify`) — shim v3.1.1, the 0114 package architecture.
 
 This directory exists for two reasons:
 

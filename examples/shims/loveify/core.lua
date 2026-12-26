@@ -1,4 +1,4 @@
--- usagi shim core (v3.0.0) — the orchestrator body (docs/0114).
+-- usagi shim core (v3.1.1) — the orchestrator body (docs/0114).
 --
 -- Drop-in successor of the v2.18 monolith's fixed half: palette, canvas /
 -- scale state, the custom-font state, the config resolution, the Love
@@ -541,12 +541,14 @@ function love.load()
   -- rectangle("line"), circle("line"). Filled primitives don't anti-alias.
   love.graphics.setLineStyle("rough")
   -- msaa=0 keeps the canvas from getting multi-sampled, which would soften
-  -- pixel-perfect content during the upscale blit. depthstencil=true gives
-  -- the game RT a depth buffer: the engine's LoadRenderTexture always
-  -- allocates one (g3d's "depth rides the stock pipeline" rule), so the
-  -- shim's canvas always carries one too and g3d's setDepthMode works.
-  canvas = love.graphics.newCanvas(usagi.GAME_W, usagi.GAME_H,
-    { msaa = 0, depthstencil = true })
+  -- pixel-perfect content during the upscale blit. LOVE 11.x newCanvas has
+  -- NO depth settings (11.5's accepted keys are width/height/layers/mipmaps/
+  -- format/type/dpiscale/msaa/readable — 'depthstencil' there raises
+  -- "Invalid canvas setting name"); the per-frame depth buffer attaches in
+  -- the setCanvas call below via its depthstencil=true boolean, which LOVE
+  -- serves as a temporary depth+stencil target — the same "depth rides the
+  -- stock pipeline" rule the engine's LoadRenderTexture follows.
+  canvas = love.graphics.newCanvas(usagi.GAME_W, usagi.GAME_H, { msaa = 0 })
   canvas:setFilter("nearest", "nearest")
   -- Love's default font was created before this love.load ran, so it still
   -- has the default linear filter; force nearest so the cached glyph atlas
@@ -687,7 +689,11 @@ function love.update(dt)
 end
 
 function love.draw()
-  love.graphics.setCanvas(canvas)
+  -- depthstencil=true: LOVE attaches a temporary depth+stencil buffer for
+  -- this pass, so g3d's setDepthMode works inside the game draw (the
+  -- temporary target is reset on the next setCanvas; clear below resets
+  -- its depth to 1.0 like the engine's per-frame RT does).
+  love.graphics.setCanvas({ canvas, depthstencil = true })
   love.graphics.clear(0, 0, 0, 1)
 
   -- DrawScope entry mirror: an active sprite-shader scope (P3.3) re-binds
@@ -730,14 +736,16 @@ function love.draw()
     love.graphics.setColor(1, 1, 1, 1)
   end
 
+  love.graphics.setCanvas()
+
   -- Snapshot the just-rendered frame for next frame's gfx.get_px. Only
   -- pay the GPU->CPU download cost if the game has actually called
-  -- gfx.get_px at least once.
+  -- gfx.get_px at least once. LOVE refuses Canvas:newImageData while the
+  -- canvas is the active target, so the readback happens AFTER the
+  -- detach above (3_3_1).
   if snapshot_requested then
     screen_snapshot = canvas:newImageData()
   end
-
-  love.graphics.setCanvas()
 
   if active_shader then
     love.graphics.setShader(active_shader)

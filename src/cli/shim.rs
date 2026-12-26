@@ -213,6 +213,11 @@ pub(crate) struct Target {
     core_deps: Vec<String>,
     /// domain name -> (declared deps), canonical order preserved
     domains: Vec<(String, Vec<String>)>,
+    /// domain name -> the ENGINE global table(s) its module publishes into
+    /// (docs/0114 §registry: the extension modules attach to the shared
+    /// `gfx` table, so a module's engine prefix is not its domain key).
+    /// Defaults to the domain key itself when target.json omits "tables".
+    domain_tables: Vec<(String, Vec<String>)>,
     domain_sources: &'static [(&'static str, &'static str)],
     init_lua: &'static str,
     core_lua: &'static str,
@@ -310,6 +315,37 @@ fn parse_target(json: &'static str, domains: &'static [(&'static str, &'static s
             })
             .unwrap_or_default(),
         domains: get_map("domains"),
+        domain_tables: {
+            let mut rows: Vec<(String, Vec<String>)> = v["domains"]
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, d)| {
+                            let tables = d["tables"]
+                                .as_array()
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.as_str().map(String::from))
+                                        .collect()
+                                })
+                                .unwrap_or_else(|| vec![k.clone()]);
+                            (k.clone(), tables)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // keep canonical order so owner resolution is deterministic
+            if let Some(order) = v["canonical_order"].as_array() {
+                let pos = |n: &str| {
+                    order
+                        .iter()
+                        .position(|x| x.as_str() == Some(n))
+                        .unwrap_or(usize::MAX)
+                };
+                rows.sort_by_key(|(n, _)| pos(n));
+            }
+            rows
+        },
         domain_sources: domains,
         init_lua: match v["name"].as_str() {
             Some("pico8") => PICO8_INIT_LUA,
@@ -484,9 +520,9 @@ fn domain_global_names(source: &str) -> BTreeSet<String> {
 /// Harvests the API names a domain module defines (`function gfx.name`,
 /// `gfx.name = ...`). Definition-shaped lines only, so intra-module calls
 /// do not inflate the map.
-fn domain_api_names(source: &str, dom: &str) -> BTreeSet<String> {
+fn domain_api_names(source: &str, tables: &[String]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    let needle_dot = format!("{dom}.");
+    let needles: Vec<String> = tables.iter().map(|t| format!("{t}.")).collect();
     for line in source.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("--") {
@@ -498,18 +534,20 @@ fn domain_api_names(source: &str, dom: &str) -> BTreeSet<String> {
         } else {
             trimmed
         };
-        if let Some(rest) = after.strip_prefix(&needle_dot) {
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if name.is_empty() {
-                continue;
-            }
-            let tail = rest[name.len()..].trim_start();
-            // definition shapes: `function dom.name(` and `dom.name = ...`
-            if tail.starts_with('(') || tail.starts_with('=') {
-                names.insert(name);
+        for needle_dot in &needles {
+            if let Some(rest) = after.strip_prefix(needle_dot.as_str()) {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if name.is_empty() {
+                    continue;
+                }
+                let tail = rest[name.len()..].trim_start();
+                // definition shapes: `function dom.name(` and `dom.name = ...`
+                if tail.starts_with('(') || tail.starts_with('=') {
+                    names.insert(name);
+                }
             }
         }
     }
@@ -526,26 +564,62 @@ struct ScanResult {
     dynamic: BTreeMap<String, Vec<(String, usize)>>,
     /// detected `dom.name` rows the registry does not know (pending)
     pending: Vec<(String, String, String, usize)>,
+    /// boundary-valid qualified `dom.name` mentions that are NOT uses under
+    /// the call-adjacency rule (reads, bare references) — reported so the
+    /// "not counted" decision stays auditable (docs/0114 §scanner 2)
+    references: Vec<(String, String, String, usize)>,
 }
 
 fn scan_project(src: &Path, target: &Target) -> Result<ScanResult, String> {
     let mut result = ScanResult::default();
-    // (domain table name, api names) pairs. For the pico8 inbound target the
-    // "domain table" is not a table — its API surface is bare globals, so
-    // the scan keys on the bare name with a word boundary.
+    // For the pico8 inbound target the "domain table" is not a table — its
+    // API surface is bare globals, so the scan keys on the bare name with a
+    // word boundary.
     let inbound = target.direction == Direction::Inbound;
-    let maps: Vec<(String, BTreeSet<String>)> = target
-        .domain_sources
-        .iter()
-        .map(|(dom, src)| {
-            let names = if inbound {
-                domain_global_names(src)
-            } else {
-                domain_api_names(src, dom)
+    // The registry model (docs/0114 §registry, refined 3_3_1): a domain
+    // module publishes into one or more ENGINE global tables ("tables",
+    // default its own key). Detection keys on the engine table (the needle
+    // the game's calls use); attribution maps (table, name) back to the
+    // FIRST domain module that declares it, in canonical order.
+    let mut maps: Vec<(String, BTreeSet<String>)> = Vec::new();
+    let mut owner: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut table_keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (key, _deps) in &target.domains {
+        let Some(src) = target
+            .domain_sources
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, s)| *s)
+        else {
+            continue;
+        };
+        let tables = target
+            .domain_tables
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_else(|| vec![key.clone()]);
+        let names = if inbound {
+            domain_global_names(src)
+        } else {
+            domain_api_names(src, &tables)
+        };
+        for t in &tables {
+            table_keys.entry(t.clone()).or_default().push(key.clone());
+            let names_slot = match maps.iter_mut().find(|(table, _)| table == t) {
+                Some((_, slot)) => slot,
+                None => {
+                    maps.push((t.clone(), BTreeSet::new()));
+                    &mut maps.last_mut().unwrap().1
+                }
             };
-            (dom.to_string(), names)
-        })
-        .collect();
+            for n in &names {
+                if names_slot.insert(n.clone()) {
+                    owner.insert((t.clone(), n.clone()), key.clone());
+                }
+            }
+        }
+    }
 
     let mut files = Vec::new();
     walk_lua(src, src, &mut files)?;
@@ -561,84 +635,113 @@ fn scan_project(src: &Path, target: &Target) -> Result<ScanResult, String> {
             continue;
         };
         let clean = strip_lua_noise(text);
-        for (line_no, line) in clean.lines().enumerate() {
-            let line_no = line_no + 1;
-            for (dom, names) in &maps {
+        let lines: Vec<&str> = clean.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            let line_no = idx + 1;
+            let next_line = lines.get(idx + 1).copied();
+            for (table, names) in &maps {
                 // qualified + method/colon forms: `gfx.rect_fill(` and the
                 // like; every registry name is explicit in the map, so no
-                // stem inference is needed.
-                if !inbound && find_bare_dynamic(line, dom).is_some() {
-                    result
-                        .dynamic
-                        .entry(dom.clone())
-                        .or_default()
-                        .push((rel.clone(), line_no));
+                // stem inference is needed. Detection keys on the engine
+                // table; attribution goes through the owner map.
+                if !inbound && find_bare_dynamic(line, table).is_some() {
+                    for key in table_keys.get(table).into_iter().flatten() {
+                        result
+                            .dynamic
+                            .entry(key.clone())
+                            .or_default()
+                            .push((rel.clone(), line_no));
+                    }
                     continue;
                 }
-                if inbound && find_bare_dynamic(line, dom).is_some() {
+                if inbound && find_bare_dynamic(line, table).is_some() {
                     // an inbound domain's whole surface is bare globals; a
                     // bare hit IS a use of the domain.
-                    result
-                        .dynamic
-                        .entry(dom.clone())
-                        .or_default()
-                        .push((rel.clone(), line_no));
+                    for key in table_keys.get(table).into_iter().flatten() {
+                        result
+                            .dynamic
+                            .entry(key.clone())
+                            .or_default()
+                            .push((rel.clone(), line_no));
+                    }
                     continue;
                 }
                 for name in names {
                     let hit = if inbound {
                         find_bare_word(line, name)
                     } else {
-                        find_qualified(line, dom, name)
+                        find_qualified_use(line, next_line, table, name)
                     };
                     if hit {
+                        let key = owner
+                            .get(&(table.clone(), name.clone()))
+                            .cloned()
+                            .unwrap_or_else(|| table.clone());
                         result
                             .used
-                            .entry(dom.clone())
+                            .entry(key.clone())
                             .or_default()
                             .insert(name.clone());
                         result
                             .hits
-                            .entry(dom.clone())
+                            .entry(key.clone())
                             .or_default()
                             .push((rel.clone(), line_no));
                     }
                 }
                 // dynamic computed access: `gfx[` or `gfx.` + non-identifier
-                if find_computed_access(line, dom) {
-                    result
-                        .dynamic
-                        .entry(dom.clone())
-                        .or_default()
-                        .push((rel.clone(), line_no));
+                if find_computed_access(line, table) {
+                    for key in table_keys.get(table).into_iter().flatten() {
+                        result
+                            .dynamic
+                            .entry(key.clone())
+                            .or_default()
+                            .push((rel.clone(), line_no));
+                    }
+                }
+                // references: boundary-valid qualified mentions that are not
+                // uses under the adjacency rule (dedup per table+name). Only
+                // registry-known names are API references; unknown ones are
+                // prose and stay invisible.
+                for (name, is_use) in qualified_mentions(line, next_line, table) {
+                    if !is_use
+                        && names.contains(&name)
+                        && !result
+                            .references
+                            .iter()
+                            .any(|(d, n, _, _)| d == table && n == &name)
+                    {
+                        result
+                            .references
+                            .push((table.clone(), name.clone(), rel.clone(), line_no));
+                    }
                 }
             }
-            // pending rows: a detected `dom.name` the registry does not
+            // pending rows: a detected `dom.name` CALL the registry does not
             // know means the shim is older than the project (T1 trigger).
-            for (dom, names) in &maps {
-                let needle = format!("{dom}.");
-                let rest_iter = line.match_indices(needle.as_str());
-                for (pos, _) in rest_iter {
-                    let after = &line[pos + dom.len() + 1..];
-                    let name: String = after
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect();
-                    if name.is_empty() {
+            // The left boundary and the call-adjacency rule both apply — a
+            // `fx.` needle must not match inside `gfx.`/`sfx.` (the 3_3_1
+            // phantom-pending bug).
+            for (table, names) in &maps {
+                for (name, is_use) in qualified_mentions(line, next_line, table) {
+                    if name.is_empty() || !is_use {
                         continue;
                     }
                     if !names.contains(&name)
-                        && !result.used.get(dom).is_some_and(|s| s.contains(&name))
+                        && !result
+                            .used
+                            .iter()
+                            .any(|(_, set)| set.contains(&name))
                     {
                         // only report once per (dom, name)
                         if !result
                             .pending
                             .iter()
-                            .any(|(d, n, _, _)| d == dom && n == &name)
+                            .any(|(d, n, _, _)| d == table && n == &name)
                         {
                             result
                                 .pending
-                                .push((dom.clone(), name.clone(), rel.clone(), line_no));
+                                .push((table.clone(), name.clone(), rel.clone(), line_no));
                         }
                     }
                 }
@@ -648,9 +751,86 @@ fn scan_project(src: &Path, target: &Target) -> Result<ScanResult, String> {
     Ok(result)
 }
 
-/// True when `dom.name` occurs with token boundaries. `.`/`:` after the
-/// table name both count (the doc's method-form note).
-fn find_qualified(line: &str, dom: &str, name: &str) -> bool {
+/// One boundary-valid qualified `dom.<name>` mention, with whether it is a
+/// USE under the call-adjacency rule (docs/0114 scanner §2).
+///
+/// The adjacency rule (the 3_3_1 refinement): `dom.name` counts as a use
+/// when it sits in a call or argument position — after the name (and any
+/// horizontal whitespace) comes `(`, `"`, `'`, `{` (call forms), `,`, `)`,
+/// `]` (argument and index forms), or a single `=` (assignment target; `==`
+/// reads as a comparison and does NOT count). A mention followed by anything
+/// else — an operator, a comparison, end of line — is a reference, not a
+/// use: it names the API without calling it, which is exactly the class of
+/// false positives that packed whole domains on prose. A mention at end of
+/// line looks ONE line ahead (first non-blank char of the next line) so a
+/// call split across lines (`gfx.rect_fill(\n  0, 0, ...)`) still counts.
+fn qualified_use_char(line: &str, next_line: Option<&str>, name_end: usize) -> (bool, bool) {
+    // returns (has_char, is_use); has_char=false means end of line AND no
+    // usable lookahead (the mention is a bare trailing reference)
+    let bytes = line.as_bytes();
+    let mut j = name_end;
+    while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+        j += 1;
+    }
+    if j < bytes.len() {
+        let c = bytes[j];
+        let is_use = matches!(c, b'(' | b'"' | b'\'' | b'{' | b',' | b')' | b']')
+            || (c == b'=' && !(j + 1 < bytes.len() && bytes[j + 1] == b'='));
+        return (true, is_use);
+    }
+    // end of line: one-line lookahead, first non-blank char
+    if let Some(next) = next_line {
+        let nb = next.as_bytes();
+        let mut k = 0;
+        while k < nb.len() && (nb[k] == b' ' || nb[k] == b'\t') {
+            k += 1;
+        }
+        if k < nb.len() {
+            let c = nb[k];
+            let is_use = matches!(c, b'(' | b'"' | b'\'' | b'{' | b',' | b')' | b']')
+                || (c == b'=' && !(k + 1 < nb.len() && nb[k + 1] == b'='));
+            return (true, is_use);
+        }
+    }
+    (false, false)
+}
+
+/// All boundary-valid `dom.<name>` mentions on the line, each tagged with
+/// whether it is a use under the call-adjacency rule. The left boundary is
+/// the same as `find_qualified`'s — a `fx.` needle must not match inside
+/// `gfx.` or `sfx.`.
+fn qualified_mentions(line: &str, next_line: Option<&str>, dom: &str) -> Vec<(String, bool)> {
+    let needle = format!("{dom}.");
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(pos) = line[from..].find(&needle) {
+        let abs = from + pos;
+        let before_ok = abs == 0
+            || !(bytes[abs - 1].is_ascii_alphanumeric()
+                || bytes[abs - 1] == b'_'
+                || bytes[abs - 1] == b'.');
+        let name_start = abs + needle.len();
+        let name: String = line[name_start..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if before_ok && !name.is_empty() {
+            let (_, is_use) = qualified_use_char(line, next_line, name_start + name.len());
+            out.push((name, is_use));
+        }
+        from = abs + needle.len().max(1);
+        if from >= line.len() {
+            break;
+        }
+    }
+    out
+}
+
+/// True when `dom.name` occurs with token boundaries AND in a use position
+/// (the call-adjacency rule). `.`/`:` after the table name both count (the
+/// doc's method-form note).
+fn find_qualified_use(line: &str, next_line: Option<&str>, dom: &str, name: &str) -> bool {
     let needle = format!("{dom}.{name}");
     let bytes = line.as_bytes();
     let mut from = 0;
@@ -664,7 +844,10 @@ fn find_qualified(line: &str, dom: &str, name: &str) -> bool {
         let after_ok =
             after >= bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
         if before_ok && after_ok {
-            return true;
+            let (_, is_use) = qualified_use_char(line, next_line, after);
+            if is_use {
+                return true;
+            }
         }
         from = abs + needle.len().max(1);
         if from >= line.len() {
@@ -1074,6 +1257,15 @@ pub(crate) fn pack(
             target.name
         );
         for (dom, name, file, line) in scan.pending.iter().take(10) {
+            println!("    {dom}.{name}  {file}:{line}");
+        }
+    }
+    if !scan.references.is_empty() {
+        println!(
+            "  references (not counted — qualified mentions that are not \
+             calls, per docs/0114 §scanner 2):"
+        );
+        for (dom, name, file, line) in scan.references.iter().take(10) {
             println!("    {dom}.{name}  {file}:{line}");
         }
     }

@@ -147,17 +147,22 @@ local function draw_world_tris(tris, c, alpha)
   if a < 0 then a = 0 end
   if a > 1 then a = 1 end
   love.graphics.setColor(p[1], p[2], p[3], a)
-  -- 1) view-space clip + project
+  -- 1) view-space clip + project. to_view returns the (x, y, t) triple as
+  -- three values, so each vertex packs explicitly — a `{ to_view(...) }`
+  -- table would capture all three (the 3_3_1 fix; the old wrapper + the
+  -- "unpack the one-element wrappers" loop collapsed it to a bare number
+  -- and the v[1][3] clip read indexed a number).
   local screen = {}
   for i = 1, #tris do
     local t = tris[i]
+    local x1, y1, t1 = to_view(t[1][1], t[1][2], t[1][3])
+    local x2, y2, t2 = to_view(t[2][1], t[2][2], t[2][3])
+    local x3, y3, t3 = to_view(t[3][1], t[3][2], t[3][3])
     local v = {
-      { to_view(t[1][1], t[1][2], t[1][3]) },
-      { to_view(t[2][1], t[2][2], t[2][3]) },
-      { to_view(t[3][1], t[3][2], t[3][3]) },
+      { x1, y1, t1 },
+      { x2, y2, t2 },
+      { x3, y3, t3 },
     }
-    -- unpack the one-element wrappers
-    for k = 1, 3 do v[k] = v[k][1] end
     -- skip triangles fully behind the camera or past the far plane
     if not (v[1][3] < NEAR and v[2][3] < NEAR and v[3][3] < NEAR)
         and not (v[1][3] > FAR and v[2][3] > FAR and v[3][3] > FAR) then
@@ -282,7 +287,7 @@ local function capsule_tris(x, y, z, r, h)
   local tris = {}
   local y0, y1 = y - h * 0.5, y + h * 0.5
   local SEGS, CAP_RINGS = 16, 8
-  local function ring(cyy, rr)
+  local function ring(cy, rr)
     local ring_pts = {}
     for s = 0, SEGS - 1 do
       local ang = s / SEGS * math.pi * 2
@@ -714,8 +719,10 @@ local function vp_transform()
 end
 
 -- depth helpers: enable for the Mesh path, restore for the 2D path.
+-- LOVE 11.x CompareMode is "lequal" (the "lessequal" form raises
+-- "Invalid comparison function").
 local function depth_on()
-  if love.graphics.setDepthMode then love.graphics.setDepthMode("lessequal", true) end
+  if love.graphics.setDepthMode then love.graphics.setDepthMode("lequal", true) end
 end
 local function depth_off()
   if love.graphics.setDepthMode then love.graphics.setDepthMode("always", false) end
