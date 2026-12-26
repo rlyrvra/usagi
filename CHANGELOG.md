@@ -3,6 +3,45 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
+## v3.3.0 - December 26, 2026
+
+The shim catches up with the whole engine surface, the Android LuaJIT
+template builds again, and the Android probe covers every declared API.
+
+- **fix (android luajit)**: the 32-bit luajit flavor compiles again —
+  mlua::Integer is i64 on 64-bit flavors but i32 on 32-bit luajit targets
+  (lua_Integer = ptrdiff_t), which broke fx.rs's FxId::Num widen and
+  palette's dense-array gate on armv7. Both sites are flavor-agnostic now;
+  release-android.yml's armv7 leg resumes.
+- **feat (love2d shim v3.1.0)**: the 0115 registry's pending wave surface
+  lands as eight extension domains packed on use — shapes (the wave-1
+  draw surface: outlines, special fills, batches), fx (the effects core:
+  glow/ribbon/bolt + the Fire store + trail), ambient (the ten clock
+  ambients verbatim), faux3 (the iso solids), palette (whole-palette theme
+  swaps with the sheet/image re-bake), gpupart (the GPU particle pool REAL
+  over LÖVE's glsl3 vertex shaders — closed-form kinematics, zero
+  per-frame CPU after spawn, live palette resolution; gpu_caps().particles
+  flips true), gpudraw (the GPU batch draws over the gfx.buffer staging
+  form; the SSBO form keeps the engine's no-compute error) and g3d (the
+  true-3D global: the camera math ported, every solid builder, near-plane
+  clip + painter sort, textured draws through Mesh + replaceTransform +
+  setDepthMode on the depthstencil canvas). The image fx
+  (img_quad/img_outline/dissolve), target_exists and tris_ex close the
+  last gfx gaps; the evolved ECS ships verbatim.
+- **feat (love2d shim v3.1.0, subsystems)**: the eight stub domains
+  graduate — timer/tween/anim/nav/physics verbatim from runtime/,
+  rng through the compat layer's bit ops, audio as bus state over the
+  pools, camera gaining set_zoom/view/bounds/follow/tick. Core wires the
+  runtime/tick.lua seam order (timer -> tween -> anim -> physics, scaled
+  dt, inside the hitstop gate) plus the fx/ambient clock lanes and the fx
+  render seam after the game's _draw.
+- **examples (android probe v1.7)**: the meta audit is closed — every
+  function meta/*.lua declares is probed (evolved ECS, the camera extras,
+  the wave-1 outline families, render targets, the palette family, the
+  GPU family with probe-then-call semantics, g3d raw prims, draw.flush);
+  gated rows SKIP naming the backend instead of failing on devices
+  without compute.
+
 ## v3.2.0 - December 26, 2026
 
 The shim overhaul: the loveify feature becomes the shimming feature of

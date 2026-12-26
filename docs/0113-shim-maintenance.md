@@ -87,7 +87,7 @@ or a maintainer pushes it back into relevance.
 
 | Shim | Direction | Target runtime | Source dir | Shim version | Status | Own doc |
 | --- | --- | --- | --- | --- | --- | --- |
-| loveify (Usagi → Love2D) | outbound | Love2D 11.5 / LuaJIT | `examples/shims/loveify/` | v3.0.0 (package: core + domains + compat, `target.json`) | **Active** — the graduation pathway; highest priority | `0115-shim-love2d.md` |
+| loveify (Usagi → Love2D) | outbound | Love2D 11.5 / LuaJIT | `examples/shims/loveify/` | v3.1.0 (package: core + 25 domains + compat, `target.json`) | **Active** — the graduation pathway; highest priority | `0115-shim-love2d.md` |
 | pico8 (Pico-8 → usagi) | inbound | usagi engine itself | `examples/shims/pico8/` | v1.0.0 (package: core + 5 domains, `target.json`) | Semi-Active | `0116-shim-pico8.md` |
 | impactjs (Impact → usagi) | inbound | usagi engine itself | `examples/impactjs/` | unversioned (see 0105) | Semi-Active | `0105-impactjs-shim.md` + `0106-impactjs-parity.md` |
 | *(future targets)* | outbound | any runtime with a Lua story | `examples/shims/<target>/` | — | Semi-Active on creation | created with the shim |

@@ -1,8 +1,8 @@
 # The Love2D Shim
 
-Status: Active - Maintainers. Last reviewed: v3.2.0
+Status: Active - Maintainers. Last reviewed: v3.3.0
 
-Base: `rlyrvra/usagi@feature` = v3.1.0 (`67830bc`). This doc centralizes
+Base: `rlyrvra/usagi@feature` = v3.3.0. This doc centralizes
 every fact about the fork's outbound Love2D shim (0113 §per-shim docs).
 Maintenance workflow: `0113-shim-maintenance.md`. The shimming-feature
 overhaul that re-homes this shim as a package: `0114-shim-package-architecture.md`.
@@ -28,10 +28,10 @@ overhaul that re-homes this shim as a package: `0114-shim-package-architecture.m
 | Direction | outbound — Usagi's API re-hosted on a foreign runtime (0113 §what counts as a shim) |
 | Target runtime | Love2D 11.5 / LuaJIT (Lua 5.1 base + cherry-picks) |
 | Source dir | `examples/shims/loveify/` (`init.lua` bootstrap, `core.lua` orchestrator, `domains/*.lua`, `conf.lua`, `syntax_conversion.md`, `target.json`; the v2.18 monolith at `legacy/` is the behavior oracle) |
-| Shim version | v3.0.0 (`target.json`; the packed package) — the 0114 migration baseline |
+| Shim version | v3.1.0 (`target.json`; the packed package) — v3.0.0 was the 0114 migration baseline; v3.1.0 lands the wave surface + the subsystem graduations |
 | Status | **Active** — highest priority; the graduation pathway |
 | Installed by | `usagi shim love2d <src> [dst]`, aka `usagi loveify <src> [dst]` (`src/cli/shim.rs`; the alias flip retired the invasive v2.1 port) |
-| Verified against | engine v3.1.0 (`67830bc`) + the 3.2.0 shim series; the surface oracle test (split vs monolith, both flavors) and the packed notetris probe (`just loveify` + `love .`) |
+| Verified against | engine v3.3.0 (the wave-surface cycle) + the 3.1.0 shim series; the surface oracle test (split vs monolith, both flavors), the extension-surface registry test, and the packed notetris probe (`just loveify` + `love .`) |
 
 ## Why Love2D is the priority (the graduation pathway)
 
@@ -166,22 +166,27 @@ dependency. Since ≤ v2.18.
 | `hitstop`, `screen_shake`, `flash`, `slow_mo`, `stop` | real | ≤ v2.18 | decay state applied by the callback wiring: hitstop gates `_update`, shake offsets the blit rect, flash overlays, slow-mo scales dt |
 | `transition`, `transition_cancel`, `transition_covered` | real | ≤ v2.18 | fades/wipes/iris drawn on the Love canvas instead of the engine RT (`:3340+`) |
 
-### Documented-stub subsystems (`:3404-3967`)
+### Documented-stub subsystems — GRADUATED to real ports (v3.1.0)
 
-These exist so ported games parse, load, and run. Per the no-op policy,
-each carries its follow-up note in source (the porting route when a
-trigger fires):
+The eight stub domains graduated to real ports (T1/T6, shim v3.1.0). Each
+carries its pump/wiring note; the core wires the runtime/tick.lua seam order
+(timer → tween → anim → physics, scaled dt, inside the hitstop gate):
 
-| Domain | Functions | Status | Since | Follow-up (source-recorded) |
+| Domain | Functions | Status | Since | Notes |
 | --- | --- | --- | --- | --- |
-| `timer` | after, after_frames, every, cancel, clear, pause_all, resume_all, count | stub | ≤ v2.18 | pure Lua; pump `timer.tick(dt)` from `love.update` |
-| `tween` | to, stop, stop_all, count | stub | ≤ v2.18 | pump `tween.tick(dt)` |
-| `anim` | new_machine, play, auto, frame, update, done, halt | stub | ≤ v2.18 | pump `anim.tick(dt)` |
-| `camera` | set, screen_to_world, world_to_screen **real** (state math); push, pop, follow, bounds, tick **stub** | hybrid | ≤ v2.18 | wrap `love.graphics.translate` for the offset; the real half validates args |
-| `audio` | bus, bus_volume, buses, duck, mute, unmute | stub | ≤ v2.18 | wrap `love.audio.setVolume` per source group |
-| `rng` | new, next, int, pick, shuffle, state, set_state | stub | ≤ v2.18 | runtime/rng.lua uses 5.2+ bitwise operator syntax — blocked on LuaJIT; the 0114 compat layer (`compat.bxor` etc.) is the recorded unblock route |
-| `nav` | grid, set_cost, cost, path | stub | ≤ v2.18 | `path` returns nil (unreachable) so chase logic no-ops; spatial-style verbatim port is the route |
-| `physics` | new, body, step, collisions, destroy | stub | ≤ v2.18 | worlds/bodies hold shapes (rendering works); solver no-ops; pump `physics.tick(dt)` |
+| `timer` | after, after_frames, every, cancel, clear, pause_all, resume_all, count, tick | real | v3.1.0 | verbatim port of runtime/timer.lua (5.2+ syntax rewritten LuaJIT-safe); pumped via the core wiring with the scaled dt; `fixed_update` frame-tick semantics included |
+| `tween` | to, stop, stop_all, count, tick | real | v3.1.0 | verbatim port; bootstraps `util.ease` (the shim's util port predates the ease table) and validates ease names against it |
+| `anim` | new_machine, play, auto, frame, update, done, halt, tick | real | v3.1.0 | verbatim port; `anim.auto` machines tick on the seam (weak registry) |
+| `camera` | set, push, pop, screen_to_world, world_to_screen, set_zoom, view, bounds, follow, tick | real | v3.1.0 | runtime/camera.lua port + the draw transform applied by the core wiring; follow/tick ride the seam tick |
+| `audio` | bus, bus_volume, buses, duck, mute, unmute | real | v3.1.0 | bus-volume state over the shim's sfx/music pools (per-source bus routing where the pools carry it) — see the approx note in the module |
+| `rng` | new, next, int, pick, shuffle, state, set_state | real | v3.1.0 | runtime/rng.lua port; the 5.2+ bitwise OPERATORS rewritten through `lib.compat` (band/bor/bxor/bnot/lshift/rshift) — 32-bit semantics, documented per rewrite |
+| `nav` | grid, set_cost, cost, path | real | v3.1.0 | verbatim port of runtime/nav.lua (A* over the cost grid) |
+| `physics` | new, body, step, collisions, destroy, tick | real | v3.1.0 | verbatim port of runtime/physics.lua; auto-ticked on the seam |
+
+Because these eight re-host the runtime/ modules, they no longer carry
+byte-lineage to the v2.18 monolith — the oracle test shrinks to the
+twelve domains that remain extracts (gfx, input, usagi, util, sfx, music,
+effect, tile, spatial, draw, preload, i18n).
 
 ### Verbatim ports (real, pure Lua from `runtime/`)
 
@@ -192,18 +197,83 @@ trigger fires):
 | `draw` | queue, flush, clear, count, layers | ≤ v2.18 | verbatim from `runtime/draw.lua`; flushes onto the gfx path |
 | `preload` | new, step, progress, state | ≤ v2.18 | verbatim from `runtime/preload.lua` |
 | `i18n` | load, locale, t, locales | ≤ v2.18 | verbatim from `runtime/i18n.lua` |
+| `evolved` | id, spawn, clone, destroy, set, remove, clear, alive, has, get, each, execute, process, builder (+ the builder chain) | v3.1.0 | verbatim from `runtime/evolved.lua` (the vendored evolved.lua v1.13.0, docs/0107); two documented transforms (the module table loses its `local`, the tail return becomes the _G publish) inside the do-block port pattern |
+| `util.ease` | sine/circ/expo in/out/in_out | v3.1.0 | bootstrapped by the tween port onto the util table (the shim's util extract predates the ease table; same formulas verbatim) |
 
-### Engine surface added since v2.18 (pending rows, T1)
+### gfx — the wave-1 draw surface (`domains/shapes.lua`, v3.1.0)
 
-Verified against the v3.1.0 cheatsheet: `usagi_shapes` waves 1-4 (the
-rotated/tapered/curved fills, the Draw/Fire/Follow effects core, the
-composites and image fx, the clock ambients, the faux-3D solids —
-`gfx.explosion`, `gfx.shatter`, `gfx.beam`, `gfx.aura`, `gfx.starfield`,
-`gfx.iso_box`, and the rest of the wave sections) and the `g3d` global
-(the true-3D surface, shipped by `init` per `README.md:505-526`) are NOT
-in the v2.18 shim. These are the standing T1 rows; they land with the
-packing migration (0114 P1 keeps v2.18 behavior as the oracle — the new
-families are P4/P5 content, registered before they ship as `real`).
+Ported from `src/core/api/gfx/paths.rs` + `shape.rs` (the same earclip fill
+core, miter stroke walks, 48-seg sampling and per-callsite rounding rules).
+All real, all Since v3.1.0:
+
+| Function(s) | Status | Since | Notes |
+| --- | --- | --- | --- |
+| `elli`, `elli_ex`, `elli_fill`, `elli_rot_fill`, `ngon`, `ngon_ex`, `ngon_fill`, `pie`, `pie_ex`, `pie_fill`, `rrect`, `rrect_ex`, `rrect_fill`, `capsule`, `capsule_ex`, `capsule_fill`, `arc`, `arc_ex`, `bez2`, `bez2_ex`, `bez3`, `bez3_ex`, `polyline`, `polyline_ex`, `poly`, `poly_ex`, `poly_fill`, `tri_ex` | real | v3.1.0 | painter's order over love primitives; outlines ride the shim's Bresenham hard-pixel path (thin) or sampled strip polygons (`_ex` thickness snapped whole-px) |
+| `rect_rot_fill`, `taper_fill`, `star_fill`, `chord_fill`, `spline_fill`, `spline_ex`, `poly_grad`, `arrow` | real | v3.1.0 | the special fills; `poly_grad` is the exact 24-band half-plane clip port |
+| `ellis*`, `ngons*`, `pies*`, `rrects*`, `capsules*`, `arcs*`, `bez2s*`, `bez3s*`, `polylines*`, `polys*` (every `_ex`/fill form) | real | v3.1.0 | the batch forms; entry field order matches meta/gfx.lua's `entries` tables |
+
+### gfx — the effects core (`domains/fx.lua`, v3.1.0)
+
+Ported from `src/core/api/gfx/fx.rs`. All real, all Since v3.1.0. The Fire
+store plays out through the core's `fx_render_seam()` (after the game's
+`_draw`, before the shader drop — the engine's seam slot):
+
+| Function(s) | Status | Since | Notes |
+| --- | --- | --- | --- |
+| `glow`, `ribbon`, `bolt` | real | v3.1.0 | Draw kind: stateless, animated from the fx clock (core-wired `fx_tick`) |
+| `burst`, `shockwave`, `slash`, `popup`, `explosion`, `shatter` | real | v3.1.0 | Fire kind: one call spawns into the 256-cap store (oldest dropped); closed-form integration at render time; xorshift determinism ported (same per-spawn-order contract) |
+| `trail` | real | v3.1.0 | Follow kind: newest-32 points per id, 0.35s age-out, number/string ids |
+| `img_quad`, `img_outline`, `dissolve` | real | v3.1.0 | the wave-2 image fx ported from draw.rs: the corner-bent textured quad (one Mesh fan), the 1px silhouette (8-neighbor edge stamps) and the deterministic pixel-hash dissolve (no RNG, reload-stable) |
+
+### gfx — the clock ambients (`domains/ambient.lua`, v3.1.0)
+
+Ported verbatim from `src/core/api/gfx/ambient.rs` (zero RNG — the same
+`hash01` placement). All real, all Since v3.1.0: `beam`, `aura`, `fire`,
+`smoke`, `water`, `rain`, `snow`, `starfield`. Animated from the
+`ambient_tick` engine-clock lane (same raw-dt lane as the effect decays).
+
+### gfx — the faux-3D solids (`domains/faux3.lua`, v3.1.0)
+
+Ported from `src/core/api/gfx/faux3.rs`: `iso_box`, `iso_pyramid`,
+`cylinder`, `cone` — the exact face shades (lighten/darken pairs per face),
+the front-corner iso anchors and the draw order. All real, Since v3.1.0.
+
+### gfx — the palette family (`domains/palette.lua`, v3.1.0)
+
+Ported from `src/core/api/gfx/palette/mod.rs`. All real, all Since v3.1.0:
+
+| Function(s) | Status | Since | Notes |
+| --- | --- | --- | --- |
+| `palette_define`, `palette_use`, `palette_reset`, `palette_active`, `palette_names`, `palette_colors` | real | v3.1.0 | dense-array validation errors match the engine; the swap re-bakes the sprite sheet + named images via `ImageData:mapPixel` + `replacePixels`, rebuilds the reverse index and clears the recolor cache; refused inside `_draw` (the core's draw-scope flag) |
+
+### gfx — the GPU particle pool (`domains/gpupart.lua`, v3.1.0) — REAL
+
+The engine's shader particle pool design (closed-form kinematics in the
+VERTEX SHADER, no compute for the base pool) runs on LÖVE 11.5's glsl3:
+one Mesh per pool (4 verts/particle + a 6-entry vertex map), spawn specs in
+vertex attributes, a per-frame `u_now` uniform, live palette resolution
+through a `u_pal` uniform array (palette_use recolors live pools), and the
+pool's own time-scale-integrated clock. Zero per-frame CPU after spawn.
+
+| Function(s) | Status | Since | Notes |
+| --- | --- | --- | --- |
+| `gpu_part_init` | real | v3.1.0 | v2 handles (1-based, up to 8 live, freed slots reused); `opts = { blend = "alpha"\|"add", time_scale = n }`; catchable compile error when the context refuses glsl3 |
+| `gpu_part_spawn` | real | v3.1.0 | the full spec grammar: position/velocity/accel/drag/life/size/rot/color/alpha/shape/ring_w/flicker + the v2 helpers (count, angle/spread sweep, speed {min,max}, life jitter, delay) + turbulence (turb/turb_freq/ease); ring-overwrites-oldest; batch > cap errors |
+| `gpu_part_count` | real | v3.1.0 | CPU-mirror scan of death times (call it when you need the number) |
+| `gpu_part_clear`, `gpu_part_time_scale`, `gpu_part_free` | real | v3.1.0 | time_scale reads at draw (0 freezes, 0.5 slow-mo); free holes the handle |
+| `gpu_part_draw` | real | v3.1.0 | ONE `love.graphics.draw(mesh)` under the pool shader; additive blend from `opts.blend` |
+| `gpu_part_attractor`, `_set`, `_remove`, `_clear` | not shimmed | — | the engine's compute layer (GL 4.3); LÖVE 11.5 has no compute pipeline — the same catchable no-compute error the engine raises on non-compute targets |
+
+`gfx.gpu_caps()` reports `particles = true` under Love (the pool is real)
+and `compute = false` (unchanged).
+
+### gfx — the GPU batch draws (`domains/gpudraw.lua`, v3.1.0)
+
+| Function(s) | Status | Since | Notes |
+| --- | --- | --- | --- |
+| `gpu_points_draw`, `gpu_pxs_draw`, `gpu_lines_draw`, `gpu_rects_fill_draw`, `gpu_circs_fill_draw`, `gpu_tris_fill_draw`, `gpu_sspr_draw` | approx | v3.1.0 | the `gfx.buffer` staging form is REAL (FFI float reads through the identical CPU batches — same row layouts, palette rules and rounding); the SSBO form raises the engine's no-compute error; the one-draw-call claim of the GL 4.3 path drops (documented approx) |
+| `compute_load/unload/uniform/dispatch`, `ssbo_create/write/read/copy/size/unload`, `sheet_bind`, `image_bind`, `image_unbind` | no-op | ≤ v2.18 | placeholder tokens so probe-then-call code keeps running; one `[SHIM]` note on first use |
+| `shader_chain` | real | v3.1.0 | the ordered chain (up to 4 named passes, per-pass uniforms via the 3-arg `shader_uniform`) — applied as the final-pass approximation carried forward (see caveats) |
 
 ## Lua-syntax compatibility
 
@@ -252,8 +322,23 @@ examples.
   pads may need their name added to the detector.
 - **Web and mobile targets untested** (love.js path). The shim has no
   platform-specific code that should block it, but nothing has verified it.
+  The glsl3 particle pool in particular is untested on love.js (glsl3
+  support there is partial).
 - **Shader chain** is a last-pass approximation (single final shader), not
-  a true chain.
+  a true chain — `gfx.shader_chain` now carries the same contract forward.
+- **g3d renders CPU-projected + painter-sorted per triangle** (the
+  engine's GPU depth buffer rides the stock pipeline; the shim's textured
+  floor/planet/billboard draws take the real Mesh + replaceTransform +
+  setDepthMode path when the canvas has a depth buffer). Interpenetrating
+  solid-color solids resolve per triangle, not per pixel.
+- **GPU batch draws (gpu_pxs_draw and friends) accept the gfx.buffer
+  staging form only** — the SSBO form raises the engine's no-compute error;
+  the one-draw-call claim drops (the shim draws CPU-side).
+- **GPU particle pool spawn cost** is Lua-side (setVertices per particle,
+  4 verts each) — spawn-time only; steady-state draw is one call with zero
+  per-frame CPU.
+- **Attractor force fields stay not-shimmed** (the engine's compute layer;
+  LÖVE 11.5 has no compute pipeline — the engine's own no-compute error).
 - **`_config()` numeric fields** (`game_width`, `sprite_size`, …) coerce
   through the engine's text-config rules; `fixed_update` coerces but does
   not honor (table above).
@@ -262,6 +347,8 @@ examples.
 
 | Version | Trigger | Change |
 | --- | --- | --- |
+| v3.1.0 | T1 (the wave-surface cycle, engine v3.3.0) | the whole pending wave surface landed as eight extension domains (shapes / fx / ambient / faux3 / palette / gpupart / gpudraw / g3d), the GPU particle pool became REAL over LÖVE's glsl3 (gpu_caps().particles → true), the eight subsystem stubs graduated to runtime/ ports, the evolved ECS shipped verbatim, the image fx + target_exists + tris_ex closed the last gfx gaps; the oracle test shrank to the remaining extracts; the packed layout gains `domains/shapes.lua` … `domains/evolved.lua` (the 0114 manifest carries per-domain function counts) |
+| v3.0.0 | T5 (the 0114 migration) | the v2.18 monolith re-homed as the packed package (core + 20 domains + compat + guide); registry rows re-homed unchanged |
 | v2.18 | T3/T1 (engine v2.18 cycle) | `fixed_update` config coercion added (documented no-op); baseline for this registry |
 | ≤ v2.18 | — | everything in the registry above; per-function introductions unrecorded (baseline rule, 0113) |
 
