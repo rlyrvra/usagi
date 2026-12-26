@@ -370,13 +370,8 @@ end
 
 function gfx.shader_uniform(name, value)
   if not active_shader then return end
-  -- Wrapped in pcall so it fails silently if the uniform isn't
-  -- declared in the active shader's GLSL code.
-  if type(value) == "table" then
-    pcall(active_shader.send, active_shader, name, unpack(value))
-  else
-    pcall(active_shader.send, active_shader, name, value)
-  end
+  -- Just pass the value directly! LÖVE handles tables for vec2/vec3 automatically.
+  pcall(active_shader.send, active_shader, name, value)
 end
 
 -- --- gfx sprites ---
@@ -688,7 +683,9 @@ end
 --   exceeds capacity errors before any draw, like buffer.rs does.
 -- - flip/rotation/tint/alpha semantics match gfx.sspr_batch above.
 
-ffi_available = ffi ~= nil
+local ok_ffi_shim, ffi = pcall(require, "ffi")
+if not ok_ffi_shim then ffi = nil end
+local ffi_available = ffi ~= nil
 
 if ffi_available then
   local buf_meta = {}
