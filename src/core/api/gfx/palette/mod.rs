@@ -191,7 +191,11 @@ fn parse_colors(colors: &LuaTable) -> Result<Vec<Color>, String> {
                 ));
             }
         };
-        if idx != out.len() as i64 + 1 {
+        // Compare in Lua's own integer width: mlua::Integer is i64 on the
+        // Lua 5.x flavors but i32 on the 32-bit luajit targets (lua_Integer
+        // is ptrdiff_t there), so a hard `as i64` on the key would not
+        // compile on every flavor.
+        if idx != out.len() as mlua::Integer + 1 {
             return Err(format!(
                 "palette colors must be a dense 1..n array (expected index {}, got {idx})",
                 out.len() + 1

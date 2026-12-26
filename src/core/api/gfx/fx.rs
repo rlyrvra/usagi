@@ -59,10 +59,25 @@ pub(crate) enum FxId {
     Str(String),
 }
 
+/// Width-generic widen for `mlua::Integer` magnitudes (see from_value):
+/// mlua::Integer is i64 on the 64-bit flavors and i32 on the 32-bit luajit
+/// targets (lua_Integer is ptrdiff_t there); the i128 hop widens either
+/// flavor's integer without a flavor-gated cast (`as u64` would be a
+/// no-op cast on the 64-bit flavor and trip clippy).
+fn int_abs_u64(n: impl Into<i128>) -> u64 {
+    let a = n.into().unsigned_abs();
+    a as u64
+}
+
 impl FxId {
     fn from_value(v: LuaValue) -> LuaResult<Self> {
         match v {
-            LuaValue::Integer(i) => Ok(FxId::Num(i.unsigned_abs())),
+            // mlua::Integer is i64 on the Lua 5.x flavors but i32 on the
+            // 32-bit luajit targets (lua_Integer is ptrdiff_t there), so
+            // the absolute value lands in a flavor-dependent width. The
+            // generic helper widens either without a flavor-gated cast
+            // (`as u64` would be a no-op cast on the 64-bit flavor).
+            LuaValue::Integer(i) => Ok(FxId::Num(int_abs_u64(i))),
             LuaValue::Number(n) if n >= 0.0 => Ok(FxId::Num(n.to_bits())),
             LuaValue::String(s) => Ok(FxId::Str(s.to_string_lossy().to_string())),
             _ => Err(mlua::Error::external(
