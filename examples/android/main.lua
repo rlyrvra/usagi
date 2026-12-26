@@ -1,4 +1,4 @@
--- main.lua (v1.5) — usagi Android API probe
+-- main.lua (v1.7) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -24,6 +24,21 @@
 -- project does not set the key, so _draw must receive exactly one
 -- argument (the fixed path adds the interpolation alpha as a second arg).
 -- _draw now captures its own arity at entry for that row.
+--
+-- v1.6 fixes the two rows the v3.0.0 cycle regressed on device:
+-- v1.7 closes the meta audit: every public API declared in meta/*.lua is
+-- probed now. New rows: the evolved ECS (id/spawn/set/get/has/remove/clear/
+-- each/clone/destroy/alive/builder/execute/process), the camera extras
+-- (set_zoom/view/bounds/follow/tick), anim.auto/frame/halt, draw.flush,
+-- timer.clear, tile.from_grid/set_row, spatial.query_circle, i18n.locales,
+-- usagi.console_cmd, music.play, the wave-1 outline families (arc, bez2,
+-- bez3, capsule, elli, ngon, pie, rrect, poly + _ex/fill/batches) and
+-- tri_ex/tris_ex, the render targets (deferred poll), the palette family
+-- (deferred poll — palette_use is refused inside _draw), the ordered shader
+-- chain, the GPU family with probe-then-call semantics (gpu_caps gates:
+-- compute rows SKIP with the backend name on Android/web/gles and run on
+-- desktop GL 4.3; the shader particle pool row runs wherever
+-- caps.particles is true), g3d.line/tri_fill, and the draw.flush drain.
 --
 -- v1.6 fixes the two rows the v3.0.0 cycle regressed on device:
 -- gfx.clip_begin/clip_end moves upd -> draw (the draw_context.rs guard
@@ -465,6 +480,135 @@ local function run_init_probes()
     end
     return true
   end)
+  -- ---------------------------------------------------------------------------
+  -- v1.7: the missed surfaces (the meta audit). evolved ECS, the singleton
+  -- reads, and the small stubs the first pass skipped.
+  -- ---------------------------------------------------------------------------
+
+  -- the engine-shipped ECS (docs/0107): ids, spawn/set/get/has round-trip,
+  -- clone, each, query execute, system process, lifecycle.
+  probe("init", "evolved.id/spawn/set/get/has", function()
+    local pos = evolved.id()
+    local ent = evolved.spawn({ [pos] = { x = 1, y = 2 } })
+    if not evolved.alive(ent) then return false, "entity not alive" end
+    if not evolved.has(ent, pos) then return false, "fragment missing" end
+    local c = evolved.get(ent, pos)
+    if type(c) ~= "table" or c.x ~= 1 or c.y ~= 2 then
+      return false, "component readback " .. tostring(c)
+    end
+    return true
+  end)
+  probe("init", "evolved.set/remove/each/clear", function()
+    local tag = evolved.id()
+    local hp = evolved.id()
+    local ent = evolved.spawn({ [tag] = true, [hp] = 100 })
+    evolved.set(ent, hp, 50)
+    if evolved.get(ent, hp) ~= 50 then return false, "set did not land" end
+    local seen = 0
+    for frag, comp in evolved.each(ent) do
+      seen = seen + 1
+      if frag == hp and comp ~= 50 then return false, "each comp " .. tostring(comp) end
+    end
+    if seen < 2 then return false, "each saw " .. seen .. " fragments" end
+    evolved.remove(ent, hp)
+    if evolved.has(ent, hp) then return false, "remove left the fragment" end
+    evolved.clear(ent)
+    if evolved.has(ent, tag) then return false, "clear left fragments" end
+    return true, ("each=%d"):format(seen)
+  end)
+  probe("init", "evolved.clone/destroy", function()
+    local tag = evolved.id()
+    local prefab = evolved.spawn({ [tag] = true })
+    local copy = evolved.clone(prefab)
+    if not evolved.has(copy, tag) then return false, "clone lost fragments" end
+    evolved.destroy(prefab, copy)
+    if evolved.alive(prefab) or evolved.alive(copy) then
+      return false, "destroy left ids alive"
+    end
+    return true
+  end)
+  probe("init", "evolved.builder/execute/process", function()
+    local hp = evolved.id()
+    local hits = 0
+    local sys = evolved.builder()
+      :include(hp)
+      :execute(function(entity, fragment, component)
+        hits = hits + 1
+      end)
+      :build()
+    local a = evolved.spawn({ [hp] = 10 })
+    local b = evolved.spawn({ [hp] = 20 })
+    evolved.process(sys)
+    if hits ~= 2 then return false, "system ran " .. hits .. "x" end
+    -- query execute: iterate the matched chunks directly
+    local chunks = 0
+    for chunk, entities, count in evolved.execute(sys) do
+      chunks = chunks + 1
+      if count < 1 then return false, "empty chunk" end
+    end
+    evolved.destroy(a, b, sys)
+    return true, ("chunks=%d"):format(chunks)
+  end)
+
+  -- music.play: the one-shot variant (loop covers the rest).
+  probe("init", "music.play", function()
+    music.play("probe")
+    music.stop("probe")
+    return true
+  end)
+
+  -- timer.clear: schedule then drop everything.
+  probe("init", "timer.clear", function()
+    timer.after(10, function() end)
+    timer.every(0.05, function() end)
+    timer.clear()
+    if timer.count() ~= 0 then return false, "count " .. tostring(timer.count()) end
+    return true
+  end)
+
+  -- tile.from_grid/set_row: the bulk fills.
+  probe("init", "tile.from_grid/set_row", function()
+    local m = tile.new(3, 3)
+    tile.from_grid(m, { true, false, true,
+                        false, true, false,
+                        true, false, true })
+    if not tile.solid_at(m, 0, 0) then return false, "from_grid (0,0)" end
+    if tile.solid_at(m, 1, 0) then return false, "from_grid (1,0)" end
+    tile.set_row(m, 1, { true, true, true })
+    if not tile.solid_at(m, 2, 1) then return false, "set_row (2,1)" end
+    return true
+  end)
+
+  -- spatial.query_circle: the circle broad phase.
+  probe("init", "spatial.query_circle", function()
+    local g = spatial.new(16, 16)
+    local id = g:insert_circle({ x = 8, y = 8, r = 2 })
+    local hits = g:query_circle({ x = 8, y = 8, r = 2 })
+    local found = false
+    for _, h in ipairs(hits) do
+      if h == id then found = true end
+    end
+    if not found then return false, "inserted body missed" end
+    return true
+  end)
+
+  -- i18n.locales: the fallback-order read.
+  probe("init", "i18n.locales", function()
+    local codes = i18n.locales()
+    if type(codes) ~= "table" then return false, "not a table" end
+    return true, (#codes) .. " loaded"
+  end)
+
+  -- usagi.console_cmd: registers a dev-console command (registry only on
+  -- release builds; the row asserts the registration path runs).
+  probe("init", "usagi.console_cmd", function()
+    State.console_probe_fn = function(args)
+      return true
+    end
+    usagi.console_cmd("probe", "console_probe_fn")
+    return true
+  end)
+
   local eases = { "sine_in", "sine_out", "sine_in_out", "circ_in", "circ_out",
     "circ_in_out", "expo_in", "expo_out", "expo_in_out" }
   probe("init", "util.ease.*", function()
@@ -755,6 +899,41 @@ local function run_update_probes()
     if camera.x ~= 40 then return false, "pop restored " .. camera.x end
     camera.set(0, 0)
     return true
+  end)
+
+  -- v1.7: the camera extras (zoom / view rect / bounds / follow tick).
+  probe("upd", "camera.set_zoom/view/bounds", function()
+    camera.set_zoom(2.0)
+    camera.set_zoom(0.5)
+    camera.set_zoom(1.0) -- restore
+    local x, y, w, h = camera.view()
+    if not (type(x) == "number" and type(w) == "number" and w > 0) then
+      return false, "view " .. tostring(x) .. "," .. tostring(w)
+    end
+    camera.bounds(0, 0, 960, 540)
+    camera.bounds(nil) -- the clear path
+    return true, ("view %.0fx%.0f"):format(w, h)
+  end)
+  probe("upd", "camera.follow/tick", function()
+    local target = { x = 0, y = 0 }
+    camera.follow(target, { lerp = 1.0, instant = true })
+    camera.tick(1 / 60) -- the seam tick entry, exercised directly
+    target.x = 100
+    camera.tick(1 / 60)
+    camera.follow(nil) -- stop following; the view stays
+    return true
+  end)
+  -- anim.auto/frame/halt: the engine-ticked machine registry.
+  probe("upd", "anim.auto/frame/halt", function()
+    local owner = {}
+    local m = anim.new_machine({
+      [1] = { clip = "hit", owner = owner, fps = 14, loop = false },
+    })
+    anim.auto(m)
+    anim.play(m, "hit", owner)
+    local f1 = anim.frame(m)
+    anim.halt(m)
+    return true, ("frame=%s"):format(tostring(f1))
   end)
 
   -- audio buses (P2.2): set/read/persistence on the shared cell.
@@ -1331,6 +1510,334 @@ local function run_draw_probes()
     return true
   end)
 
+  -- ---------------------------------------------------------------------------
+  -- v1.7: the wave-1 outline families (arc, bez, capsule, elli, ngon, pie,
+  -- rrect, poly) + tri_ex/tris_ex, the render targets, the palette family,
+  -- the GPU family (SKIP on non-compute targets), and the g3d raw prims.
+  -- Each row calls the family once; the sample lands on the probe screen.
+  -- ---------------------------------------------------------------------------
+  probe("draw", "shapes.elli elli/elli_ex/elli_fill", function()
+    gfx.elli(24, 26, 14, 7, WHITE)
+    gfx.elli_ex(64, 26, 14, 7, 2, YELLOW)
+    gfx.elli_fill(104, 26, 14, 7, GREEN)
+    gfx.elli_rot_fill(150, 26, 14, 6, 0.4, gfx.COLOR_BLUE)
+    return true
+  end)
+  probe("draw", "shapes.ellis batch x3", function()
+    gfx.ellis({ { 16, 50, 8, 4, RED },
+                { 36, 50, 8, 4, YELLOW, 0.5 },
+                { 56, 50, 8, 4, GREEN } })
+    gfx.ellis_ex({ { 90, 50, 8, 4, 1, WHITE } })
+    gfx.ellis_fill({ { 120, 50, 8, 4, gfx.COLOR_INDIGO } })
+    return true
+  end)
+  probe("draw", "shapes.ngon ngon/ngon_ex/ngon_fill", function()
+    gfx.ngon(24, 84, 12, 6, 0, WHITE)
+    gfx.ngon_ex(64, 84, 12, 5, 0.3, 2, YELLOW)
+    gfx.ngon_fill(104, 84, 12, 3, 0, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.ngons batch x3", function()
+    gfx.ngons({ { 16, 108, 7, 6, 0, RED } })
+    gfx.ngons_ex({ { 40, 108, 7, 5, 0.2, 1, YELLOW } })
+    gfx.ngons_fill({ { 64, 108, 7, 4, 0.5, GREEN }, { 88, 108, 7, 3, 1.0, WHITE } })
+    return true
+  end)
+  probe("draw", "shapes.pie pie/pie_ex/pie_fill", function()
+    gfx.pie(24, 140, 12, math.pi * 0.2, math.pi, WHITE)
+    gfx.pie_ex(64, 140, 12, math.pi, math.pi * 1.7, 2, YELLOW)
+    gfx.pie_fill(104, 140, 12, 0, math.pi * 0.6, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.pies batch x3", function()
+    gfx.pies({ { 16, 164, 7, 0, math.pi, RED } })
+    gfx.pies_ex({ { 40, 164, 7, math.pi, 2 * math.pi, 1, YELLOW } })
+    gfx.pies_fill({ { 64, 164, 7, 0, 1.2, GREEN } })
+    return true
+  end)
+  probe("draw", "shapes.rrect rrect/rrect_ex/rrect_fill", function()
+    gfx.rrect(12, 186, 26, 14, 5, WHITE)
+    gfx.rrect_ex(48, 186, 26, 14, 5, 2, YELLOW)
+    gfx.rrect_fill(84, 186, 26, 14, 5, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.rrects batch x3", function()
+    gfx.rrects({ { 12, 210, 20, 10, 4, RED } })
+    gfx.rrects_ex({ { 40, 210, 20, 10, 4, 1, YELLOW } })
+    gfx.rrects_fill({ { 68, 210, 20, 10, 4, GREEN }, { 96, 210, 20, 10, 2, WHITE } })
+    return true
+  end)
+  probe("draw", "shapes.capsule capsule/ex/fill", function()
+    gfx.capsule(12, 240, 34, 240, 6, WHITE)
+    gfx.capsule_ex(44, 240, 66, 240, 6, 2, YELLOW)
+    gfx.capsule_fill(76, 240, 108, 240, 6, GREEN)
+    return true
+  end)
+  probe("draw", "shapes.capsules batch x3", function()
+    gfx.capsules({ { 12, 262, 30, 262, 5, RED } })
+    gfx.capsules_ex({ { 40, 262, 58, 262, 5, 1, YELLOW } })
+    gfx.capsules_fill({ { 68, 262, 86, 262, 5, GREEN } })
+    return true
+  end)
+  probe("draw", "shapes.arc arc/arc_ex", function()
+    gfx.arc(24, 292, 12, 0, math.pi, WHITE)
+    gfx.arc_ex(64, 292, 12, math.pi, 2 * math.pi, 3, YELLOW)
+    return true
+  end)
+  probe("draw", "shapes.arcs batch x2", function()
+    gfx.arcs({ { 16, 314, 7, 0, math.pi, RED } })
+    gfx.arcs_ex({ { 40, 314, 7, 0, math.pi, 2, YELLOW } })
+    return true
+  end)
+  probe("draw", "shapes.bez2 bez2/bez2_ex", function()
+    gfx.bez2(12, 336, 30, 326, 48, 336, WHITE)
+    gfx.bez2_ex(12, 352, 30, 342, 48, 352, 2, YELLOW)
+    return true
+  end)
+  probe("draw", "shapes.bez3 bez3/bez3_ex", function()
+    gfx.bez3(60, 336, 78, 326, 96, 346, 114, 336, GREEN)
+    gfx.bez3_ex(60, 352, 78, 342, 96, 362, 114, 352, 2, gfx.COLOR_PINK)
+    return true
+  end)
+  probe("draw", "shapes.bez2s/bez3s batches", function()
+    gfx.bez2s({ { 120, 336, 140, 326, 160, 336, RED } })
+    gfx.bez2s_ex({ { 120, 352, 140, 342, 160, 352, 2, YELLOW } })
+    gfx.bez3s({ { 170, 336, 190, 326, 210, 346, 230, 336, GREEN } })
+    gfx.bez3s_ex({ { 170, 352, 190, 342, 210, 362, 230, 352, 2, WHITE } })
+    return true
+  end)
+  probe("draw", "shapes.poly polyline/poly/poly_ex/poly_fill", function()
+    gfx.polyline({ 8, 380, 24, 372, 40, 380 }, WHITE)
+    gfx.polyline_ex({ 8, 396, 24, 388, 40, 396 }, 2, YELLOW)
+    gfx.poly({ 50, 372, 66, 372, 66, 388, 50, 388 }, GREEN)
+    gfx.poly_ex({ 50, 396, 66, 396, 66, 412, 50, 412 }, 2, gfx.COLOR_BLUE)
+    gfx.poly_fill({ 76, 372, 92, 372, 92, 388, 76, 388 }, gfx.COLOR_INDIGO)
+    return true
+  end)
+  probe("draw", "shapes.polylines/polys batches", function()
+    gfx.polylines({ { { 104, 372, 120, 380, 136, 372 }, RED } })
+    gfx.polylines_ex({ { { 104, 396, 120, 404, 136, 396 }, 2, YELLOW } })
+    gfx.polys({ { { 144, 372, 160, 372, 160, 388 }, GREEN } })
+    gfx.polys_ex({ { { 144, 396, 160, 396, 160, 412 }, 2, WHITE } })
+    gfx.polys_fill({ { { 170, 372, 186, 372, 186, 388, 170, 388 }, gfx.COLOR_PINK } })
+    return true
+  end)
+  probe("draw", "shapes.tri_ex/tris_ex strokes", function()
+    gfx.tri_ex(8, 430, 30, 424, 22, 440, 2, WHITE)
+    gfx.tris_ex({ { 36, 430, 58, 424, 50, 440, 2, YELLOW } })
+    return true
+  end)
+
+  -- render targets (P3.1): creation is queued, so the live exercise runs
+  -- deferred in _update via State.target_poll (same pattern as the sprite
+  -- shader poll).
+  probe("draw", "gfx.target_new (queued)", function()
+    gfx.target_new("probe_rt", 64, 32)
+    return true, "exists next frame"
+  end)
+  State.target_poll = { slot = #ROWS + 1, deadline = State.frame_count + 30 }
+
+  -- palette family (P2.13): define/use/colors/names/active, then reset.
+  -- palette_use is refused inside _draw on the engine, so the swap rows run
+  -- deferred in _update via State.palette_poll.
+  probe("draw", "gfx.palette_define", function()
+    gfx.palette_define("probe_theme", { 0xFF0000, "#00ff00", 0x0000FF })
+    local names = gfx.palette_names()
+    local found = false
+    for _, n in ipairs(names) do
+      if n == "probe_theme" then found = true end
+    end
+    if not found then return false, "define missing from names()" end
+    return true, (#names) .. " palettes"
+  end)
+  State.palette_poll = {
+    slot = #ROWS + 1,
+    deadline = State.frame_count + 30,
+    draw_slot = #ROWS + 2,
+  }
+
+  -- GPU family: probe-then-call. gfx.gpu_caps reports the gates; the
+  -- compute-gated families either run (desktop GL 4.3) or raise the
+  -- catchable no-compute error (Android/web/gles) -> SKIP rows there.
+  probe("draw", "gfx.gpu_caps", function()
+    local caps = gfx.gpu_caps()
+    if type(caps) ~= "table" or type(caps.backend) ~= "string" then
+      return false, "caps shape"
+    end
+    return true, caps.backend .. " compute=" .. tostring(caps.compute)
+      .. " particles=" .. tostring(caps.particles)
+  end)
+  probe("draw", "gfx.gpu_part pool (GL 3.3+)", function()
+    local caps = gfx.gpu_caps()
+    if not caps.particles then
+      skip("draw", "gfx.gpu_part pool", "not supported on " .. caps.backend)
+      return true
+    end
+    local ok, h = pcall(gfx.gpu_part_init, 512, { blend = "add" })
+    if not ok then return false, "init: " .. tostring(h) end
+    local n = gfx.gpu_part_spawn({
+      count = 24, angle = 0, spread = 6.28,
+      speed = { 10, 60 }, life = { 0.4, 0.9 },
+      x = 200, y = 150, size = 3, color = gfx.COLOR_YELLOW,
+      shape = "disc", flicker = 0.2,
+    }, h)
+    if n ~= 24 then return false, "spawned " .. tostring(n) end
+    gfx.gpu_part_draw(h)
+    if gfx.gpu_part_count(h) < 1 then return false, "count 0 right after spawn" end
+    gfx.gpu_part_time_scale(0.5, h)
+    gfx.gpu_part_time_scale(1, h)
+    gfx.gpu_part_clear(h)
+    gfx.gpu_part_free(h)
+    return true, "spawn/draw/clear/free ok"
+  end)
+  probe("draw", "gfx.gpu_part_attractors (compute)", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.gpu_part_attractors (compute)",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local h = gfx.gpu_part_init(64)
+    local id = gfx.gpu_part_attractor(160, 120, 200, 0, h)
+    gfx.gpu_part_attractor_set(id, 160, 120, -200, 64, h)
+    gfx.gpu_part_attractor_remove(id, h)
+    gfx.gpu_part_attractor_clear(h)
+    gfx.gpu_part_free(h)
+    return true
+  end)
+  probe("draw", "gfx.gpu_pxs/lines batch draws", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.gpu_pxs/lines batch draws",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local ok_ffi, ffi = pcall(require, "ffi")
+    if not ok_ffi then
+      skip("draw", "gfx.gpu_pxs/lines batch draws", "no ffi (lua55 flavor)")
+      return true
+    end
+    local buf = gfx.buffer(16)
+    local addr = ffi.cast("float*", gfx.buffer_addr(buf))
+    addr[0], addr[1], addr[2], addr[3] = 20, 470, 9, 1
+    addr[4], addr[5], addr[6], addr[7] = 40, 470, 12, 1
+    gfx.gpu_pxs_draw(buf, 2)
+    addr[0], addr[1], addr[2], addr[3], addr[4], addr[5] = 60, 470, 90, 470, 11, 1
+    gfx.gpu_lines_draw(buf, 1)
+    return true
+  end)
+  probe("draw", "gfx.gpu_rects/circs/tris/sspr draws", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.gpu_rects/circs/tris/sspr draws",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local ok_ffi, ffi = pcall(require, "ffi")
+    if not ok_ffi then
+      skip("draw", "gfx.gpu_rects/circs/tris/sspr draws", "no ffi (lua55 flavor)")
+      return true
+    end
+    local buf = gfx.buffer(32)
+    local addr = ffi.cast("float*", gfx.buffer_addr(buf))
+    addr[0], addr[1], addr[2], addr[3], addr[4], addr[5] = 100, 466, 12, 8, 9, 1
+    gfx.gpu_rects_fill_draw(buf, 1)
+    addr[0], addr[1], addr[2], addr[3], addr[4] = 130, 470, 6, 12, 1
+    gfx.gpu_circs_fill_draw(buf, 1)
+    addr[0], addr[1], addr[2], addr[3], addr[4], addr[5], addr[6], addr[7] =
+      150, 462, 162, 462, 156, 478, 14, 1
+    gfx.gpu_tris_fill_draw(buf, 1)
+    addr[0], addr[1] = 180, 470
+    gfx.gpu_sspr_draw(buf, 1, 0, 0, 16, 16, 16, 16, false, false, 0, 1)
+    return true
+  end)
+  probe("draw", "gfx.gpu_points_draw", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.gpu_points_draw",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local ssbo = gfx.ssbo_create(64)
+    gfx.ssbo_write(ssbo, 0, string.pack("<6f", 210, 470, 1, 1, 1, 1))
+    gfx.gpu_points_draw(ssbo, 1, 6, 1)
+    gfx.ssbo_unload(ssbo)
+    return true
+  end)
+  probe("draw", "gfx.ssbo create/write/read/copy/size", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.ssbo create/write/read/copy/size",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local a = gfx.ssbo_create(64, string.pack("<f", 1.5), "dynamic")
+    if gfx.ssbo_size(a) ~= 64 then return false, "size" end
+    local data = gfx.ssbo_read(a, 4, 0)
+    local v = string.unpack("<f", data)
+    if math.abs(v - 1.5) > 1e-4 then return false, "readback " .. tostring(v) end
+    local b = gfx.ssbo_create(64)
+    gfx.ssbo_copy(a, b, 4, 0, 0)
+    gfx.ssbo_unload(a)
+    gfx.ssbo_unload(b)
+    return true
+  end)
+  probe("draw", "gfx.compute load/uniform/dispatch/unload", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.compute load/uniform/dispatch/unload",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    local prog = gfx.compute_load(
+      "#version 430 core\n"
+      .. "layout(local_size_x = 4) in;\n"
+      .. "layout(std430, binding = 0) buffer Out { float data[]; };\n"
+      .. "void main() { data[gl_GlobalInvocationID.x] = 1.0; }")
+    gfx.compute_uniform(prog, "u_unused", 1.0)
+    local buf = gfx.ssbo_create(16)
+    gfx.compute_dispatch(prog, 4, 1, 1, { buf })
+    gfx.compute_unload(prog)
+    gfx.ssbo_unload(buf)
+    return true
+  end)
+  probe("draw", "gfx.sheet_bind/image_bind/unbind", function()
+    local caps = gfx.gpu_caps()
+    if not caps.compute then
+      skip("draw", "gfx.sheet_bind/image_bind/unbind",
+        "no compute on " .. tostring(caps.backend))
+      return true
+    end
+    gfx.sheet_bind(0, "read")
+    gfx.image_bind("probe", 1, "read")
+    gfx.image_unbind(1)
+    gfx.image_unbind(0)
+    return true
+  end)
+
+  -- ordered shader chain (P3.2): set, one uniform per pass, clear.
+  probe("draw", "gfx.shader_chain", function()
+    gfx.shader_chain({ "probe" })
+    gfx.shader_uniform("probe", "u_time", 0.25)
+    gfx.shader_chain(nil) -- back to shader_set semantics
+    return true
+  end)
+
+  -- g3d raw prims: projected line + triangle with the default camera.
+  probe("draw", "shapes.g3d line/tri_fill", function()
+    g3d.line(-1, 0, 0, 1, 0, 0, WHITE)
+    g3d.tri_fill(-1, 0.5, 0, 1, 0.5, 0, 0, 1.5, 0, gfx.COLOR_PINK)
+    return true
+  end)
+
+  -- draw.flush: the queue drain (the upd queue probe queued entries).
+  probe("draw", "draw.flush", function()
+    draw.queue({ text = "probe", x = 0, y = 0, layer = "world", z = 1 })
+    draw.flush()
+    if draw.count() ~= 0 then return false, "queue not consumed" end
+    return true
+  end)
+
   -- post-process shader: set, uniform, one cleared frame under it, unset.
   probe("draw", "gfx.shader_set", function()
     gfx.shader_set("probe")
@@ -1418,6 +1925,68 @@ function _update(dt)
         "API absent (pre-P3.3 build)")
     end
     State.sprite_shader_poll = nil
+  end
+  -- Deferred render-target probe (armed in run_draw_probes): creation
+  -- queues a frame, so begin/draw/end/size/px/exists run once the target
+  -- exists. Recorded at the reserved slot.
+  if State.target_poll then
+    local p = State.target_poll
+    if gfx.target_exists("probe_rt") then
+      local ok, err = pcall(function()
+        local w, h = gfx.target_size("probe_rt")
+        gfx.target_begin("probe_rt")
+        gfx.rect_fill(0, 0, 16, 16, gfx.COLOR_GREEN)
+        gfx.target_end()
+        gfx.target_draw("probe_rt", 200, 440, 1)
+        local r, g, b = gfx.target_px("probe_rt", 4, 4)
+        return w, h, r, g, b
+      end)
+      if ok then
+        local w, h, r, g, b = err
+        if w == 64 and h == 32 and g == gfx.COLOR_GREEN and b == gfx.COLOR_GREEN then
+          record_at(p.slot, "draw", "gfx.target family", "pass",
+            "64x32 begin/draw/px roundtrip")
+        else
+          record_at(p.slot, "draw", "gfx.target family", "fail",
+            ("px readback %s,%s"):format(tostring(g), tostring(b)))
+        end
+      else
+        record_at(p.slot, "draw", "gfx.target family", "fail", tostring(err))
+      end
+    elseif State.frame_count >= p.deadline then
+      record_at(p.slot, "draw", "gfx.target family", "fail",
+        "target never appeared")
+    end
+    State.target_poll = nil
+  end
+  -- Deferred palette swap (armed in run_draw_probes): palette_use is
+  -- refused inside _draw on the engine, so the swap + readback + reset run
+  -- from _update. The draw-side slot records the visual swap frame.
+  if State.palette_poll then
+    local p = State.palette_poll
+    local ok, err = pcall(function()
+      gfx.palette_use("probe_theme")
+      local active = gfx.palette_active()
+      local colors = gfx.palette_colors()
+      local col1 = colors and colors[1]
+      gfx.palette_reset()
+      local after = gfx.palette_active()
+      return active, col1, after
+    end)
+    if ok then
+      local active, col1, after = err
+      if active == "probe_theme" and col1 == "#ff0000" and after == nil then
+        record_at(p.slot, "draw", "gfx.palette_use/colors/reset", "pass",
+          "swap + readback + reset")
+      else
+        record_at(p.slot, "draw", "gfx.palette_use/colors/reset", "fail",
+          ("active=%s col1=%s"):format(tostring(active), tostring(col1)))
+      end
+    else
+      record_at(p.slot, "draw", "gfx.palette_use/colors/reset", "fail",
+        tostring(err))
+    end
+    State.palette_poll = nil
   end
   -- BTN1 / tap flips pages after the suite has run.
   if State.draw_probe_done and (input.pressed(input.BTN1) or input.touch_pressed(1)) then
