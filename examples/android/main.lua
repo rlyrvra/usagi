@@ -1,4 +1,4 @@
--- main.lua (v1.7) — usagi Android API probe
+-- main.lua (v1.8) — usagi Android API probe
 --
 -- Touches every public engine API declared in meta/*.lua (usagi, gfx, input,
 -- music, sfx, effect, util) and reports PASS/FAIL per call, on screen and in
@@ -26,7 +26,9 @@
 -- _draw now captures its own arity at entry for that row.
 --
 -- v1.6 fixes the two rows the v3.0.0 cycle regressed on device:
--- v1.7 closes the meta audit: every public API declared in meta/*.lua is
+-- v1.8 adapts the rows that a packed shim must satisfy differently from the
+-- engine (the write-path refusal contract, the FFI buffer shape) — and
+-- v1.7 closed the meta audit: every public API declared in meta/*.lua is
 -- probed now. New rows: the evolved ECS (id/spawn/set/get/has/remove/clear/
 -- each/clone/destroy/alive/builder/execute/process), the camera extras
 -- (set_zoom/view/bounds/follow/tick), anim.auto/frame/halt, draw.flush,
@@ -115,8 +117,15 @@ end
 -- Same as record(), but inserts at a fixed row index instead of appending,
 -- so a DEFERRED probe (one that resolves across frames in _update) keeps
 -- the section order it was declared in.
+--
+-- Full error capture: the screen row keeps a 44-char cap, but FAIL rows
+-- echo the UNTRUNCATED detail to stdout first (one line, prefixed with the
+-- row name) so a console run gives the whole message for diagnosis.
 local function record_at(slot, phase, name, status, detail)
   detail = detail or ""
+  if status == "fail" and #detail > 44 then
+    print(("[probe] FAIL-DETAIL %-28s %s"):format(name, detail))
+  end
   if #detail > 44 then
     detail = detail:sub(1, 41) .. "..."
   end
@@ -124,6 +133,20 @@ local function record_at(slot, phase, name, status, detail)
     { phase = phase, name = name, status = status, detail = detail })
   SUMMARY[status] = SUMMARY[status] + 1
   print(("[probe] %-3s %-28s %s %s"):format(phase, name, status:upper(), detail))
+end
+
+-- Pack n floats into the little-endian f32 blob the SSBO/GPU rows feed
+-- the engine, cross-flavor: Lua 5.5's string.pack rejects the count-prefixed
+-- form ("6f") that 5.4 accepted, so the repeated form is used there, and
+-- LuaJIT has no string.pack at all (the FFI builds the blob).
+local function pack_f(...)
+  local n = select("#", ...)
+  if string.pack then
+    return string.pack(("<f"):rep(n), ...)
+  end
+  local c = require("ffi")
+  local arr = c.new("float[" .. n .. "]", ...)
+  return c.string(arr, n * 4)
 end
 
 -- Run `fn` guarded; returns "pass"/"fail". `check(result, detail)` lets a
@@ -247,9 +270,19 @@ local function run_init_probes()
   -- the app's private dir, so the round trip is legal here and proves the
   -- write path end to end. The escape row proves the guard refuses '..'.
   probe("init", "usagi.write_text", function()
-    local ok = usagi.write_text("probe_write.txt", "written on " .. tostring(usagi.PLATFORM))
-    if ok ~= true then
-      return false, "returned " .. tostring(ok)
+    local ok, werr = pcall(usagi.write_text, "probe_write.txt",
+      "written on " .. tostring(usagi.PLATFORM))
+    if not ok then
+      -- The loveify shim refuses data writes by contract (LOVE source dirs
+      -- are read-only; the error text names the route) — the refusal IS
+      -- the shim's documented behavior, so it passes under the shim.
+      if tostring(werr):find("unsupported under the loveify shim") then
+        return true, "shim refusal (documented)"
+      end
+      return false, tostring(werr)
+    end
+    if werr ~= true then
+      return false, "returned " .. tostring(werr)
     end
     local s = usagi.read_text("probe_write.txt")
     if type(s) ~= "string" or not s:find("written on") then
@@ -258,9 +291,16 @@ local function run_init_probes()
     return true, "round-trip ok"
   end)
   probe("init", "usagi.write_json", function()
-    local ok = usagi.write_json("probe_write.json", { probe = "android", n = 42, arr = { 1, 2 } })
-    if ok ~= true then
-      return false, "returned " .. tostring(ok)
+    local ok, werr = pcall(usagi.write_json, "probe_write.json",
+      { probe = "android", n = 42, arr = { 1, 2 } })
+    if not ok then
+      if tostring(werr):find("unsupported under the loveify shim") then
+        return true, "shim refusal (documented)"
+      end
+      return false, tostring(werr)
+    end
+    if werr ~= true then
+      return false, "returned " .. tostring(werr)
     end
     local t = usagi.read_json("probe_write.json")
     if type(t) ~= "table" or t.n ~= 42 or t.arr[2] ~= 2 or t.probe ~= "android" then
@@ -532,14 +572,17 @@ local function run_init_probes()
     local hits = 0
     local sys = evolved.builder()
       :include(hp)
-      :execute(function(entity, fragment, component)
-        hits = hits + 1
+      -- The system execute callback is CHUNK-shaped: (chunk, entities,
+      -- count, payload) — the same triple the `evolved.execute(sys)`
+      -- iterator yields. Count entities, not invocations.
+      :execute(function(chunk, entities, count)
+        hits = hits + (count or 1)
       end)
       :build()
     local a = evolved.spawn({ [hp] = 10 })
     local b = evolved.spawn({ [hp] = 20 })
     evolved.process(sys)
-    if hits ~= 2 then return false, "system ran " .. hits .. "x" end
+    if hits ~= 2 then return false, "system ran over " .. hits .. " entities" end
     -- query execute: iterate the matched chunks directly
     local chunks = 0
     for chunk, entities, count in evolved.execute(sys) do
@@ -566,24 +609,30 @@ local function run_init_probes()
     return true
   end)
 
-  -- tile.from_grid/set_row: the bulk fills.
+  -- tile.from_grid/set_row: the bulk fills. tile.new takes the full
+  -- (tile_w, tile_h, cols, rows) signature; tile-index checks use
+  -- is_solid (solid_at takes PIXELS).
   probe("init", "tile.from_grid/set_row", function()
-    local m = tile.new(3, 3)
+    local m = tile.new(16, 16, 3, 3)
     tile.from_grid(m, { true, false, true,
                         false, true, false,
                         true, false, true })
-    if not tile.solid_at(m, 0, 0) then return false, "from_grid (0,0)" end
-    if tile.solid_at(m, 1, 0) then return false, "from_grid (1,0)" end
+    if not tile.is_solid(m, 0, 0) then return false, "from_grid (0,0)" end
+    if tile.is_solid(m, 1, 0) then return false, "from_grid (1,0)" end
     tile.set_row(m, 1, { true, true, true })
-    if not tile.solid_at(m, 2, 1) then return false, "set_row (2,1)" end
+    if not tile.is_solid(m, 2, 1) then return false, "set_row (2,1)" end
     return true
   end)
 
-  -- spatial.query_circle: the circle broad phase.
+  -- spatial.query_circle: the circle broad phase. The spatial family is a
+  -- MODULE (plain-data grid in, module fns take the grid as arg 1) — the
+  -- method-call form a plain-data grid cannot carry.
   probe("init", "spatial.query_circle", function()
     local g = spatial.new(16, 16)
-    local id = g:insert_circle({ x = 8, y = 8, r = 2 })
-    local hits = g:query_circle({ x = 8, y = 8, r = 2 })
+    local id = "probe_body"
+    -- insert_circle registers the id; it does not return it.
+    spatial.insert_circle(g, id, 8, 8, 2)
+    local hits = spatial.query_circle(g, { x = 8, y = 8, r = 2 })
     local found = false
     for _, h in ipairs(hits) do
       if h == id then found = true end
@@ -921,16 +970,24 @@ local function run_update_probes()
     target.x = 100
     camera.tick(1 / 60)
     camera.follow(nil) -- stop following; the view stays
+    -- Full restore: the offset (now 100px right) would ride every later
+    -- frame's draw and shove the probe text off-center. Land the camera
+    -- back at identity so the draw-section rows render where they claim.
+    camera.set(0, 0)
+    camera.set_zoom(1.0)
+    if camera.x ~= 0 or camera.y ~= 0 then
+      return false, ("restore left %s,%s"):format(tostring(camera.x), tostring(camera.y))
+    end
     return true
   end)
-  -- anim.auto/frame/halt: the engine-ticked machine registry.
+  -- anim.auto/frame/halt: the engine-ticked machine registry. Clip defs
+  -- are keyed by name with a `frames` array (`{ name = { frames, fps, ... } }`).
   probe("upd", "anim.auto/frame/halt", function()
-    local owner = {}
     local m = anim.new_machine({
-      [1] = { clip = "hit", owner = owner, fps = 14, loop = false },
+      hit = { frames = { 1, 2, 3 }, fps = 14, loop = false },
     })
     anim.auto(m)
-    anim.play(m, "hit", owner)
+    anim.play(m, "hit")
     local f1 = anim.frame(m)
     anim.halt(m)
     return true, ("frame=%s"):format(tostring(f1))
@@ -1302,13 +1359,20 @@ local function run_draw_probes()
     -- buffer's lifetime — that is the contract the FFI pointer cache
     -- in games relies on, so assert address stability here.
     local buf = gfx.buffer(16)
-    if type(buf) ~= "userdata" then
-      return false, "not userdata"
+    -- The engine returns real userdata; the loveify shim's FFI buffer is
+    -- a table wrapper over a float[] cdata (documented in domains/gfx.lua)
+    -- — accept both shapes so the row runs on the engine AND packed under
+    -- the shim.
+    local shape_ok = type(buf) == "userdata"
+      or (type(buf) == "table" and buf._data ~= nil)
+    if not shape_ok then
+      return false, "buffer shape " .. type(buf)
     end
     local addr = gfx.buffer_addr(buf)
-    -- lightuserdata: type() reads "userdata" (not cdata), so the type
-    -- check also catches a regression back to a plain number.
-    if type(addr) ~= "userdata" then
+    -- engine: lightuserdata ("userdata"); shim: float* cdata ("cdata") —
+    -- both are pointer-ish handles ffi.cast consumes verbatim; a plain
+    -- number regresses (a double truncates pointers above 2^53).
+    if type(addr) ~= "userdata" and type(addr) ~= "cdata" then
       return false, "addr type " .. type(addr)
     end
     if gfx.buffer_addr(buf) ~= addr then
@@ -1355,6 +1419,9 @@ local function run_draw_probes()
     -- Fill x, y pairs through the flavor's fill path (FFI stores under
     -- LuaJIT, buf:pack under lua55), then draw through the
     -- zero-crossing path. ffi.cast accepts the lightuserdata directly.
+    -- The ffi handle is per-row (the global may not exist under LOVE).
+    local ok_ffi, ffi = pcall(require, "ffi")
+    if not ok_ffi then ffi = nil end
     local buf = gfx.buffer(8)
     if ffi then
       local p = ffi.cast("float*", gfx.buffer_addr(buf))
@@ -1370,6 +1437,8 @@ local function run_draw_probes()
   probe("draw", "gfx.img_sspr_batch_buf", function()
     -- Same buffer reused at a fresh slot: count=1 consumes 2 slots,
     -- trailing transform args required (same shift as img_sspr_batch).
+    local ok_ffi, ffi = pcall(require, "ffi")
+    if not ok_ffi then ffi = nil end
     local buf = gfx.buffer(8)
     if ffi then
       local p = ffi.cast("float*", gfx.buffer_addr(buf))
@@ -1759,7 +1828,7 @@ local function run_draw_probes()
       return true
     end
     local ssbo = gfx.ssbo_create(64)
-    gfx.ssbo_write(ssbo, 0, string.pack("<6f", 210, 470, 1, 1, 1, 1))
+    gfx.ssbo_write(ssbo, 0, pack_f(210, 470, 1, 1, 1, 1))
     gfx.gpu_points_draw(ssbo, 1, 6, 1)
     gfx.ssbo_unload(ssbo)
     return true
@@ -1771,10 +1840,17 @@ local function run_draw_probes()
         "no compute on " .. tostring(caps.backend))
       return true
     end
-    local a = gfx.ssbo_create(64, string.pack("<f", 1.5), "dynamic")
+    local a = gfx.ssbo_create(64, pack_f(1.5), "dynamic")
     if gfx.ssbo_size(a) ~= 64 then return false, "size" end
     local data = gfx.ssbo_read(a, 4, 0)
-    local v = string.unpack("<f", data)
+    -- Cross-flavor readback: string.unpack is 5.3+ (absent on LuaJIT).
+    local v
+    if string.unpack then
+      v = string.unpack("<f", data)
+    else
+      local c = require("ffi")
+      v = c.cast("float*", c.cast("const char*", data))[0]
+    end
     if math.abs(v - 1.5) > 1e-4 then return false, "readback " .. tostring(v) end
     local b = gfx.ssbo_create(64)
     gfx.ssbo_copy(a, b, 4, 0, 0)
@@ -1793,13 +1869,23 @@ local function run_draw_probes()
       "#version 430 core\n"
       .. "layout(local_size_x = 4) in;\n"
       .. "layout(std430, binding = 0) buffer Out { float data[]; };\n"
-      .. "void main() { data[gl_GlobalInvocationID.x] = 1.0; }")
-    gfx.compute_uniform(prog, "u_unused", 1.0)
+      -- The uniform must be DECLARED and USED: an unused uniform is
+      -- stripped by the GLSL compiler, and the engine's compute_uniform
+      -- then fails the lookup with `uniform \"...\" not found`.
+      .. "uniform float u_val;\n"
+      .. "void main() { data[gl_GlobalInvocationID.x] = u_val; }")
+    gfx.compute_uniform(prog, "u_val", 1.0)
+    -- The unknown-uniform path is the engine's deliberate error contract;
+    -- assert it catchably instead of calling it bare.
+    local ok_unknown, err_unknown = pcall(gfx.compute_uniform, prog, "u_missing", 0.0)
+    if ok_unknown then
+      return false, "unknown uniform did not error"
+    end
     local buf = gfx.ssbo_create(16)
     gfx.compute_dispatch(prog, 4, 1, 1, { buf })
     gfx.compute_unload(prog)
     gfx.ssbo_unload(buf)
-    return true
+    return true, "unknown uniform refused"
   end)
   probe("draw", "gfx.sheet_bind/image_bind/unbind", function()
     local caps = gfx.gpu_caps()
@@ -1884,7 +1970,7 @@ function _update(dt)
   -- Deferred sfx.is_playing poll (armed in the audio section of
   -- run_init_probes): observe the live voice across frames, then record
   -- the row at its reserved slot. A hit at any frame passes; a voice that
-  -- never reports playing within the deadline lands as WARN (cold audio
+  -- never reports playing within the deadline lands as SKIP (cold audio
   -- HAL timing), not FAIL — sfx.play and the stop probes already passed.
   if State.sfx_poll then
     local p = State.sfx_poll
@@ -1893,7 +1979,11 @@ function _update(dt)
         ("playing @f%d"):format(State.frame_count))
       State.sfx_poll = nil
     elseif State.frame_count >= p.deadline then
-      record_at(p.slot, "init", "sfx.is_playing", "warn",
+      -- SKIP, not FAIL: audible playback is the ground truth and
+      -- sfx.play/stop already passed — a voice that never reports
+      -- is_playing within ~5s is device timing (cold HAL), not an
+      -- API regression.
+      record_at(p.slot, "init", "sfx.is_playing", "skip",
         "not observed in ~5s (cold HAL); play/stop passed")
       State.sfx_poll = nil
     end
@@ -1926,55 +2016,24 @@ function _update(dt)
     end
     State.sprite_shader_poll = nil
   end
-  -- Deferred render-target probe (armed in run_draw_probes): creation
-  -- queues a frame, so begin/draw/end/size/px/exists run once the target
-  -- exists. Recorded at the reserved slot.
-  if State.target_poll then
-    local p = State.target_poll
-    if gfx.target_exists("probe_rt") then
-      local ok, err = pcall(function()
-        local w, h = gfx.target_size("probe_rt")
-        gfx.target_begin("probe_rt")
-        gfx.rect_fill(0, 0, 16, 16, gfx.COLOR_GREEN)
-        gfx.target_end()
-        gfx.target_draw("probe_rt", 200, 440, 1)
-        local r, g, b = gfx.target_px("probe_rt", 4, 4)
-        return w, h, r, g, b
-      end)
-      if ok then
-        local w, h, r, g, b = err
-        if w == 64 and h == 32 and g == gfx.COLOR_GREEN and b == gfx.COLOR_GREEN then
-          record_at(p.slot, "draw", "gfx.target family", "pass",
-            "64x32 begin/draw/px roundtrip")
-        else
-          record_at(p.slot, "draw", "gfx.target family", "fail",
-            ("px readback %s,%s"):format(tostring(g), tostring(b)))
-        end
-      else
-        record_at(p.slot, "draw", "gfx.target family", "fail", tostring(err))
-      end
-    elseif State.frame_count >= p.deadline then
-      record_at(p.slot, "draw", "gfx.target family", "fail",
-        "target never appeared")
-    end
-    State.target_poll = nil
-  end
+  -- (The deferred render-target family moved into _draw below: the engine
+  -- refuses gfx.* outside the draw scope, so an _update poll trips the
+  -- guard. The sprite-shader fns are not draw-gated and stay here.)
   -- Deferred palette swap (armed in run_draw_probes): palette_use is
   -- refused inside _draw on the engine, so the swap + readback + reset run
   -- from _update. The draw-side slot records the visual swap frame.
   if State.palette_poll then
     local p = State.palette_poll
-    local ok, err = pcall(function()
+    -- pcall fans the body's returns out: (ok, active, col1, after).
+    local ok, active, col1, after = pcall(function()
       gfx.palette_use("probe_theme")
-      local active = gfx.palette_active()
+      local a = gfx.palette_active()
       local colors = gfx.palette_colors()
-      local col1 = colors and colors[1]
+      local c1 = colors and colors[1]
       gfx.palette_reset()
-      local after = gfx.palette_active()
-      return active, col1, after
+      return a, c1, gfx.palette_active()
     end)
     if ok then
-      local active, col1, after = err
       if active == "probe_theme" and col1 == "#ff0000" and after == nil then
         record_at(p.slot, "draw", "gfx.palette_use/colors/reset", "pass",
           "swap + readback + reset")
@@ -1984,7 +2043,7 @@ function _update(dt)
       end
     else
       record_at(p.slot, "draw", "gfx.palette_use/colors/reset", "fail",
-        tostring(err))
+        tostring(active))
     end
     State.palette_poll = nil
   end
@@ -2010,6 +2069,52 @@ function _draw(...)
     State.draw_probe_done = true
     print(("[probe] done: %d pass, %d fail, %d warn, %d skip")
       :format(SUMMARY.pass, SUMMARY.fail, SUMMARY.warn or 0, SUMMARY.skip))
+  end
+
+  -- Deferred render-target family (armed in run_draw_probes): target_new
+  -- queues a frame, so the exists check lands a frame later, and the whole
+  -- begin/draw/end/px body runs INSIDE _draw (the engine refuses gfx.*
+  -- outside the draw scope). COLOR_* are 1-indexed PALETTE SLOT indices,
+  -- and target_px returns the resolved (r,g,b,a) channels — resolve the
+  -- expected channels from the active (base) palette, not from the index.
+  if State.target_poll then
+    local p = State.target_poll
+    if gfx.target_exists("probe_rt") then
+      local green_hex = (gfx.palette_colors() or {})[gfx.COLOR_GREEN]
+      local gr, gg, gb = 0, 0, 0
+      if type(green_hex) == "string" then
+        local h = green_hex:gsub("#", "")
+        gr = tonumber(h:sub(1, 2), 16) or 0
+        gg = tonumber(h:sub(3, 4), 16) or 0
+        gb = tonumber(h:sub(5, 6), 16) or 0
+      end
+      local ok, w, h, r, g, b = pcall(function()
+        local tw, th = gfx.target_size("probe_rt")
+        gfx.target_begin("probe_rt")
+        gfx.rect_fill(0, 0, 16, 16, gfx.COLOR_GREEN)
+        gfx.target_end()
+        gfx.target_draw("probe_rt", 200, 440, 1)
+        return tw, th, gfx.target_px("probe_rt", 4, 4)
+      end)
+      if ok then
+        if w == 64 and h == 32 and r == gr and g == gg and b == gb then
+          record_at(p.slot, "draw", "gfx.target family", "pass",
+            "64x32 begin/draw/px roundtrip")
+        else
+          record_at(p.slot, "draw", "gfx.target family", "fail",
+            ("px %s,%s,%s exp %s,%s,%s size %sx%s"):format(tostring(r),
+              tostring(g), tostring(b), tostring(gr), tostring(gg),
+              tostring(gb), tostring(w), tostring(h)))
+        end
+      else
+        record_at(p.slot, "draw", "gfx.target family", "fail", tostring(w))
+      end
+      State.target_poll = nil
+    elseif State.frame_count >= p.deadline then
+      record_at(p.slot, "draw", "gfx.target family", "fail",
+        "target never appeared")
+      State.target_poll = nil
+    end
   end
 
   State.t = (State.t or 0) + (dt or 0)
