@@ -38,11 +38,45 @@ const LOVE2D_INIT_LUA: &str = include_str!("../../examples/shims/loveify/init.lu
 const LOVE2D_CORE_LUA: &str = include_str!("../../examples/shims/loveify/core.lua");
 const LOVE2D_GUIDE_MD: &str = include_str!("../../examples/shims/loveify/syntax_conversion.md");
 const LOVE2D_CONF_LUA: &str = include_str!("../../examples/shims/loveify/conf.lua");
-/// The love2d domain modules, canonical order (= the monolith section order).
+/// The love2d domain modules, canonical order (= the monolith section order;
+/// the v3.1.0 wave-surface extension modules sit right after gfx — they
+/// extend the same gfx global, deps-gated on it).
 const LOVE2D_DOMAINS: &[(&str, &str)] = &[
     (
         "gfx",
         include_str!("../../examples/shims/loveify/domains/gfx.lua"),
+    ),
+    (
+        "shapes",
+        include_str!("../../examples/shims/loveify/domains/shapes.lua"),
+    ),
+    (
+        "fx",
+        include_str!("../../examples/shims/loveify/domains/fx.lua"),
+    ),
+    (
+        "ambient",
+        include_str!("../../examples/shims/loveify/domains/ambient.lua"),
+    ),
+    (
+        "faux3",
+        include_str!("../../examples/shims/loveify/domains/faux3.lua"),
+    ),
+    (
+        "palette",
+        include_str!("../../examples/shims/loveify/domains/palette.lua"),
+    ),
+    (
+        "gpupart",
+        include_str!("../../examples/shims/loveify/domains/gpupart.lua"),
+    ),
+    (
+        "gpudraw",
+        include_str!("../../examples/shims/loveify/domains/gpudraw.lua"),
+    ),
+    (
+        "g3d",
+        include_str!("../../examples/shims/loveify/domains/g3d.lua"),
     ),
     (
         "input",

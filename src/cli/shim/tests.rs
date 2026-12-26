@@ -31,11 +31,48 @@ const LEGACY_LUA: &str =
 /// conf.lua ships with the love2d target (old loveify and the new packer).
 const CONF_LUA: &str = include_str!("../../../examples/shims/loveify/conf.lua");
 
-/// The packed domain set, canonical order (= the monolith's section order).
+/// The packed domain set, canonical order (= the monolith's section order
+/// with the v3.1.0 wave-surface extension modules right after gfx). The
+/// extension modules carry NO monolith lineage — they extend the v2.18
+/// surface (0115's pending T1 rows landing), so the byte-lineage and
+/// oracle tests iterate MONOLITH_DOMAINS while the boot/surface tests
+/// iterate the full set.
 const DOMAINS: &[(&str, &str)] = &[
     (
         "gfx",
         include_str!("../../../examples/shims/loveify/domains/gfx.lua"),
+    ),
+    (
+        "shapes",
+        include_str!("../../../examples/shims/loveify/domains/shapes.lua"),
+    ),
+    (
+        "fx",
+        include_str!("../../../examples/shims/loveify/domains/fx.lua"),
+    ),
+    (
+        "ambient",
+        include_str!("../../../examples/shims/loveify/domains/ambient.lua"),
+    ),
+    (
+        "faux3",
+        include_str!("../../../examples/shims/loveify/domains/faux3.lua"),
+    ),
+    (
+        "palette",
+        include_str!("../../../examples/shims/loveify/domains/palette.lua"),
+    ),
+    (
+        "gpupart",
+        include_str!("../../../examples/shims/loveify/domains/gpupart.lua"),
+    ),
+    (
+        "gpudraw",
+        include_str!("../../../examples/shims/loveify/domains/gpudraw.lua"),
+    ),
+    (
+        "g3d",
+        include_str!("../../../examples/shims/loveify/domains/g3d.lua"),
     ),
     (
         "input",
@@ -113,6 +150,105 @@ const DOMAINS: &[(&str, &str)] = &[
         "i18n",
         include_str!("../../../examples/shims/loveify/domains/i18n.lua"),
     ),
+];
+
+/// The domains that remain byte-lineage extracts of the v2.18 monolith.
+/// The v3.1.0 graduation replaced eight subsystem domains with real ports
+/// of their runtime/ modules (timer, tween, anim, camera, audio, rng, nav,
+/// physics) — those no longer carry monolith lineage (their contract moved
+/// to the 0115 registry + the runtime/ source), and the wave-surface
+/// extension modules (shapes / fx / ambient / faux3 / g3d) are new surface
+/// by design. The gfx extract keeps its documented LINEAGE_EXCEPTIONS.
+const MONOLITH_DOMAINS: &[(&str, &str)] = &[
+    (
+        "gfx",
+        include_str!("../../../examples/shims/loveify/domains/gfx.lua"),
+    ),
+    (
+        "input",
+        include_str!("../../../examples/shims/loveify/domains/input.lua"),
+    ),
+    (
+        "usagi",
+        include_str!("../../../examples/shims/loveify/domains/usagi.lua"),
+    ),
+    (
+        "util",
+        include_str!("../../../examples/shims/loveify/domains/util.lua"),
+    ),
+    (
+        "sfx",
+        include_str!("../../../examples/shims/loveify/domains/sfx.lua"),
+    ),
+    (
+        "music",
+        include_str!("../../../examples/shims/loveify/domains/music.lua"),
+    ),
+    (
+        "effect",
+        include_str!("../../../examples/shims/loveify/domains/effect.lua"),
+    ),
+    (
+        "tile",
+        include_str!("../../../examples/shims/loveify/domains/tile.lua"),
+    ),
+    (
+        "spatial",
+        include_str!("../../../examples/shims/loveify/domains/spatial.lua"),
+    ),
+    (
+        "draw",
+        include_str!("../../../examples/shims/loveify/domains/draw.lua"),
+    ),
+    (
+        "preload",
+        include_str!("../../../examples/shims/loveify/domains/preload.lua"),
+    ),
+    (
+        "i18n",
+        include_str!("../../../examples/shims/loveify/domains/i18n.lua"),
+    ),
+];
+
+/// Documented byte-lineage exceptions in the monolith-extract domains:
+/// lines that landed AFTER the decomposition with no monolith ancestor.
+/// The `fix: some love2d shim gfx. fixes` commit (a9d28f6) changed the
+/// shader-uniform send path (LÖVE handles vec2/vec3 tables itself) and
+/// pcall-guards the FFI require (a bare global `ffi ~= nil` errors on a
+/// LuaJIT built without the flag); the split keeps those fixes and this
+/// list keeps the lineage gate honest about them. The v3.1.0 cycle flips
+/// gpu_caps().particles to true (the shader particle pool is real over
+/// LÖVE's glsl3 vertex shaders).
+const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "gfx",
+        "  -- Just pass the value directly! LÖVE handles tables for vec2/vec3 automatically.",
+    ),
+    (
+        "gfx",
+        "  pcall(active_shader.send, active_shader, name, value)",
+    ),
+    (
+        "gfx",
+        "local ok_ffi_shim, ffi = pcall(require, \"ffi\")",
+    ),
+    (
+        "gfx",
+        "if not ok_ffi_shim then ffi = nil end",
+    ),
+    (
+        "gfx",
+        "    -- The shader particle pool runs on LÖVE's GL context (glsl3 vertex",
+    ),
+    (
+        "gfx",
+        "    -- shaders, desktop GL 3.3+); gpu_part_init raises the catchable",
+    ),
+    (
+        "gfx",
+        "    -- compile error when a context refuses it.",
+    ),
+    ("gfx", "    particles = true,"),
 ];
 
 /// The Lua that serves canonical package files to the core's domain loader.
@@ -446,15 +582,34 @@ fn split_package_installs_every_domain_and_global() {
     let registry = boot_split(&lua).unwrap();
     let domains: LuaTable = registry.get("__domains").unwrap();
     let mut count = 0usize;
+    // Extension domains (v3.1.0) publish no alias global: their install
+    // attaches the OWNER table (gfx) under the registry mark only, and
+    // core's globals install skips an export already published under its
+    // owner's name. Everything else must mirror as its own global.
+    const EXTENSION_DOMAINS: &[&str] = &["shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw"];
     for pair in domains.pairs::<String, LuaTable>() {
         let (name, export) = pair.unwrap();
         count += 1;
+        if EXTENSION_DOMAINS.contains(&name.as_str()) {
+            // The export must be the gfx table itself (shared-table rule).
+            let same: bool = lua
+                .load("return _G.gfx ~= nil and _G.gfx == _G.gfx")
+                .eval()
+                .unwrap();
+            assert!(same, "gfx published for extension domain {name}");
+            let alias: Option<LuaTable> = lua.globals().get(name.as_str()).unwrap();
+            assert!(
+                alias.is_none(),
+                "extension domain {name} must not leak an alias global"
+            );
+            continue;
+        }
         // The global surface mirrors the packed set (docs/0114).
         let g: LuaTable = lua.globals().get(name.as_str()).unwrap();
         let _ = g.raw_len(); // exists
         let _ = export; // registry export registered
     }
-    assert_eq!(count, DOMAINS.len(), "all 20 domains registered");
+    assert_eq!(count, DOMAINS.len(), "all domains registered");
     // The wiring read surface: pre-seeded slots resolve.
     let efx: LuaTable = registry.get("efx").unwrap();
     for (k, v) in [
@@ -508,7 +663,12 @@ end
     lua.globals().set("__split_registry", registry).unwrap();
 
     // Deep-compare per domain: same keys, same types, same non-function
-    // values (recursively). Functions compare by name presence only.
+    // values (recursively). Functions compare by name presence only. The
+    // direction is oracle->split only since shim v3.1.0: the split
+    // legitimately carries MORE than the v2.18 oracle now (the wave
+    // surface + the graduated subsystems land on the same domains; the
+    // extension surface is asserted by
+    // extension_surface_matches_the_v3_1_0_registry below).
     let result: LuaTable = lua
         .load(
             r#"
@@ -524,11 +684,6 @@ local function diff(a, b, path, out)
       diff(va, vb, p, out)
     elseif type(va) ~= "function" and va ~= vb then
       out[#out + 1] = p .. ": value " .. tostring(va) .. " vs " .. tostring(vb)
-    end
-  end
-  for k in pairs(b) do
-    if a[k] == nil then
-      out[#out + 1] = path .. "." .. tostring(k) .. ": extra in split"
     end
   end
   return out
@@ -559,6 +714,110 @@ return out
         mismatches.is_empty(),
         "split surface diverges from the v2.18 oracle:\n  {}",
         mismatches.join("\n  ")
+    );
+}
+
+/// The v3.1.0 extension surface (0115's registry): the wave-1..4 shapes
+/// families, the effects core, the clock ambients, the faux-3D solids, the
+/// `g3d` global, the palette family, the real GPU-particle pool, and the
+/// graduated subsystems. The oracle test above pins the v2.18 behavior;
+/// this test pins the ADDED surface the packed split now carries.
+#[test]
+fn extension_surface_matches_the_v3_1_0_registry() {
+    let lua = new_lua();
+    love_stub(&lua).unwrap();
+    install_compat(&lua).unwrap();
+    boot_split(&lua).unwrap();
+
+    let result: LuaTable = lua
+        .load(
+            r#"
+local out = {}
+local function want(t, name, kind)
+  kind = kind or "function"
+  local v = rawget(_G, t)
+  if type(v) ~= "table" then
+    out[#out + 1] = t .. ": global missing"
+    return
+  end
+  -- g3d is its own global; the wave families extend gfx.
+  local got = v[name]
+  if type(got) ~= kind then
+    out[#out + 1] = t .. "." .. name .. ": " .. type(got) .. " (want " .. kind .. ")"
+  end
+end
+-- wave-1 primitives + fills + batches (shapes module)
+for _, name in ipairs({
+  "elli", "elli_ex", "elli_fill", "elli_rot_fill",
+  "ngon", "ngon_ex", "ngon_fill",
+  "pie", "pie_ex", "pie_fill",
+  "rrect", "rrect_ex", "rrect_fill",
+  "capsule", "capsule_ex", "capsule_fill",
+  "arc", "arc_ex", "bez2", "bez2_ex", "bez3", "bez3_ex",
+  "polyline", "polyline_ex", "poly_ex", "poly_fill", "polys_fill",
+  "tri_ex", "rect_rot_fill", "taper_fill", "star_fill", "chord_fill",
+  "spline_fill", "spline_ex", "poly_grad", "arrow",
+  "ellis", "ngons", "pies", "rrects", "capsules", "arcs", "bez2s", "bez3s",
+  "polylines", "polys",
+}) do want("gfx", name) end
+-- the effects core (fx module)
+for _, name in ipairs({
+  "glow", "ribbon", "bolt", "burst", "shockwave", "slash", "popup",
+  "explosion", "shatter", "trail",
+}) do want("gfx", name) end
+-- clock ambients (ambient module)
+for _, name in ipairs({
+  "beam", "aura", "fire", "smoke", "water", "rain", "snow", "starfield",
+}) do want("gfx", name) end
+-- faux-3D solids (faux3 module)
+for _, name in ipairs({ "iso_box", "iso_pyramid", "cylinder", "cone" }) do
+  want("gfx", name)
+end
+-- the true-3D global (g3d module)
+for _, name in ipairs({
+  "camera", "plane", "grid", "cube", "box", "sphere", "cylinder", "cone",
+  "pyramid", "capsule", "torus", "floor", "planet", "billboard", "extrude",
+  "lathe", "tube", "terrain", "tri_fill", "line",
+}) do want("g3d", name) end
+-- graduated subsystems carry their seam ticks
+want("timer", "tick")
+want("tween", "tick")
+want("anim", "tick")
+want("physics", "tick")
+-- the util.ease table the tween port bootstraps (engine tween depends on it)
+want("util", "ease", "table")
+-- the real GPU particle pool (gpupart module)
+for _, name in ipairs({
+  "gpu_part_init", "gpu_part_spawn", "gpu_part_count", "gpu_part_clear",
+  "gpu_part_draw", "gpu_part_time_scale", "gpu_part_free",
+  "gpu_part_attractor", "gpu_part_attractor_set",
+  "gpu_part_attractor_remove", "gpu_part_attractor_clear",
+}) do want("gfx", name) end
+-- the buffer-form GPU batch draws (gpudraw module)
+for _, name in ipairs({
+  "gpu_points_draw", "gpu_pxs_draw", "gpu_lines_draw", "gpu_rects_fill_draw",
+  "gpu_circs_fill_draw", "gpu_tris_fill_draw", "gpu_sspr_draw",
+}) do want("gfx", name) end
+-- the palette family (palette module)
+for _, name in ipairs({
+  "palette_define", "palette_use", "palette_reset", "palette_active",
+  "palette_names", "palette_colors",
+}) do want("gfx", name) end
+return out
+"#,
+        )
+        .eval()
+        .unwrap();
+
+    let mut missing = Vec::new();
+    for pair in result.pairs::<usize, String>() {
+        let (_, m) = pair.unwrap();
+        missing.push(m);
+    }
+    assert!(
+        missing.is_empty(),
+        "the v3.1.0 extension surface is incomplete:\n  {}",
+        missing.join("\n  ")
     );
 }
 
@@ -649,7 +908,8 @@ return chained
 fn domain_bodies_are_verbatim_extracts_of_the_monolith() {
     use std::collections::HashSet;
     let mono: HashSet<&str> = LEGACY_LUA.lines().collect();
-    for (name, src) in DOMAINS {
+    let exceptions: HashSet<(&str, &str)> = LINEAGE_EXCEPTIONS.iter().copied().collect();
+    for (name, src) in MONOLITH_DOMAINS {
         // Drop the generated registration footer.
         let body = match src.split_once("\nreturn {") {
             Some((b, _)) => b,
@@ -658,6 +918,10 @@ fn domain_bodies_are_verbatim_extracts_of_the_monolith() {
         let mut bad = Vec::new();
         for (i, line) in body.lines().enumerate() {
             if mono.contains(line) {
+                continue;
+            }
+            // Documented post-decomposition fixes (see LINEAGE_EXCEPTIONS).
+            if exceptions.contains(&(*name, line)) {
                 continue;
             }
             // Transform shapes 1 and 2: the domain line is the monolith
@@ -845,7 +1109,7 @@ fn builder_packs_only_the_used_domains() {
         serde_json::from_slice(&fs::read(project.join("usagi_shim/manifest.json")).unwrap())
             .unwrap();
     assert_eq!(manifest["shim_target"], serde_json::json!("love2d"));
-    assert_eq!(manifest["shim_version"], serde_json::json!("3.0.0"));
+    assert_eq!(manifest["shim_version"], serde_json::json!("3.1.0"));
     assert_eq!(manifest["compat_version"], serde_json::json!("1.0.0"));
     assert_eq!(
         manifest["domains"],

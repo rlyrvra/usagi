@@ -2,13 +2,21 @@
   "name": "love2d",
   "direction": "outbound",
   "runtime": "Love2D 11.5 / LuaJIT 2.1",
-  "shim_version": "3.0.0",
+  "shim_version": "3.1.0",
   "compat": "../lib/compat.lua",
   "compat_version": "1.0.0",
   "core": "core.lua",
   "core_deps": ["usagi"],
   "domains": {
     "gfx": { "file": "domains/gfx.lua", "deps": [] },
+    "shapes": { "file": "domains/shapes.lua", "deps": ["gfx"] },
+    "fx": { "file": "domains/fx.lua", "deps": ["gfx"] },
+    "ambient": { "file": "domains/ambient.lua", "deps": ["gfx"] },
+    "faux3": { "file": "domains/faux3.lua", "deps": ["gfx"] },
+    "palette": { "file": "domains/palette.lua", "deps": ["gfx"] },
+    "gpupart": { "file": "domains/gpupart.lua", "deps": ["gfx"] },
+    "gpudraw": { "file": "domains/gpudraw.lua", "deps": ["gfx"] },
+    "g3d": { "file": "domains/g3d.lua", "deps": ["gfx"] },
     "input": { "file": "domains/input.lua", "deps": [] },
     "usagi": { "file": "domains/usagi.lua", "deps": [] },
     "util": { "file": "domains/util.lua", "deps": [] },
@@ -30,7 +38,8 @@
     "i18n": { "file": "domains/i18n.lua", "deps": [] }
   },
   "canonical_order": [
-    "gfx", "input", "usagi", "util", "sfx", "music", "effect", "timer",
+    "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d",
+    "input", "usagi", "util", "sfx", "music", "effect", "timer",
     "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics",
     "spatial", "draw", "preload", "i18n"
   ],

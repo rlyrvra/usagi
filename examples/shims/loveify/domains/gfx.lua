@@ -1240,15 +1240,20 @@ function gfx.sprite_shader_active()
   return nil
 end
 
--- --- gpu / compute (no-op on Love) ---
+-- --- gpu / compute (compute + SSBO are no-ops on Love; the shader
+-- particle pool and the buffer-form GPU batch draws are real) ---
 
--- The desktop-GL family (compute, SSBOs, the GPU batch draws and the
--- particle pool) has no Love equivalent: Love never exposes compute
--- shaders or SSBOs. Ported code keeps RUNNING through placeholder
--- tokens - compute_load / ssbo_create return lightweight tables the
--- other calls accept and ignore - and gfx.gpu_caps().compute stays
--- false, which is the documented probe-and-fallback signal (the same
--- contract engine code uses on the GL-3.3 stub targets).
+-- The compute + SSBO family has no Love equivalent: Love 11.5 never
+-- exposes compute shaders or SSBOs. Ported code keeps RUNNING through
+-- placeholder tokens - compute_load / ssbo_create return lightweight
+-- tables the other calls accept and ignore - and gfx.gpu_caps().compute
+-- stays false, which is the documented probe-and-fallback signal (the
+-- same contract engine code uses on the GL-3.3 stub targets).
+-- The SHADER PARTICLE POOL is real: LÖVE 11.5's shader language carries
+-- the engine's closed-form vertex-shader design (domains/gpupart.lua),
+-- so gpu_caps().particles reports true. The GPU BATCH DRAWS accept the
+-- gfx.buffer staging form (the FFI float array the shim owns) and draw
+-- it CPU-side; the SSBO form stays engine-only (domains/gpudraw.lua).
 gpu_note_shown = false
 function gpu_note(fn_name)
   if not gpu_note_shown then
@@ -1266,7 +1271,10 @@ function gfx.gpu_caps()
     backend = "love",
     gl = gl_version,
     compute = false,
-    particles = false,
+    -- The shader particle pool runs on LÖVE's GL context (glsl3 vertex
+    -- shaders, desktop GL 3.3+); gpu_part_init raises the catchable
+    -- compile error when a context refuses it.
+    particles = true,
   }
 end
 
@@ -1349,25 +1357,11 @@ function gfx.image_unbind(unit)
   gpu_note("gfx.image_unbind")
 end
 
-function gfx.gpu_part_init(cap)
-  gpu_note("gfx.gpu_part_init")
-end
-
-function gfx.gpu_part_spawn(specs)
-  gpu_note("gfx.gpu_part_spawn")
-end
-
-function gfx.gpu_part_count()
-  return 0
-end
-
-function gfx.gpu_part_clear() end
-
-function gfx.gpu_part_draw() end
-
-function gfx.gpu_part_attractor(x, y, strength, radius) end
-
-function gfx.gpu_part_attractor_clear() end
+-- The gpu_part family moved to domains/gpupart.lua (shim v3.1.0): the
+-- shader particle pool is REAL over LÖVE's glsl3 vertex shaders, and
+-- gpupart owns every gpu_part_* definition (gfx no longer shadows the
+-- pool with no-ops so the packer's per-function ownership stays 1:1).
+-- The attractor family still raises the engine's no-compute error there.
 
 -- --- gfx pixel readback ---
 

@@ -281,7 +281,7 @@ end
 -- The ordered domain list baked into the packed core at pack time. The
 -- packer rewrites exactly this declaration (0114: the ONE generated line);
 -- the canonical default lists every domain so the repo tree itself runs.
-local PACKED_ORDER = { "gfx", "input", "usagi", "util", "sfx", "music", "effect", "timer", "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics", "spatial", "draw", "preload", "i18n" }
+local PACKED_ORDER = { "gfx", "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw", "g3d", "input", "usagi", "util", "sfx", "music", "effect", "timer", "tween", "anim", "camera", "audio", "rng", "tile", "nav", "physics", "spatial", "draw", "preload", "i18n" }
 
 -- === registry environment handle + domain loading ===
 
@@ -347,6 +347,19 @@ on_touch_released = function(_id) end
 transition_alpha = function() return nil end
 effect_shake_offset = function() return 0, 0 end
 pad_buttons_for = function(_action) return nil end
+-- Subsystem + effect-clock pumps (docs/0114 registry style): the packed
+-- domains overwrite these no-ops at load; core's wiring calls them
+-- unconditionally, so a packed set without the domain pays one call.
+timer_tick = function(_dt) end
+tween_tick = function(_dt) end
+anim_tick = function(_dt) end
+physics_tick = function(_dt) end
+fx_tick = function(_dt) end
+ambient_tick = function(_dt) end
+fx_render_seam = function() end
+-- The draw-scope flag: true while the game's _draw runs (the palette_use /
+-- palette_reset refusal reads it; the engine's draw-context guard).
+draw_scope_active = false
 
 -- Domain loading: one chunk per packed domain, compiled into the shared
 -- registry environment. install(S) attaches the export and marks it.
@@ -372,9 +385,15 @@ end
 -- Globals install (docs/0114): mirrors the packed domain set. A domain's
 -- global exists only when its domain packed, so the packed game's global
 -- surface mirrors its usage. (v2.18 installed all twenty unconditionally.)
+-- Extension domains (shapes / fx / ambient / faux3 / palette / gpupart /
+-- gpudraw extend gfx)
+-- publish the SAME table, so an export already published under its
+-- owner's name is skipped -- no spurious alias global.
+local __published = {}
 for _, __name in ipairs(PACKED_ORDER) do
   local __export = __domains[__name]
-  if __export ~= nil then
+  if __export ~= nil and not __published[__export] then
+    __published[__export] = true
     _G[__name] = __export
   end
 end
@@ -522,8 +541,12 @@ function love.load()
   -- rectangle("line"), circle("line"). Filled primitives don't anti-alias.
   love.graphics.setLineStyle("rough")
   -- msaa=0 keeps the canvas from getting multi-sampled, which would soften
-  -- pixel-perfect content during the upscale blit.
-  canvas = love.graphics.newCanvas(usagi.GAME_W, usagi.GAME_H, { msaa = 0 })
+  -- pixel-perfect content during the upscale blit. depthstencil=true gives
+  -- the game RT a depth buffer: the engine's LoadRenderTexture always
+  -- allocates one (g3d's "depth rides the stock pipeline" rule), so the
+  -- shim's canvas always carries one too and g3d's setDepthMode works.
+  canvas = love.graphics.newCanvas(usagi.GAME_W, usagi.GAME_H,
+    { msaa = 0, depthstencil = true })
   canvas:setFilter("nearest", "nearest")
   -- Love's default font was created before this love.load ran, so it still
   -- has the default linear filter; force nearest so the cached glyph atlas
@@ -618,6 +641,10 @@ function love.update(dt)
   dt = math.min(dt, 0.1)
   usagi.elapsed = usagi.elapsed + dt
   effect_tick(dt)
+  -- The fx store + clock ambients animate on the engine clock (raw dt,
+  -- same lane as the effect decays above).
+  fx_tick(dt)
+  ambient_tick(dt)
   update_current_source()
 
   -- Hitstop freezes _update entirely; slow_mo scales dt. Both decay
@@ -625,6 +652,13 @@ function love.update(dt)
   -- frozen.
   if efx.hitstop_left == 0 and type(_G._update) == "function" then
     local scaled_dt = efx.slow_mo_left > 0 and (dt * efx.slow_mo_scale) or dt
+    -- The subsystem seam (runtime/tick.lua contract): timer -> tween ->
+    -- anim -> physics, immediately before _update, with the SAME scaled
+    -- dt, skipped under hitstop together with _update.
+    timer_tick(scaled_dt)
+    tween_tick(scaled_dt)
+    anim_tick(scaled_dt)
+    physics_tick(scaled_dt)
     _G._update(scaled_dt)
   end
 
@@ -663,8 +697,15 @@ function love.draw()
   end
 
   if type(_G._draw) == "function" then
+    draw_scope_active = true
     _G._draw(math.min(love.timer.getDelta(), 0.1))
+    draw_scope_active = false
   end
+
+  -- The fx render seam: the Fire/Follow store plays out ON TOP of the
+  -- game's own drawing, with the camera still live (the engine's seam sits
+  -- inside the frame's draw scope, after the game's _draw returns).
+  fx_render_seam()
 
   -- DrawScope drop mirror: the engine resets the sprite shader binding so
   -- its overlay draws (flash, transition, fps) run under the default
