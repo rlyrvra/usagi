@@ -17,7 +17,7 @@ fn evolved_loads_through_setup_api() {
     setup_api(&lua, false).unwrap();
     let evolved: LuaTable = lua.globals().get("evolved").unwrap();
     let version: String = evolved.get("__VERSION").unwrap();
-    assert_eq!(version, "1.13.0");
+    assert_eq!(version, "1.13.2");
     for name in [
         "id", "spawn", "clone", "destroy", "set", "remove", "clear", "alive", "has", "get", "each",
         "execute", "process", "builder",

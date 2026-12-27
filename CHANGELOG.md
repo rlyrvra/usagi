@@ -3,7 +3,7 @@
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
-## v3.3.1 - v3.3.2 - December 27, 2026
+## v3.3.1 - v3.3.3 - December 27, 2026
 
 The probe reports both engine flavors AND the packed shim fully green
 (189 pass / 0 fail on each leg), the scanner stops counting mentions as
