@@ -2331,6 +2331,7 @@ end
 ---@param chunk evolved.chunk
 function __chunk_fns.update_chunk_caches(chunk)
     if __lua_next(__query_flats) then __query_flats = {} end
+
     local chunk_parent = chunk.__parent
     local chunk_fragment = chunk.__fragment
 
@@ -2920,7 +2921,7 @@ end
 ---@param query evolved.query
 function __chunk_fns.reset_query_chunks(query)
     __query_flats[query] = nil
-    
+
     if not __query_chunks[query] then
         return
     end
@@ -4357,7 +4358,7 @@ function __purge_chunk(chunk)
     end
 
     chunk.__unreachable_or_collected = true
-    
+
     if __lua_next(__query_flats) then __query_flats = {} end
 end
 
@@ -5079,24 +5080,6 @@ function __remove_entity_fragments(entity, ...)
 
     local old_chunk = entity_chunks[entity_primary]
     local old_place = entity_places[entity_primary]
-
-    -- fast path: overwrite a component that needs no hooks, index, or setup
-    if old_chunk then
-        local ci = old_chunk.__component_indices[fragment]
-
-        if ci
-            and not (old_chunk.__has_assign_hooks
-                and (old_chunk.__component_sets[ci] or old_chunk.__component_assigns[ci]))
-            and not (old_chunk.__has_setup_hooks
-                and (component == nil or old_chunk.__component_duplicates[ci]))
-            and not (old_chunk.__has_index_fragments and __search_indices[fragment])
-        then
-            if component == nil then component = true end
-            old_chunk.__component_storages[ci][old_place] = component
-            return
-        end
-    end
-
 
     local new_chunk = __chunk_without_fragments(old_chunk or nil, ...)
 
@@ -6079,7 +6062,6 @@ __defer_ops[__defer_op.builder_multi_spawn_entity] = function(bytes, index)
     return 5
 end
 
-
 __defer_ops[__defer_op.multi_spawn_entity] = function(bytes, index)
     local chunk = bytes[index] ---@type evolved.chunk
     local entity_count = bytes[index + 1] ---@type integer
@@ -6263,16 +6245,17 @@ function __iterator_fns.__execute_iterator(execute_state)
     end
 
     local chunk_list = execute_state[2]
+
     for chunk_index = execute_state[3], execute_state[4] do
         local chunk = chunk_list[chunk_index]
         local chunk_entity_count = chunk.__entity_count
- 
+
         if chunk_entity_count > 0 then
             execute_state[3] = chunk_index + 1
             return chunk, chunk.__entity_list, chunk_entity_count
         end
     end
- 
+
     execute_state[2], execute_state[3], execute_state[4] = false, 1, 0
     __release_table(__table_pool_tag.execute_state, execute_state, true, true)
 end
@@ -6309,7 +6292,6 @@ function __iterator_fns.__system_process(system, ...)
                 query or system, execute, ...)
 
             if not success then
-                __evolved_cancel()
                 while __defer_depth > depth do __evolved_cancel() end
                 __debug_fns.error_fmt('system execution failed: %s', result)
             end
@@ -6988,6 +6970,23 @@ function __evolved_set(entity, fragment, component)
     local old_chunk = entity_chunks[entity_primary]
     local old_place = entity_places[entity_primary]
 
+    -- fast path: overwrite a component that needs no hooks, index, or setup
+    if old_chunk then
+        local ci = old_chunk.__component_indices[fragment]
+
+        if ci
+            and not (old_chunk.__has_assign_hooks
+                and (old_chunk.__component_sets[ci] or old_chunk.__component_assigns[ci]))
+            and not (old_chunk.__has_setup_hooks
+                and (component == nil or old_chunk.__component_duplicates[ci]))
+            and not (old_chunk.__has_index_fragments and __search_indices[fragment])
+        then
+            if component == nil then component = true end
+            old_chunk.__component_storages[ci][old_place] = component
+            return
+        end
+    end
+
     local new_chunk = __chunk_with_fragment(old_chunk or nil, fragment)
 
     __evolved_defer()
@@ -7417,6 +7416,7 @@ function __evolved_destroy_one(entity)
             return
         end
     end
+
     if __defer_depth > 0 then
         local length = __defer_length
         local bytecode = __defer_bytecode
@@ -7727,13 +7727,6 @@ end
 ---@param query evolved.query
 ---@return evolved.chunk[]
 function __chunk_fns.cache_query_flat(query)
-    local query_primary = query % 1048576
-
-    if __freelist_ids[query_primary] ~= query then
-        __debug_fns.error_fmt('the query (%s) is not alive and cannot be executed',
-            __id_name(query))
-    end
-
     ---@type evolved.chunk[]
     local chunk_stack = __acquire_table(__table_pool_tag.chunk_list)
     local chunk_stack_size = 0
@@ -7839,7 +7832,6 @@ function __evolved_execute(query)
     end
 
     local flat = __query_flats[query] or __chunk_fns.cache_query_flat(query)
-
 
     ---@type evolved.execute_state
     local execute_state = __acquire_table(__table_pool_tag.execute_state)
@@ -8762,7 +8754,7 @@ end
 ---@param component evolved.component
 ---@return evolved.builder builder
 function __builder_mt:set(fragment, component)
-     if self.__shared_table then
+    if self.__shared_table then
         self.__component_table = __table_fns.dup(self.__component_table)
         self.__shared_table = false
     end
@@ -8776,7 +8768,6 @@ function __builder_mt:set(fragment, component)
         end
     end
 
-    local new_chunk = __chunk_with_fragment(self.__chunk, fragment)
     local old_chunk = self.__chunk
     local component_table = self.__component_table
 
@@ -8842,7 +8833,7 @@ end
 ---@return evolved.builder builder
 function __builder_mt:clear()
     self.__chunk = nil
-    __lua_table_clear(self.__component_table, true, false)
+
     if self.__shared_table then
         self.__component_table = {}
         self.__shared_table = false

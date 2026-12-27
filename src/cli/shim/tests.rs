@@ -232,14 +232,8 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
         "gfx",
         "  pcall(active_shader.send, active_shader, name, value)",
     ),
-    (
-        "gfx",
-        "local ok_ffi_shim, ffi = pcall(require, \"ffi\")",
-    ),
-    (
-        "gfx",
-        "if not ok_ffi_shim then ffi = nil end",
-    ),
+    ("gfx", "local ok_ffi_shim, ffi = pcall(require, \"ffi\")"),
+    ("gfx", "if not ok_ffi_shim then ffi = nil end"),
     (
         "gfx",
         "    -- The shader particle pool runs on LÖVE's GL context (glsl3 vertex",
@@ -248,10 +242,7 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
         "gfx",
         "    -- shaders, desktop GL 3.3+); gpu_part_init raises the catchable",
     ),
-    (
-        "gfx",
-        "    -- compile error when a context refuses it.",
-    ),
+    ("gfx", "    -- compile error when a context refuses it."),
     ("gfx", "    particles = true,"),
     ("gfx", "function gfx.target_exists(name)"),
     ("gfx", "  return target_registry[name] ~= nil"),
@@ -279,7 +270,10 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
         "gfx",
         "  local ok, canvas = pcall(love.graphics.newCanvas, w, h, { msaa = 0 })",
     ),
-    ("gfx", "  pcall(canvas.setFilter, canvas, linear and \"linear\" or \"nearest\")"),
+    (
+        "gfx",
+        "  pcall(canvas.setFilter, canvas, linear and \"linear\" or \"nearest\")",
+    ),
     // 3_3_1 (continued): the buffer method table needs its own __index
     // (methods were plain metatable fields, so `buf:put` read nil while
     // the method existed); target_px's newImageData slice/mipmap are
@@ -298,45 +292,93 @@ const LINEAGE_EXCEPTIONS: &[(&str, &str)] = &[
         "gfx",
         "  -- rect check read \"Invalid rectangle dimensions\"; the plain rect form is",
     ),
+    ("gfx", "  -- the 4th-arg onward variant of the same call)."),
     (
         "gfx",
-        "  -- the 4th-arg onward variant of the same call).",
+        "  local data = canvas:newImageData(1, 1, xi, yi, 1, 1)",
     ),
-    ("gfx", "  local data = canvas:newImageData(1, 1, xi, yi, 1, 1)"),
     ("gfx", "local function love_fragment(code)"),
     ("gfx", "  local out_lines = {}"),
-        ("gfx", "-- Translate the engine's sprite-shader dialect (raylib GLSL: #version 330,"),
-    ("gfx", "-- fragTexCoord/fragColor ins, texture(texture0, ...), finalColor out) into"),
-    ("gfx", "-- LOVE's effect() fragment form. Heuristic line surgery on the documented"),
-    ("gfx", "-- dialect shape; anything else passes through and reports its compile"),
+    (
+        "gfx",
+        "-- Translate the engine's sprite-shader dialect (raylib GLSL: #version 330,",
+    ),
+    (
+        "gfx",
+        "-- fragTexCoord/fragColor ins, texture(texture0, ...), finalColor out) into",
+    ),
+    (
+        "gfx",
+        "-- LOVE's effect() fragment form. Heuristic line surgery on the documented",
+    ),
+    (
+        "gfx",
+        "-- dialect shape; anything else passes through and reports its compile",
+    ),
     ("gfx", "-- error through the existing pcall path."),
     ("gfx", "local function love_fragment(code)"),
     ("gfx", "  local out_lines = {}"),
-    ("gfx", "  for line in code:gsub(\"\\r\\n\", \"\\n\"):gmatch(\"([^\\n]*)\\n?\") do"),
+    (
+        "gfx",
+        "  for line in code:gsub(\"\\r\\n\", \"\\n\"):gmatch(\"([^\\n]*)\\n?\") do",
+    ),
     ("gfx", "    local t = line:match(\"^%s*(.-)%s*$\") or \"\""),
     ("gfx", "    if t:find(\"#version\") == 1"),
     ("gfx", "      or t:find(\"in vec2 fragTexCoord;\") == 1"),
     ("gfx", "      or t:find(\"in vec4 fragColor;\") == 1"),
-    ("gfx", "      or t:find(\"uniform sampler2D texture0;\") == 1"),
+    (
+        "gfx",
+        "      or t:find(\"uniform sampler2D texture0;\") == 1",
+    ),
     ("gfx", "      or t:find(\"out vec4 finalColor;\") == 1 then"),
-    ("gfx", "      -- dropped (LOVE supplies these as effect() parameters)"),
-    ("gfx", "    elseif t:find(\"void main%(%)\") == 1 or t:find(\"void main%(%) {\") == 1 then"),
+    (
+        "gfx",
+        "      -- dropped (LOVE supplies these as effect() parameters)",
+    ),
+    (
+        "gfx",
+        "    elseif t:find(\"void main%(%)\") == 1 or t:find(\"void main%(%) {\") == 1 then",
+    ),
     ("gfx", "      out_lines[#out_lines + 1] ="),
-    ("gfx", "        \"vec4 effect(vec4 fragColor, Image texture, vec2 fragTexCoord, vec2 screen_coords) {\""),
+    (
+        "gfx",
+        "        \"vec4 effect(vec4 fragColor, Image texture, vec2 fragTexCoord, vec2 screen_coords) {\"",
+    ),
     ("gfx", "    else"),
     ("gfx", "      out_lines[#out_lines + 1] = line"),
     ("gfx", "    end"),
     ("gfx", "  end"),
     ("gfx", "  local body = table.concat(out_lines, \"\\n\")"),
-    ("gfx", "  -- raylib's sampler call and output variable map onto LOVE's Texel +"),
-    ("gfx", "  -- return (the semicolon is kept — GLSL wants it before the closing"),
-    ("gfx", "  -- brace, and its loss reads as \"unexpected RIGHT_BRACE\")."),
-    ("gfx", "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*\\n\", \"return %1;\\n\")"),
-    ("gfx", "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*$\", \"return %1;\")"),
-    ("gfx", "  body = body:gsub(\"texture%s*%(%s*texture0%s*,\", \"Texel(texture,\")"),
+    (
+        "gfx",
+        "  -- raylib's sampler call and output variable map onto LOVE's Texel +",
+    ),
+    (
+        "gfx",
+        "  -- return (the semicolon is kept — GLSL wants it before the closing",
+    ),
+    (
+        "gfx",
+        "  -- brace, and its loss reads as \"unexpected RIGHT_BRACE\").",
+    ),
+    (
+        "gfx",
+        "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*\\n\", \"return %1;\\n\")",
+    ),
+    (
+        "gfx",
+        "  body = body:gsub(\"finalColor%s*=%s*(.-);%s*$\", \"return %1;\")",
+    ),
+    (
+        "gfx",
+        "  body = body:gsub(\"texture%s*%(%s*texture0%s*,\", \"Texel(texture,\")",
+    ),
     ("gfx", "  return body"),
     ("gfx", "end"),
-    ("gfx", "    local ok2, shader = pcall(love.graphics.newShader, love_fragment(code))"),
+    (
+        "gfx",
+        "    local ok2, shader = pcall(love.graphics.newShader, love_fragment(code))",
+    ),
 ];
 
 /// The Lua that serves canonical package files to the core's domain loader.
@@ -674,7 +716,9 @@ fn split_package_installs_every_domain_and_global() {
     // attaches the OWNER table (gfx) under the registry mark only, and
     // core's globals install skips an export already published under its
     // owner's name. Everything else must mirror as its own global.
-    const EXTENSION_DOMAINS: &[&str] = &["shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw"];
+    const EXTENSION_DOMAINS: &[&str] = &[
+        "shapes", "fx", "ambient", "faux3", "palette", "gpupart", "gpudraw",
+    ];
     for pair in domains.pairs::<String, LuaTable>() {
         let (name, export) = pair.unwrap();
         count += 1;
@@ -1499,14 +1543,14 @@ fn scanner_call_adjacency_counts_uses_not_mentions() {
     make_project(
         &project,
         concat!(
-            "local GREEN = gfx.COLOR_GREEN\n",       // trailing mention: reference
+            "local GREEN = gfx.COLOR_GREEN\n", // trailing mention: reference
             "function _draw()\n",
-            "  gfx.clear(0)\n",                      // call: use
-            "  gfx.rect(0, 0, 8, 8, GREEN)\n",       // call: use
-            "  if camera.x > 0 then end\n",          // comparison read: reference
-            "  camera.x = 4\n",                      // assignment write: use
-            "  print(gfx.gpu_caps())\n",             // argument read: use
-            "  gfx.rect_fill(\n",                    // call split across lines: use
+            "  gfx.clear(0)\n",                // call: use
+            "  gfx.rect(0, 0, 8, 8, GREEN)\n", // call: use
+            "  if camera.x > 0 then end\n",    // comparison read: reference
+            "  camera.x = 4\n",                // assignment write: use
+            "  print(gfx.gpu_caps())\n",       // argument read: use
+            "  gfx.rect_fill(\n",              // call split across lines: use
             "    0, 0, 8, 8)\n",
             "end\n",
         ),

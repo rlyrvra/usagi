@@ -728,10 +728,7 @@ fn scan_project(src: &Path, target: &Target) -> Result<ScanResult, String> {
                         continue;
                     }
                     if !names.contains(&name)
-                        && !result
-                            .used
-                            .iter()
-                            .any(|(_, set)| set.contains(&name))
+                        && !result.used.iter().any(|(_, set)| set.contains(&name))
                     {
                         // only report once per (dom, name)
                         if !result
@@ -739,9 +736,12 @@ fn scan_project(src: &Path, target: &Target) -> Result<ScanResult, String> {
                             .iter()
                             .any(|(d, n, _, _)| d == table && n == &name)
                         {
-                            result
-                                .pending
-                                .push((table.clone(), name.clone(), rel.clone(), line_no));
+                            result.pending.push((
+                                table.clone(),
+                                name.clone(),
+                                rel.clone(),
+                                line_no,
+                            ));
                         }
                     }
                 }
