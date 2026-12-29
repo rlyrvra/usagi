@@ -1,10 +1,16 @@
 # Writing JIT-friendly Lua — the usagi guide
 
-Status: Active — Devs, Maintainers, Game authors. Written: v3.3.3
-Companion docs: `0001-workflow-standards.md` (the pipeline this landed
-through), `README_DEV.md` ("FFI-Boundary Guards" for the wrap contract).
-The game-side companion (heap growth methodology) lives in the game repo:
-`kwak-survivors@rewrite` → `usagi-rewrite/doc/0001-writing-heap-friendly-lua.md`.
+Status: Active — Devs, Maintainers, Game authors. Written: v3.3.3, updated
+3_3_4. Companion docs: `0001-workflow-standards.md` (the pipeline this landed
+through), `README_DEV.md` ("FFI-Boundary Guards" for the wrap contract), and
+`0118-luajit-jit-abort-field-guide.md` — the second field report decoded (the
+post-wrap-fix abort classes: side-trace register inheritance, sweep traces,
+the pcall boundary, the fixed-arity idiom, closure hoisting) with the general
+rules each one produces. The game-side companion (heap growth methodology)
+lives in the game repo:
+`kwak-survivors@rewrite` → `usagi-rewrite/doc/0001-writing-heap-friendly-lua.md`;
+the game-side JIT companion (per-file fixes for the second report) is
+`usagi-rewrite/doc/0002-writing-jit-friendly-lua.md`.
 
 ## Contents
 
@@ -30,6 +36,10 @@ game makes. This doc is the decode key: what the numbers mean, how the cascade
 worked, the patterns that produce each abort class, and the workflow to find
 and fix them. Everything here was verified against the vendored LuaJIT in
 `vendor/luajit-src` and reproduced in a host-LuaJIT harness before the fix.
+
+The follow-up report (taken on the FIXED engine, after this doc's fix) is
+decoded in `0118` — with the game-side fixes in the game repo — and its rules
+extend the taxonomy below rather than replace it.
 
 ## Reading a jit_report: the error numbers are enum values
 
@@ -166,6 +176,12 @@ chunk, so this specific poisoning can never ship silently again.
 kill switch.** The abort is cheap (one interpreted call), the blacklist is
 silent, and the symptom appears far from the cause. If your game has a shared
 utility called from hot paths, run it under a JIT monitor at least once.
+
+This played out exactly as predicted on the next report: the wrap.lua row
+disappeared entirely, and the abort profile that remained was pure game-code
+(see `0118` for that decode — the short version: the same cascade shape
+re-created itself game-side through the ECS dispatch's vararg payload frames,
+and the fat draw loops died with #34 side-trace inheritance failures).
 
 ## The abort taxonomy and what to do about each
 

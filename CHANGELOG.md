@@ -1,6 +1,6 @@
 # Usagi Engine Changelog
 
-## Unreleased (the 3_3_2 series)
+## v3.3.4 - December 29, 2026
 
 - **fix (luajit)**: the luajit flavor's argument validators are generated
   fixed-arity chunks (the lua55 shape) — the shared `_usagi_wrap` runtime
@@ -19,6 +19,29 @@
   `docs/0117-luajit-jit-friendly-guide.md` — the abort-number decode table,
   the full cascade case study, the abort taxonomy, and the measurement
   workflow.
+
+- **perf (luajit)**: `runtime/evolved.lua` — the system dispatch is
+  fixed-arity and `jit.off`ed at the shells. The generic
+  `__system_process`/`__query_execute` carried the payload through `...`:
+  the execute call spread it as a dynamic VARG (NYI: bytecode VARG), every
+  prologue/epilogue ran in a vararg xpcall frame (NYI: return to lower
+  frame on the way back), and the abort penalties blacklisted the execute
+  loop itself — the game-side field report's "blacklisted @
+  evolved.lua:6245" + "NYI: bytecode 71 @ evolved.lua:6246" rows. The
+  fixed-arity forms (`__system_process0/1`, `__query_execute0/1`, 0/1-payload
+  fast paths in `evolved.process_with`/`evolved.process`, fixed-arity
+  `evolved.get` for 1–4 fragments, fixed-arity chunk-tree walkers) compile;
+  the shells are `jit.off`ed so no trace crosses the xpcall boundary.
+  Verified by the game's headless harness: the dispatch abort classes and
+  the blacklist disappear, with only the bounded warmup
+  "JIT compilation disabled" burst left at the shells. Decoded in
+  `docs/0118-luajit-jit-abort-field-guide.md` (new) — the second field
+  report's abort classes, the rules each produces (side-trace register
+  inheritance, sweep traces, the pcall boundary, the fixed-arity idiom,
+  closure hoisting), the vendored LuaJIT's bytecode-number table
+  (51 = FNEW, 71 = VARG — not the stock-2.1 numbers), and the healthy-report
+  signature. `docs/0117` links it; game-side per-file fixes live in
+  `kwak-survivors@rewrite` → `usagi-rewrite/doc/0002-writing-jit-friendly-lua.md`.
 
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.

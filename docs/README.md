@@ -45,6 +45,7 @@ should it be relevant or referenced by other files.
 | 0115 | Love2D Shim | Active | The graduation-pathway shim: the full supported-API registry with semantic versions, the mapping, the gaps, the verification recipe |
 | 0116 | Pico-8 Shim | Semi-Active | The inbound muscle-memory shim: covered/missing tables, preserved behaviors, packing notes |
 | 0117 | Writing JIT-friendly Lua | Active | Decoding a jit_report (the error-number table), the wrap.lua:7 blacklist cascade case study, the abort taxonomy, and the measurement workflow |
+| 0118 | JIT Aborts Field Guide | Active | The second field report decoded (post-wrap-fix): side-trace register inheritance, sweep traces, the pcall boundary, the fixed-arity idiom, closure hoisting, the healthy-report signature |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
