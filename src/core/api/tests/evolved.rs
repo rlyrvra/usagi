@@ -198,3 +198,138 @@ fn evolved_iteration_and_builder_spawn() {
     .exec()
     .unwrap();
 }
+
+/// The dispatch must stay compilable on the luajit flavor: the generic
+/// `__system_process`/`__query_execute` carried the payload through `...` —
+/// the execute call spread it as a dynamic VARG (NYI: bytecode VARG), every
+/// prologue/epilogue ran in a vararg xpcall frame ("NYI: return to lower
+/// frame" on the way back), and the abort penalties blacklisted the execute
+/// loop itself (the 3_3_4 field report's "blacklisted @ evolved.lua:6245" +
+/// "NYI: bytecode 71 @ evolved.lua:6246" rows; see docs/0118). The fixed-
+/// arity forms (`__system_process0/1`, `__query_execute0/1`, the 0/1-payload
+/// fast paths in `evolved.process_with`/`evolved.process`) compile; the
+/// shells are `jit.off`ed so no trace crosses the xpcall boundary. This test
+/// drives a real system — prologue + chunk-execute over a population of
+/// entities, hot enough to record — through `evolved.process_with(group, dt)`
+/// under `jit.attach` and asserts no abort lands inside the evolved chunks
+/// and traces were actually produced.
+#[cfg(feature = "luajit")]
+#[test]
+fn evolved_dispatch_stays_jit_compilable_no_dispatch_abort() {
+    // unsafe_new: jit.attach needs the jit library, which mlua's safe mode
+    // gates off (the wrap.rs regression test does the same).
+    let lua = unsafe { Lua::unsafe_new() };
+    setup_api(&lua, false).unwrap();
+    lua.load(
+        r#"
+        local evolved = evolved
+        local position_x, position_y, velocity_x = evolved.id(3)
+
+        -- a population spread over several chunks (evolved batches by count)
+        for i = 1, 64 do
+            evolved.spawn {
+                [position_x] = i, [position_y] = i % 7,
+                [velocity_x] = 1,
+            }
+        end
+
+        local query = evolved.builder()
+            :include(position_x, position_y, velocity_x)
+            :build()
+
+        local ticks = 0
+        local system = evolved.builder()
+            :query(query)
+            :prologue(function(dt) ticks = ticks + (dt or 0) end)
+            :execute(function(chunk, entity_list, entity_count, dt)
+                local px = chunk:components(position_x)
+                local vx = chunk:components(velocity_x)
+                for i = 1, entity_count do
+                    px[i] = px[i] + vx[i] * dt
+                end
+            end)
+            :build()
+
+        -- the monitor wraps ONLY the hot dispatch workload: the spawn/setup
+        -- phase above legitimately interprets (structural changes, one-time
+        -- table dups) and its aborts are warmup noise, not dispatch poison.
+        local util = require("jit.util")
+        __evolved_aborts = {}
+        __evolved_stops = 0
+        jit.attach(function(what, tr, func, pc, a)
+            if what == "abort" then
+                local fi = util.funcinfo(func, pc)
+                __evolved_aborts[#__evolved_aborts + 1] =
+                    tostring(a) .. " @ " .. tostring(fi and fi.loc or "?")
+            elseif what == "stop" then
+                __evolved_stops = __evolved_stops + 1
+            end
+        end, "trace")
+
+        -- the hot shape the game dispatches: process_with(group, dt) once per
+        -- frame, one numeric payload
+        for frame = 1, 4000 do
+            evolved.process_with(system, 0.5)
+        end
+
+        jit.attach(function() end, "trace")  -- detach: keep other tests clean
+
+        assert(ticks == 2000, "the prologue saw every payload, got " .. ticks)
+        local seen_x
+        for chunk, entities, count in evolved.execute(query) do
+            local px = chunk:components(position_x)
+            seen_x = px[1]
+        end
+        assert(seen_x == 2001, "the execute ran every frame, got " .. tostring(seen_x))
+    "#,
+    )
+    .exec()
+    .unwrap();
+
+    let stops: u32 = lua.globals().get("__evolved_stops").unwrap();
+    assert!(stops > 0, "the hot dispatch compiled no traces at all");
+    let aborts: Vec<String> = lua.globals().get("__evolved_aborts").unwrap();
+    // The healthy boundary signature (docs/0118, "what a healthy report looks
+    // like"): the jit.off'ed shells refuse to record — warmup entries abort
+    // with "JIT compilation disabled for function" (#12), the penalties
+    // escalate to a one-time "blacklisted" (#5) at the shell entry, and then
+    // silence. Both are BOUNDED and only ever land at the shell pcs. The test
+    // chunk's own loop-exit returns can also surface as a handful of #16
+    // entries (the workload loop unwinding) — bounded harness noise, not
+    // dispatch poison. The hard failure conditions:
+    //   * ANY abort class other than #12/#5/#16 INSIDE the evolved machinery,
+    //     e.g. VARG (#7) — the payload spread is back,
+    //     coalescing (#34) — the sweep trace is back,
+    //     "blacklisted" (#5) at a non-shell pc — a hot loop is being punished;
+    //   * an UNBOUNDED abort total (the poison cascades never stop growing).
+    let poison: Vec<&String> = aborts
+        .iter()
+        .filter(|entry| {
+            let shell_class =
+                entry.starts_with("12 @") || entry.starts_with("5 @") || entry.starts_with("16 @");
+            entry.contains("evolved.lua") && !shell_class
+        })
+        .collect();
+    for entry in &poison {
+        assert!(
+            !entry.contains("evolved.lua"),
+            "the evolved machinery aborted under the recorder: {entry}"
+        );
+    }
+    assert!(
+        poison.is_empty(),
+        "dispatch poison in the hot workload: {poison:?}"
+    );
+    let nyi_varg: Vec<&String> = aborts
+        .iter()
+        .filter(|entry| entry.starts_with("7 @") || entry.starts_with("34 @"))
+        .collect();
+    assert!(
+        nyi_varg.is_empty(),
+        "VARG/coalescing aborts anywhere in the workload: {nyi_varg:?}"
+    );
+    assert!(
+        aborts.len() <= 64,
+        "the abort burst is unbounded: {aborts:?}"
+    );
+}

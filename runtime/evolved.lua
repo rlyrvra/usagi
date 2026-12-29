@@ -2744,9 +2744,12 @@ function __chunk_fns.update_chunk_storages(chunk)
 end
 
 ---@param major evolved.fragment
----@param trace fun(chunk: evolved.chunk, ...: any)
----@param ... any additional trace arguments
-function __chunk_fns.trace_major_chunks(major, trace, ...)
+---@param trace fun(chunk: evolved.chunk)
+-- v3.3.4 JIT: fixed-arity walk. The old form spread a `...` payload into
+-- trace(chunk, ...) — a BC_VARG expansion the recorder cannot compile, so
+-- every set/reindex trace walking the chunk tree aborted. All callers pass
+-- no payload; the generic form is gone rather than kept half-compilable.
+function __chunk_fns.trace_major_chunks(major, trace)
     local chunk_stack ---@type evolved.chunk[]?
     local chunk_stack_size = 0 ---@type integer
 
@@ -2771,7 +2774,7 @@ function __chunk_fns.trace_major_chunks(major, trace, ...)
         ---@cast chunk_stack -?
         local chunk = chunk_stack[chunk_stack_size]
 
-        trace(chunk, ...)
+        trace(chunk)
 
         chunk_stack[chunk_stack_size] = nil
         chunk_stack_size = chunk_stack_size - 1
@@ -2796,7 +2799,11 @@ end
 ---@param minor evolved.fragment
 ---@param trace fun(chunk: evolved.chunk, ...: any)
 ---@param ... any additional trace arguments
-function __chunk_fns.trace_minor_chunks(minor, trace, ...)
+-- v3.3.4 JIT: fixed-arity walk for the two-argument payload every caller
+-- passes (update_search_index_trace(chunk, fragment, search_index)). The old
+-- form spread `...` into trace(chunk, ...) — a BC_VARG expansion the recorder
+-- cannot compile. Payloads of other shapes would need their own fixed form.
+function __chunk_fns.trace_minor_chunks(minor, trace, arg1, arg2)
     local chunk_stack ---@type evolved.chunk[]?
     local chunk_stack_size = 0
 
@@ -2821,7 +2828,7 @@ function __chunk_fns.trace_minor_chunks(minor, trace, ...)
         ---@cast chunk_stack -?
         local chunk = chunk_stack[chunk_stack_size]
 
-        trace(chunk, ...)
+        trace(chunk, arg1, arg2)
 
         chunk_stack[chunk_stack_size] = nil
         chunk_stack_size = chunk_stack_size - 1
@@ -6258,6 +6265,27 @@ function __iterator_fns.__query_execute(query, execute, ...)
     end
 end
 
+-- v3.3.4 JIT: fixed-arity execute loops. The generic loop spreads the payload
+-- with BC_VARG (dynamic vararg expansion into the execute call), which the
+-- LuaJIT recorder cannot compile — NYI: bytecode VARG. Every per-chunk trace
+-- through the dispatch aborted there, the abort penalties blacklisted the
+-- loop bytecode, and every caller inherited the poisoned pcs (the game-side
+-- field report rows "blacklisted @ evolved.lua:6245" + "NYI: bytecode 71 @
+-- evolved.lua:6246"; see docs/0118). These fixed forms call execute with
+-- explicit slots, which compiles; payloads beyond the fixed arities keep the
+-- generic path.
+function __iterator_fns.__query_execute0(query, execute)
+    for chunk, entity_list, entity_count in __evolved_execute(query) do
+        execute(chunk, entity_list, entity_count)
+    end
+end
+
+function __iterator_fns.__query_execute1(query, execute, p1)
+    for chunk, entity_list, entity_count in __evolved_execute(query) do
+        execute(chunk, entity_list, entity_count, p1)
+    end
+end
+
 ---@param system evolved.system
 ---@param ... any processing payload
 function __iterator_fns.__system_process(system, ...)
@@ -6305,6 +6333,121 @@ function __iterator_fns.__system_process(system, ...)
 
     if epilogue then
         local success, result = __lua_xpcall(epilogue, __error_handler, ...)
+
+        if not success then
+            __debug_fns.error_fmt('system epilogue failed: %s', result)
+        end
+    end
+end
+
+-- v3.3.4 JIT: fixed-arity system dispatch. The generic form above carries the
+-- payload through `...`: every prologue/execute/epilogue runs in a vararg
+-- frame built by xpcall, and the payload reaches the execute loop as a
+-- BC_VARG expansion. Both shapes abort recording ("NYI: bytecode VARG" and
+-- "NYI: return to lower frame" in every system's hot loop — see
+-- docs/0118 for the field decode). The fixed forms below carry the payload in
+-- explicit slots: xpcall frames stay fixed-arity, returns compile, the
+-- dispatch stops being a trace killer. Payloads beyond the fixed arities
+-- keep the generic path.
+function __iterator_fns.__system_process0(system)
+    ---@type evolved.query?, evolved.execute?, evolved.prologue?, evolved.epilogue?
+    local query, execute, prologue, epilogue = __evolved_get(system,
+        __QUERY, __EXECUTE, __PROLOGUE, __EPILOGUE)
+
+    if prologue then
+        local success, result = __lua_xpcall(prologue, __error_handler)
+
+        if not success then
+            __debug_fns.error_fmt('system prologue failed: %s', result)
+        end
+    end
+
+    if execute then
+        local depth = __defer_depth
+        __evolved_defer()
+        do
+            local success, result = __lua_xpcall(__iterator_fns.__query_execute0, __error_handler,
+                query or system, execute)
+
+            if not success then
+                while __defer_depth > depth do __evolved_cancel() end
+                __debug_fns.error_fmt('system execution failed: %s', result)
+            end
+        end
+        __evolved_commit()
+    end
+
+    if __evolved_search(__GROUP, system) then
+        ---@type evolved.system[]
+        local subsystem_list = __acquire_table(__table_pool_tag.system_list)
+        local subsystem_count = __evolved_multi_search_to(subsystem_list, 1, __GROUP, system)
+
+        for subsystem_index = 1, subsystem_count do
+            local subsystem = subsystem_list[subsystem_index]
+            if not __evolved_has(subsystem, __DISABLED) then
+                __iterator_fns.__system_process0(subsystem)
+            end
+        end
+
+        __release_table(__table_pool_tag.system_list, subsystem_list, false, true)
+    end
+
+    if epilogue then
+        local success, result = __lua_xpcall(epilogue, __error_handler)
+
+        if not success then
+            __debug_fns.error_fmt('system epilogue failed: %s', result)
+        end
+    end
+end
+
+---@param system evolved.system
+---@param p1 any first processing payload value
+function __iterator_fns.__system_process1(system, p1)
+    ---@type evolved.query?, evolved.execute?, evolved.prologue?, evolved.epilogue?
+    local query, execute, prologue, epilogue = __evolved_get(system,
+        __QUERY, __EXECUTE, __PROLOGUE, __EPILOGUE)
+
+    if prologue then
+        local success, result = __lua_xpcall(prologue, __error_handler, p1)
+
+        if not success then
+            __debug_fns.error_fmt('system prologue failed: %s', result)
+        end
+    end
+
+    if execute then
+        local depth = __defer_depth
+        __evolved_defer()
+        do
+            local success, result = __lua_xpcall(__iterator_fns.__query_execute1, __error_handler,
+                query or system, execute, p1)
+
+            if not success then
+                while __defer_depth > depth do __evolved_cancel() end
+                __debug_fns.error_fmt('system execution failed: %s', result)
+            end
+        end
+        __evolved_commit()
+    end
+
+    if __evolved_search(__GROUP, system) then
+        ---@type evolved.system[]
+        local subsystem_list = __acquire_table(__table_pool_tag.system_list)
+        local subsystem_count = __evolved_multi_search_to(subsystem_list, 1, __GROUP, system)
+
+        for subsystem_index = 1, subsystem_count do
+            local subsystem = subsystem_list[subsystem_index]
+            if not __evolved_has(subsystem, __DISABLED) then
+                __iterator_fns.__system_process1(subsystem, p1)
+            end
+        end
+
+        __release_table(__table_pool_tag.system_list, subsystem_list, false, true)
+    end
+
+    if epilogue then
+        local success, result = __lua_xpcall(epilogue, __error_handler, p1)
 
         if not success then
             __debug_fns.error_fmt('system epilogue failed: %s', result)
@@ -6917,6 +7060,50 @@ function __evolved_get(entity, ...)
     end
 
     local entity_place = __entity_places[entity_primary]
+
+    -- v3.3.4 JIT: the tail call below spreads the fragments with BC_VARG
+    -- (dynamic vararg expansion into the call), which the LuaJIT recorder
+    -- cannot compile — every trace touching evolved.get aborted with
+    -- "NYI: bytecode VARG". Fixed-arity slots compile; >=5 keeps the generic
+    -- path (the same shape __chunk_get_all_components already fast-paths).
+    local fragment_count = __lua_select('#', ...)
+    local indices = entity_chunk.__component_indices
+    local storages = entity_chunk.__component_storages
+
+    if fragment_count == 1 then
+        local f1 = ...
+        local i1 = indices[f1]
+        return
+            i1 and storages[i1][entity_place]
+    end
+
+    if fragment_count == 2 then
+        local f1, f2 = ...
+        local i1, i2 = indices[f1], indices[f2]
+        return
+            i1 and storages[i1][entity_place],
+            i2 and storages[i2][entity_place]
+    end
+
+    if fragment_count == 3 then
+        local f1, f2, f3 = ...
+        local i1, i2, i3 = indices[f1], indices[f2], indices[f3]
+        return
+            i1 and storages[i1][entity_place],
+            i2 and storages[i2][entity_place],
+            i3 and storages[i3][entity_place]
+    end
+
+    if fragment_count == 4 then
+        local f1, f2, f3, f4 = ...
+        local i1, i2, i3, i4 = indices[f1], indices[f2], indices[f3], indices[f4]
+        return
+            i1 and storages[i1][entity_place],
+            i2 and storages[i2][entity_place],
+            i3 and storages[i3][entity_place],
+            i4 and storages[i4][entity_place]
+    end
+
     return __chunk_get_all_components(entity_chunk, entity_place, ...)
 end
 
@@ -7982,6 +8169,22 @@ function __evolved_process(...)
         return
     end
 
+    -- v3.3.4 JIT: the loop below reads its arguments with select(i, ...) —
+    -- a dynamic index is the dynamic-VARG shape the recorder cannot compile.
+    -- Single-system calls (the hot shape) take the fixed-arity path instead.
+    if argument_count == 1 then
+        local system = (...)
+        local system_primary = system % 1048576
+
+        if __freelist_ids[system_primary] ~= system then
+            __debug_fns.warning_fmt('the system (%s) is not alive and cannot be processed',
+                __id_name(system))
+        else
+            __iterator_fns.__system_process0(system)
+        end
+        return
+    end
+
     for argument_index = 1, argument_count do
         ---@type evolved.system
         local system = __lua_select(argument_index, ...)
@@ -8004,6 +8207,18 @@ function __evolved_process_with(system, ...)
     if __freelist_ids[system_primary] ~= system then
         __debug_fns.error_fmt('the system (%s) is not alive and cannot be processed',
             __id_name(system))
+    end
+
+    -- v3.3.4 JIT: 0/1-payload calls go through the fixed-arity system
+    -- dispatch — see __system_process0/1 for why the vararg path aborts
+    -- traces. Larger payloads keep the generic form.
+    local payload_count = __lua_select('#', ...)
+    if payload_count == 0 then
+        return __iterator_fns.__system_process0(system)
+    end
+    if payload_count == 1 then
+        local p1 = ...
+        return __iterator_fns.__system_process1(system, p1)
     end
 
     __iterator_fns.__system_process(system, ...)
@@ -9584,6 +9799,25 @@ evolved.builder = evolved.builder
 ---
 ---
 ---
+
+-- v3.3.4 JIT: keep every trace OUT of the system dispatch wrappers. The
+-- prologue/execute/epilogue calls run under xpcall, and any trace that
+-- records across that boundary aborts when the callee returns through it
+-- ("NYI: return to lower frame" — the recorder cannot re-enter the
+-- snapshot-needing pcall frame). Worse, each abort penalizes the trace's
+-- start pc, so a hot dispatch loop eventually blacklists exactly like the
+-- usagi/wrap.lua:7 cascade did. The wrappers are thin orchestration (one
+-- call per system per frame); the real work — the chunk iterator, the
+-- execute callbacks, the prologues — compiles on its own traces. See
+-- docs/0117 and docs/0118 (the xpcall-boundary rule).
+if jit then
+    jit.off(__iterator_fns.__system_process)
+    jit.off(__iterator_fns.__system_process0)
+    jit.off(__iterator_fns.__system_process1)
+    jit.off(__iterator_fns.__query_execute)
+    jit.off(__iterator_fns.__query_execute0)
+    jit.off(__iterator_fns.__query_execute1)
+end
 
 evolved.collect_garbage()
 
