@@ -1,5 +1,25 @@
 # Usagi Engine Changelog
 
+## Unreleased (the 3_3_2 series)
+
+- **fix (luajit)**: the luajit flavor's argument validators are generated
+  fixed-arity chunks (the lua55 shape) — the shared `_usagi_wrap` runtime
+  loop is gone. The loop called `select(i, ...)` with the loop variable,
+  which LuaJIT cannot compile (dynamic VARG, NYI): every trace that inlined
+  a wrapped engine call aborted at `usagi/wrap.lua:7`, the loop's penalties
+  escalated to a blacklist, and then every trace in the game touching any
+  engine call aborted with "blacklisted @ usagi/wrap.lua:7" (the field
+  report: x13135 aborts, plus the same cascade blacklisting game-side system
+  loops like the evolved execute loop). Measured on a host LuaJIT against a
+  real C crossing: the generated chunk compiles at the same ns/call as the
+  unwrapped raw closure with zero aborts (the old loop paid ~250+ ns/call
+  interpreted or collapsed into the blacklist above). Locked by
+  `wrapped_bindings_stay_jit_compilable_no_wrap_abort` (1.5M wrapped calls
+  under `jit.attach`, zero validator aborts). New doc:
+  `docs/0117-luajit-jit-friendly-guide.md` — the abort-number decode table,
+  the full cascade case study, the abort taxonomy, and the measurement
+  workflow.
+
 The history of Usagi releases and what changed in each release. It only contains
 dev-facing changes, not those related to developing the engine itself.
 
