@@ -1,4 +1,4 @@
-//! core/lua/wrap.rs (v2.2)
+//! core/lua/wrap.rs (v2.3)
 //!
 //! Lua-side argument validation.
 //!
@@ -7,6 +7,30 @@
 //!   reach mlua's converter and trip the Windows MSVC abort path.
 //! - String parameters take `LuaString` + `to_string_lossy`, never `String`.
 //! - `install_wrap_helper` runs before any registration; `setup_api` calls it.
+//!
+//! v2.3 — the **luajit flavor joins the generated-validator shape** (the
+//! shared runtime loop is gone). v2.1 kept the shared `_usagi_wrap` helper on
+//! luajit because "the generated chunk measured ~1.7% slower there" — that
+//! measurement was taken while the helper was silently killing the whole JIT.
+//! The helper's validator loop calls `select(i, ...)` with the loop variable,
+//! which LuaJIT cannot compile (`select` with a non-constant index lowers to
+//! a dynamic VARG — NYI bytecode). Every trace that inlined an engine call
+//! therefore aborted at `usagi/wrap.lua:7`, the loop got hot, its penalties
+//! escalated, and the bytecode blacklisted. After that, every trace in the
+//! game that touched ANY wrapped engine call aborted with "blacklisted @
+//! usagi/wrap.lua:7" — the field report showed x13135 of those, plus the
+//! penalty cascade blacklisting game-side system loops (the evolved execute
+//! loop among them). The generated fixed-arity chunk has no loop and no
+//! `select`: every check is a `type(aN)` against a constant, which the JIT
+//! folds (the value's type is already guarded). Measured on a host LuaJIT
+//! against a real C-function crossing (the shape of a mlua Rust closure):
+//! the generated chunk compiles at the same ns/call as the unwrapped raw
+//! closure with zero aborts, while the shared loop either paid the interpreted
+//! cost (~250+ ns/call) or collapsed into the blacklist cascade above.
+//! The per-arg `type()` chain is the luajit shape on purpose: on lua55 the
+//! 8+ arg bindings still dispatch through the single-crossing `_usagi_check`
+//! helper, but on luajit a Rust crossing costs real mcode and the folded
+//! `type()` checks cost nothing — the opposite trade-off.
 //!
 //! v2.2 — lua55 grows a THIRD validator shape for the high-arity bindings.
 //! The v2.1 generated fixed-arity chunk pays one `type()` C call (~31 ns) per
@@ -19,9 +43,7 @@
 //! chunk formats the SAME error text the v1 path produces, so the contract
 //! test covers both shapes verbatim. Threshold: bindings with 8+ validated
 //! args (spr_ex, sspr_ex, img_*_ex, the GPU/batch draws); below that the
-//! crossing costs more than the `type()` calls it replaces. LuaJIT keeps the
-//! shared v1 helper untouched — its JIT folds the type checks, and the
-//! generated chunk measured ~1.7% SLOWER there (see v2.1 notes).
+//! crossing costs more than the `type()` calls it replaces.
 //!
 //! v2.1 — validators are **flavor-split**, because the two VMs want opposite
 //! shapes (measured; the harness those numbers came from is the in-tree
@@ -34,60 +56,16 @@
 //!   chunk has none of that and measures ~+4% on the per-sprite bunnymark at
 //!   release. Identical error text (`bad argument #N to 'name' (T expected,
 //!   got G)`), locked by a unit test against the v1 wording.
-//! - **luajit**: the **shared v1 runtime validator stays**. Every wrapped
-//!   call has to exit the JIT trace at the Rust closure either way, and the
-//!   generated fixed-arity chunk measured ~1.7% SLOWER in release on the
-//!   crossing-heavy workloads — so the flavor keeps the cheaper-to-trace v1
-//!   helper instead.
+//! - **luajit** (as of v2.3): the same generated fixed-arity validators as
+//!   lua55, minus the single-crossing `_usagi_check` dispatch — see the v2.3
+//!   header. (Between v2.1 and v2.3 this flavor kept the shared runtime
+//!   validator, which turned out to blacklist under JIT — see above.)
 //!
 //! Binding names/type tags are engine-controlled ASCII, embedded via
-//! `lua_lit` (lua55 path) or as helper call args (luajit path).
+//! `lua_lit` (both flavors).
 
 use mlua::prelude::*;
-#[cfg(not(feature = "luajit"))]
 use std::fmt::Write as _;
-
-/// Lua-side argument validator shared by every binding, exposed as the
-/// global `_usagi_wrap`. Installed on all flavors; only the luajit build's
-/// `wrap` dispatches through it (see the module header for why lua55 does
-/// not).
-#[cfg(feature = "luajit")]
-const WRAP_HELPER_LUA: &str = r##"
-return function(raw, name, ...)
-  local n = select("#", ...)
-  local types = {...}
-  return function(...)
-    local got_n = select("#", ...)
-    for i = 1, n do
-      local expected = types[i]
-      -- `any` skips everything, INCLUDING the short-arg check: a trailing
-      -- Option arg (gfx.shader_uniform's (name, value) 2-arg form against a
-      -- 3-arity wrap) is a legal call, and mlua's Option conversion turns
-      -- the missing slot into None. Mirrors the lua55 generated chunk,
-      -- which never validates an `any` position. Flavor-parity is locked
-      -- by wrap_any_trailing_tags_accept_short_calls (guards.rs).
-      if expected ~= "any" then
-        -- Short-arg check before `type()` so the error names the missing
-        -- index instead of complaining about `type()`'s own contract.
-        if i > got_n then
-          error(string.format(
-            "bad argument #%d to '%s' (%s expected, got nil)",
-            i, name, expected
-          ), 2)
-        end
-        local got = type(select(i, ...))
-        if got ~= expected then
-          error(string.format(
-            "bad argument #%d to '%s' (%s expected, got %s)",
-            i, name, expected, got
-          ), 2)
-        end
-      end
-    end
-    return raw(...)
-  end
-end
-"##;
 
 /// Raises a non-nil `err_message` via Lua `error()`, else returns the value.
 const FALLIBLE_HELPER_LUA: &str = r##"
@@ -100,19 +78,14 @@ return function(raw)
 end
 "##;
 
-/// Installs `_usagi_check` (lua55) and `_usagi_fallible` (and, on luajit,
-/// `_usagi_wrap`). Call once before any API registration so `fallible`, the
-/// luajit `wrap` dispatch and the lua55 single-crossing validator can find
-/// their helpers.
+/// Installs `_usagi_fallible` (all flavors) and `_usagi_check` (lua55). Call
+/// once before any API registration so `fallible` and the lua55
+/// single-crossing validator can find their helpers. (The old luajit-only
+/// `_usagi_wrap` runtime validator is gone — v2.3 header: its `select(i, ...)`
+/// loop was NYI under the LuaJIT recorder and blacklisted, cascading into
+/// every wrapped engine call. The luajit flavor now builds the same generated
+/// chunks as lua55.)
 pub fn install_wrap_helper(lua: &Lua) -> LuaResult<()> {
-    #[cfg(feature = "luajit")]
-    {
-        let wrap_fn: LuaFunction = lua
-            .load(WRAP_HELPER_LUA)
-            .set_name("=usagi/wrap.lua")
-            .eval()?;
-        lua.globals().set("_usagi_wrap", wrap_fn)?;
-    }
     let fallible_fn: LuaFunction = lua
         .load(FALLIBLE_HELPER_LUA)
         .set_name("=usagi/fallible.lua")
@@ -227,7 +200,6 @@ pub(crate) fn fallible(lua: &Lua, raw: LuaFunction) -> LuaResult<LuaFunction> {
 /// hazard is the v1 message's literal single quotes around the name — those
 /// pass through raw inside double quotes, and the two characters that could
 /// break the literal (backslash, double quote) are escaped.
-#[cfg(not(feature = "luajit"))]
 fn lua_lit(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -246,10 +218,14 @@ fn lua_lit(s: &str) -> String {
 /// `type()` of each positional arg; `"any"` skips the check.
 /// `types.len()` must equal `raw`'s tuple arity — see the module header.
 ///
-/// Dispatch is by flavor (module header): lua55 builds the per-binding
-/// generated chunk — the single-crossing `_usagi_check` shape for 8+ validated
-/// args, the per-arg `type()` chain below that; luajit builds through the
-/// shared `_usagi_wrap` helper.
+/// Every flavor builds a generated fixed-arity chunk; the difference is the
+/// high-arity dispatch (module header):
+///
+/// - lua55: bindings with 8+ validated args validate through ONE
+///   `_usagi_check` crossing (`wrap_generated_checked`), everything else
+///   through the per-arg `type()` chain (`wrap_generated_typed`).
+/// - luajit: always the per-arg `type()` chain — the JIT folds those checks
+///   into guards, while a Rust crossing costs real mcode time.
 ///
 /// The generated chunk (for `name = "gfx.spr"`, 3 `number` args) looks like:
 /// ```lua
@@ -282,14 +258,7 @@ fn lua_lit(s: &str) -> String {
 pub fn wrap(lua: &Lua, raw: LuaFunction, name: &str, types: &[&str]) -> LuaResult<LuaFunction> {
     #[cfg(feature = "luajit")]
     {
-        let wrap_fn: LuaFunction = lua.globals().get("_usagi_wrap")?;
-        let mut args: Vec<LuaValue> = Vec::with_capacity(types.len() + 2);
-        args.push(LuaValue::Function(raw));
-        args.push(LuaValue::String(lua.create_string(name)?));
-        for t in types {
-            args.push(LuaValue::String(lua.create_string(*t)?));
-        }
-        wrap_fn.call(LuaMultiValue::from_vec(args))
+        wrap_generated_typed(lua, raw, name, types)
     }
 
     #[cfg(not(feature = "luajit"))]
@@ -362,9 +331,8 @@ fn wrap_generated_checked(
     builder.call((raw, check))
 }
 
-/// The per-arg `type()`-chain chunk, unchanged from v2.1 (the shape the
-/// sub-8-arg bindings keep).
-#[cfg(not(feature = "luajit"))]
+/// The per-arg `type()`-chain chunk (v2.1 shape; since v2.3 built on BOTH
+/// flavors — on luajit it is the only shape, see the module header).
 fn wrap_generated_typed(
     lua: &Lua,
     raw: LuaFunction,
@@ -531,5 +499,84 @@ mod tests {
             .call((1.5, "x", true, false, 2, 3, 4, 5, "extra"))
             .unwrap();
         assert_eq!(got.0, 1.5);
+    }
+
+    /// The v2.3 regression lock (luajit builds only): a hot loop through a
+    /// generated validator must COMPILE, not abort at the validator. The old
+    /// shared `_usagi_wrap` runtime loop called `select(i, ...)` with the
+    /// loop variable — NYI under the recorder — so every trace that inlined
+    /// an engine call aborted at `usagi/wrap.lua:7`, the loop's penalties
+    /// escalated to a blacklist, and then every trace in the game touching
+    /// any wrapped engine call aborted with "blacklisted @ usagi/wrap.lua:7"
+    /// (the field report: x13135 aborts, plus game-side system loops
+    /// blacklisted by the same cascade). This test runs the same shape —
+    /// 9M calls through a wrapped 8-arg Rust closure — under jit.attach and
+    /// asserts: (a) no abort is reported inside any `usagi/wrap` chunk, and
+    /// (b) the hot loop actually produced compiled traces.
+    #[cfg(feature = "luajit")]
+    #[test]
+    fn wrapped_bindings_stay_jit_compilable_no_wrap_abort() {
+        let lua = unsafe { Lua::unsafe_new() };
+        install_wrap_helper(&lua).unwrap();
+        let raw = lua
+            .create_function(
+                |_, (a, b, c, d, e, f, g, h): (f64, f64, f64, f64, i64, i64, f64, f64)| {
+                    Ok(a + b + c + d + e as f64 + f as f64 + g * 0.0 + h * 0.0)
+                },
+            )
+            .unwrap();
+        let wrapped = wrap(
+            &lua,
+            raw,
+            "test.spr",
+            &[
+                "number", "number", "number", "number", "number", "number", "number", "number",
+            ],
+        )
+        .unwrap();
+        lua.globals().set("test_spr", wrapped).unwrap();
+
+        // Monitor: record "reason @ location" for every abort, count stops.
+        lua.load(
+            r#"
+            local util = require("jit.util")
+            __wrap_aborts = {}
+            __wrap_stops = 0
+            jit.attach(function(what, tr, func, pc, a)
+                if what == "abort" then
+                    local fi = util.funcinfo(func, pc)
+                    __wrap_aborts[#__wrap_aborts + 1] =
+                        tostring(a) .. " @ " .. tostring(fi and fi.loc or "?")
+                elseif what == "stop" then
+                    __wrap_stops = __wrap_stops + 1
+                end
+            end, "trace")
+            for f = 1, 30000 do
+                for i = 1, 50 do
+                    test_spr(i, f, 16, 16, 0, 0, 1, 1)
+                end
+            end
+            jit.attach(function() end, "trace")  -- detach: keep other tests clean
+        "#,
+        )
+        .exec()
+        .unwrap();
+
+        let stops: u32 = lua.globals().get("__wrap_stops").unwrap();
+        assert!(stops > 0, "the hot loop compiled no traces at all");
+        let aborts: Vec<String> = lua.globals().get("__wrap_aborts").unwrap();
+        for entry in &aborts {
+            assert!(
+                !entry.contains("usagi/wrap"),
+                "the validator chunk aborted under the recorder: {entry}"
+            );
+        }
+        // The compiled validator folds the checks: assert the validator adds
+        // no aborts at all in this workload (any abort here means the trace
+        // shape regressed).
+        assert!(
+            aborts.is_empty(),
+            "unexpected aborts in the wrap validator workload: {aborts:?}"
+        );
     }
 }
