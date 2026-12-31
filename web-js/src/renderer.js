@@ -540,36 +540,48 @@ export class Renderer {
     return this._defaultBlit;
   }
 
-  // gfx.shader_set: build/replace the blit ShaderMaterial (GLSL 330 -> 300 es).
-  setBlitShader(fragSource, extraUniformDefaults) {
+  // gfx.shader_set: build/replace the blit shader. The game ships desktop
+  // GLSL 330 fragment shaders (in/out syntax, out vec4 finalColor); three's
+  // ShaderMaterial would inject its own output declaration and clash, so
+  // this rides RawShaderMaterial + GLSL3: three prepends only "#version 300
+  // es", everything else comes verbatim from the game's file (minus the
+  // version line) + the precision lines ES requires.
+  setBlitShader(fragSource) {
     if (fragSource === null) {
       this.blitShader = null;
       return;
     }
     let src = fragSource.replace(/^\s*#version\s+330\s*\n/, "");
     src = "precision highp float;\nprecision highp sampler2D;\n" + src;
+    const vertex = [
+      "precision highp float;",
+      "in vec3 position;",
+      "in vec2 uv;",
+      "uniform mat4 projectionMatrix;",
+      "uniform mat4 modelViewMatrix;",
+      "out vec2 fragTexCoord;",
+      "void main() {",
+      "  fragTexCoord = uv;",
+      "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+      "}",
+    ].join("\n");
     const uniforms = {
       texture0: { value: this.rt.texture },
       u_resolution: { value: [this.gameW, this.gameH] },
       u_time: { value: 0 },
     };
-    const mat = new THREE.ShaderMaterial({
+    const mat = new THREE.RawShaderMaterial({
+      vertexShader: vertex,
       fragmentShader: src,
-      vertexShader:
-        "varying vec2 fragTexCoord;\n" +
-        "void main() {\n" +
-        "  fragTexCoord = uv;\n" +
-        "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n" +
-        "}\n",
+      glslVersion: THREE.GLSL3,
       uniforms,
       toneMapped: false,
       transparent: false,
       depthTest: false,
       depthWrite: false,
-      side: THREE.DoubleSide, // y-down ortho flips winding
+      side: THREE.DoubleSide,
     });
     this.blitShader = { material: mat, uniforms };
-    void extraUniformDefaults;
   }
 
   setShaderUniform(name, value) {

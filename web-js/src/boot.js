@@ -58,6 +58,29 @@ export async function fetchRuntimeModules(fetchText) {
 // JS side installed, then eval the runtime modules in engine order.
 const BOOT_CHUNK = `
 -- web-js boot chunk (mirrors setup_api)
+-- The web VM is a THIRD flavor: no JIT. Provide the no-op surface so
+-- LuaJIT-tuned game code degrades gracefully instead of crashing on the
+-- first jit.off() (the engine's lua55 flavor has the same gap; games are
+-- expected to guard with 'if jit then' (the flagship misses one spot).
+if not jit then
+  jit = {
+    off = function() end,
+    on = function() end,
+    status = function() return false end,
+    opt = { start = function() end },
+    attach = function() end,
+    detach = function() end,
+    flush = function() end,
+  }
+  -- LuaJIT-tuned games require("jit.opt"): resolve it from the shim
+  package = package or { loaded = {}, preload = {} }
+  package.preload["jit.opt"] = function() return jit.opt end
+end
+-- 5.1 globals LuaJIT-tuned code still references bare (Lua 5.4 removed the
+-- global unpack; the game's lib/compat handles the rest once it loads)
+if not unpack then
+  unpack = table.unpack
+end
 -- The JS impl tables arrive as js_proxy userdata; their member lists ride
 -- alongside as JS arrays. Building the real Lua tables by KEY (never pairs
 -- over a proxy) keeps every game-facing table pairs()-safe.
@@ -71,6 +94,9 @@ for i = 1, #__gfx_const_keys do
   gfx[k] = __gfx_constants[k]
 end
 
+-- the buffer natives ride flat globals the shim + unwrap wrappers share
+gfx_buffer_put = gfx.buffer_put
+gfx_buffer_pack = gfx.buffer_pack
 local buffer_mt = {
   __index = function(buf, k)
     if k == "put" then
@@ -102,6 +128,7 @@ gfx.buffer_addr = unwrap(gfx.buffer_addr)
 gfx.buffer_put = unwrap(gfx_buffer_put)
 gfx.buffer_pack = unwrap(gfx_buffer_pack)
 gfx.buffer_free = unwrap(gfx.buffer_free)
+gfx_buffer_free = gfx.buffer_free
 gfx.sspr_batch_buf = unwrap(gfx.sspr_batch_buf)
 gfx.img_sspr_batch_buf = unwrap(gfx.img_sspr_batch_buf)
 gfx.gpu_pxs_draw = unwrap(gfx.gpu_pxs_draw)
@@ -228,16 +255,22 @@ const SEARCHER_CHUNK = `
 package = package or { loaded = {}, preload = {} }
 package.loaded = package.loaded or {}
 local function searcher(name)
+  -- module_candidates (safe_path.rs): {name}.lua then {name}/init.lua
   local src = __read_project_module(name)
+  local chunk_name = tostring(name) .. ".lua"
+  if not src then
+    src = __read_project_module(name .. ".init")
+    chunk_name = tostring(name) .. "/init.lua"
+  end
   if not src then
     return "\\n\\tno module '" .. name .. "' in usagi vfs"
   end
-  local chunk, err = load(src, "@" .. tostring(name) .. ".lua")
+  local chunk, err = load(src, "@" .. chunk_name)
   if not chunk then
     local msg = "error loading module '" .. tostring(name) .. "':\\n  " .. tostring(err)
-    return function() error(msg, 0) end, tostring(name) .. ".lua"
+    return function() error(msg, 0) end, chunk_name
   end
-  return chunk, tostring(name) .. ".lua"
+  return chunk, chunk_name
 end
 local preload_searcher = (package.searchers and package.searchers[1])
   or (package.loaders and package.loaders[1])
@@ -252,7 +285,7 @@ end
 `;
 
 const INIT_CHUNK = `
-local ok, err = pcall(_init)
+local ok, err = xpcall(_init, function(e) return debug.traceback(tostring(e), 2) end)
 if not ok then __on_lua_error("_init", err) end
 `;
 
@@ -278,7 +311,7 @@ export async function boot(ctx) {
   // 4. require searcher + the JS module reader
   lua.global.set("__read_project_module", (name) => {
     const src = moduleSources.get(String(name));
-    return src == null ? null : src;
+    return src == null ? undefined : src; // never null across the bridge
   });
   await lua.doString(SEARCHER_CHUNK, "=usagi/require_searcher.lua");
 

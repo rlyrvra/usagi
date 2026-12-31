@@ -34,6 +34,12 @@ const KEYMAP = {
 // KEY_* table — raylib KeyboardKey values (core/input/keys.rs order). The
 // game only round-trips these constants back into key_held/key_pressed, so
 // stable internal ids are contract-equivalent.
+// numeric ids: 1 + index in KEY_TABLE (must match the shell's keyTableObj)
+export function keyIds() {
+  const ids = {};
+  KEY_TABLE.forEach((name, i) => { ids[name] = 1 + i; });
+  return ids;
+}
 export const KEY_TABLE = [
   "KEY_A", "KEY_B", "KEY_C", "KEY_D", "KEY_E", "KEY_F", "KEY_G", "KEY_H",
   "KEY_I", "KEY_J", "KEY_K", "KEY_L", "KEY_M", "KEY_N", "KEY_O", "KEY_P",
@@ -75,6 +81,7 @@ export class InputState {
   constructor(canvas, renderer) {
     this.canvas = canvas;
     this.renderer = renderer; // worldToRt/rtToWorld for mouse coords
+    this.keyIds = keyIds();
     this.gameW = 320;
     this.gameH = 180;
     this.keysHeld = new Set(); // KEY_* names
@@ -127,9 +134,10 @@ export class InputState {
       if (e.repeat) return;
       const name = CODE_TO_KEY[e.code];
       if (name) {
-        if (!self.keysHeld.has(name)) {
-          self.keysHeld.add(name);
-          self.keysPressed.add(name);
+        const id = self.keyIds[name];
+        if (!self.keysHeld.has(id)) {
+          self.keysHeld.add(id);
+          self.keysPressed.add(id);
           self.lastSource = "keyboard";
         }
         // keep the browser from scrolling the page on arrows/space
@@ -140,9 +148,10 @@ export class InputState {
     };
     const ku = (e) => {
       const name = CODE_TO_KEY[e.code];
-      if (name && self.keysHeld.has(name)) {
-        self.keysHeld.delete(name);
-        self.keysReleased.add(name);
+      const id = name ? self.keyIds[name] : null;
+      if (id && self.keysHeld.has(id)) {
+        self.keysHeld.delete(id);
+        self.keysReleased.add(id);
       }
     };
     const toGame = (e) => {
@@ -260,7 +269,8 @@ export class InputState {
     for (const [action, codes] of Object.entries(KEYMAP)) {
       for (const c of codes) {
         const name = CODE_TO_KEY[c];
-        if (name && this.keysHeld.has(name)) {
+        const id = name ? this.keyIds[name] : null;
+        if (id && this.keysHeld.has(id)) {
           kb.add(Number(action));
           break;
         }

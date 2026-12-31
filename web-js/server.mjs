@@ -51,10 +51,13 @@ function listFiles(root, dir, out) {
   } catch {
     return out;
   }
+  const rel = path.relative(root, dir);
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (e.name.startsWith(".") || e.name === "meta") continue;
+      // the engine's Bundle rule: hidden dirs everywhere, and the ROOT-level
+      // meta/ stub dir (game meta/ subdirectories are modules, not stubs)
+      if (e.name.startsWith(".") || (e.name === "meta" && rel === "")) continue;
       listFiles(root, full, out);
     } else if (e.isFile()) {
       out.push(path.relative(root, full).split(path.sep).join("/"));

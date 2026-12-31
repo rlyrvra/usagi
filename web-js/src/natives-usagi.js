@@ -72,47 +72,47 @@ export function installUsagi(ctx) {
       return globalThis.wasmoon.LuaMultiReturn.of(w, h);
     },
     to_json: (t) => JSON.stringify(luaToJson(t)),
-    read_json: async (path) => {
+    read_json: (path) => {
+      // SYNC (like the engine's VFS callback): data/ preloads at boot.
+      // Returns (json_text, err); the Lua wrapper parses into REAL tables
+      // (wasmoon object proxies cannot be pairs()-walked).
       const p = String(path);
-      const bytes = await ctx.fetchData(p);
-      if (!bytes) return globalThis.wasmoon.LuaMultiReturn.of(null, "usagi.read_json: data/" + p + " not found");
+      const bytes = ctx.readData(p);
+      if (!bytes) return globalThis.wasmoon.LuaMultiReturn.of(undefined, "usagi.read_json: data/" + p + " not found");
       try {
         const obj = JSON.parse(new TextDecoder().decode(bytes));
-        return globalThis.wasmoon.LuaMultiReturn.of(obj, null);
+        return globalThis.wasmoon.LuaMultiReturn.of(JSON.stringify(obj), undefined);
       } catch (e) {
-        return globalThis.wasmoon.LuaMultiReturn.of(null, "usagi.read_json: data/" + p + ": " + e.message);
+        return globalThis.wasmoon.LuaMultiReturn.of(undefined, "usagi.read_json: data/" + p + ": " + e.message);
       }
     },
-    read_text: async (path) => {
+    read_text: (path) => {
       const p = String(path);
-      const bytes = await ctx.fetchData(p);
-      if (!bytes) return globalThis.wasmoon.LuaMultiReturn.of(null, "usagi.read_text: data/" + p + " not found");
-      return globalThis.wasmoon.LuaMultiReturn.of(new TextDecoder().decode(bytes), null);
+      const bytes = ctx.readData(p);
+      if (!bytes) return globalThis.wasmoon.LuaMultiReturn.of(undefined, "usagi.read_text: data/" + p + " not found");
+      return globalThis.wasmoon.LuaMultiReturn.of(new TextDecoder().decode(bytes), undefined);
     },
     write_json: (path, t) => {
       ctx.dataStore.set("data/" + String(path), JSON.stringify(luaToJson(t)));
-      return globalThis.wasmoon.LuaMultiReturn.of(true, null);
+      return globalThis.wasmoon.LuaMultiReturn.of(true, undefined);
     },
     write_text: (path, text) => {
       ctx.dataStore.set("data/" + String(path), String(text));
-      return globalThis.wasmoon.LuaMultiReturn.of(true, null);
+      return globalThis.wasmoon.LuaMultiReturn.of(true, undefined);
     },
     save: (t, slot) => {
       try {
         ctx.saveStore(ctx.saveKey(slot == null ? null : String(slot)), JSON.stringify(luaToJson(t)));
-        return globalThis.wasmoon.LuaMultiReturn.of(true, null);
+        return globalThis.wasmoon.LuaMultiReturn.of(true, undefined);
       } catch (e) {
-        return globalThis.wasmoon.LuaMultiReturn.of(null, "usagi.save: " + e.message);
+        return globalThis.wasmoon.LuaMultiReturn.of(undefined, "usagi.save: " + e.message);
       }
     },
     load: (slot) => {
+      // returns (json_text, err); the Lua wrapper parses into real tables
       const raw = ctx.loadStore(ctx.saveKey(slot == null ? null : String(slot)));
-      if (raw == null) return globalThis.wasmoon.LuaMultiReturn.of(null, null);
-      try {
-        return globalThis.wasmoon.LuaMultiReturn.of(JSON.parse(raw), null);
-      } catch (e) {
-        return globalThis.wasmoon.LuaMultiReturn.of(null, "usagi.load: " + e.message);
-      }
+      if (raw == null) return globalThis.wasmoon.LuaMultiReturn.of(undefined, undefined);
+      return globalThis.wasmoon.LuaMultiReturn.of(raw, undefined);
     },
     save_slots: () => ctx.saveSlots(),
     save_delete: (slot) => {

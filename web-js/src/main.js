@@ -104,6 +104,7 @@ async function main() {
   log("VM: creating (wasmoon, Lua 5.4 wasm)");
   const factory = new (globalThis.wasmoon.LuaFactory)("/vendor/glue.wasm");
   const lua = await factory.createEngine();
+  window.__usagi = { lua, renderer, palette, assets, ctx: null };
   log("VM: ready");
 
   // print -> console
@@ -158,6 +159,12 @@ async function main() {
       dataCache.set(key, bytes);
       return bytes;
     },
+    // SYNC data reads for the usagi natives: data/ preloads at boot
+    readData: (p) => {
+      const key = "data/" + p;
+      if (dataStore.has(key)) return new TextEncoder().encode(dataStore.get(key));
+      return dataCache.get(key) || null;
+    },
     dataStore,
     saveStore,
     loadStore,
@@ -173,6 +180,19 @@ async function main() {
     particlesEnabled: false,
     canvas,
   };
+
+  // preload data/ now (the usagi.read_* natives are sync, VFS-style)
+  {
+    const dataFiles = manifest.data || [];
+    const BATCH = 8;
+    for (let i = 0; i < dataFiles.length; i += BATCH) {
+      await Promise.all(dataFiles.slice(i, i + BATCH).map(async (p) => {
+        const bytes = await assets.fetchBytes("data/" + p);
+        if (bytes) dataCache.set("data/" + p, bytes);
+      }));
+    }
+    log("data preloaded: " + dataCache.size + " files");
+  }
   audio.setFetchFile((p) => assets.fetchBytes(p));
 
   // pre-warm the shader cache (gfx.shader_set is synchronous from Lua)
@@ -309,7 +329,7 @@ async function main() {
 __usagi_tick.run(__frame_dt)
 local upd = _update
 if upd then
-  local ok, err = pcall(upd, __frame_dt)
+  local ok, err = xpcall(upd, function(e) return debug.traceback(tostring(e), 2) end, __frame_dt)
   if not ok then __on_lua_error("_update", err) end
 end
 `);
@@ -321,7 +341,7 @@ end
       lua.doStringSync(`
 local dr = _draw
 if dr then
-  local ok, err = pcall(dr, __frame_dt_raw)
+  local ok, err = xpcall(dr, function(e) return debug.traceback(tostring(e), 2) end, __frame_dt_raw)
   if not ok then __on_lua_error("_draw", err) end
 end
 `);

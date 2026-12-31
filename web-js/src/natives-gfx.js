@@ -209,7 +209,7 @@ export function installGfx(ctx) {
   G.img_size = (name) => {
     const img = imgEntry(name);
     const MR = globalThis.wasmoon.LuaMultiReturn;
-    return img ? MR.of(img.w, img.h) : MR.of(null, null);
+    return img ? MR.of(img.w, img.h) : MR.of(undefined, undefined);
   };
 
   // ---- batching ----

@@ -1,15 +1,17 @@
--- web-js/src/lua_json.lua (v1.0)
+-- web-js/src/lua_json.lua (v1.1)
 -- A compact, correct JSON decoder for the web-js target. The natives hand
 -- usagi.read_json a JSON TEXT; this parses it into REAL Lua tables so the
 -- game can pairs() over configs (the wasmoon object bridge exposes JS
 -- objects as js_proxy userdata, which pairs cannot walk).
--- Returns (value, nil) or (nil, err_message).
+-- Internal failures raise; decode returns (value, nil) or (nil, err).
 local M = {}
+
+local parse_value -- forward
 
 local function skip_ws(s, i)
   while i <= #s do
-    local c = s:sub(i, i)
-    if c == " " or c == "\t" or c == "\n" or c == "\r" then
+    local c = s:byte(i)
+    if c == 32 or c == 9 or c == 10 or c == 13 then
       i = i + 1
     else
       break
@@ -18,10 +20,8 @@ local function skip_ws(s, i)
   return i
 end
 
-local parse_value -- forward
-
 local function parse_string(s, i)
-  -- s:sub(i,i) == '"'
+  -- s:byte(i) == '"'
   i = i + 1
   local buf = {}
   while i <= #s do
@@ -58,7 +58,7 @@ local function parse_string(s, i)
         local hex = s:sub(i + 2, i + 5)
         local cp = tonumber(hex, 16)
         if not cp then
-          return nil, "json: bad \\u escape at " .. i
+          error("bad \\u escape at " .. i, 0)
         end
         i = i + 6
         -- surrogate pair
@@ -71,14 +71,14 @@ local function parse_string(s, i)
         end
         buf[#buf + 1] = utf8 and utf8.char(cp) or string.char(cp % 256)
       else
-        return nil, "json: bad escape '\\" .. e .. "' at " .. i
+        error("bad escape '\\" .. e .. "' at " .. i, 0)
       end
     else
       buf[#buf + 1] = c
       i = i + 1
     end
   end
-  return nil, "json: unterminated string"
+  error("unterminated string", 0)
 end
 
 local function parse_number(s, i)
@@ -95,15 +95,16 @@ local function parse_number(s, i)
   local text = s:sub(i, j - 1)
   local n = tonumber(text)
   if n == nil then
-    return nil, "json: bad number '" .. text .. "' at " .. i
+    error("bad number '" .. text .. "' at " .. i, 0)
   end
   return n, j
 end
 
+-- returns (value, next_index); raises on malformed input
 parse_value = function(s, i)
   i = skip_ws(s, i)
   if i > #s then
-    return nil, "json: unexpected end"
+    error("unexpected end", 0)
   end
   local c = s:sub(i, i)
   if c == "{" then
@@ -115,22 +116,16 @@ parse_value = function(s, i)
     while true do
       i = skip_ws(s, i)
       if s:sub(i, i) ~= '"' then
-        return nil, "json: expected key string at " .. i
+        error("expected key string at " .. i, 0)
       end
       local key
       key, i = parse_string(s, i)
-      if not key then
-        return nil, i
-      end
       i = skip_ws(s, i)
       if s:sub(i, i) ~= ":" then
-        return nil, "json: expected ':' at " .. i
+        error("expected ':' at " .. i, 0)
       end
       local v
       v, i = parse_value(s, i + 1)
-      if not v and i == nil then
-        return nil, "json: bad value for key " .. key
-      end
       obj[key] = v
       i = skip_ws(s, i)
       local d = s:sub(i, i)
@@ -139,7 +134,7 @@ parse_value = function(s, i)
       elseif d == "}" then
         return obj, i + 1
       else
-        return nil, "json: expected ',' or '}' at " .. i
+        error("expected ',' or '}' at " .. i, 0)
       end
     end
   elseif c == "[" then
@@ -152,9 +147,6 @@ parse_value = function(s, i)
     while true do
       local v
       v, i = parse_value(s, i)
-      if v == nil and i == nil then
-        return nil, "json: bad array element"
-      end
       n = n + 1
       arr[n] = v
       i = skip_ws(s, i)
@@ -164,21 +156,21 @@ parse_value = function(s, i)
       elseif d == "]" then
         return arr, i + 1
       else
-        return nil, "json: expected ',' or ']' at " .. i
+        error("expected ',' or ']' at " .. i, 0)
       end
     end
   elseif c == '"' then
     return parse_string(s, i)
-  elseif s:sub(i, i + 4) == "true" then
+  elseif s:sub(i, i + 3) == "true" then
     return true, i + 4
   elseif s:sub(i, i + 4) == "false" then
-    return false, i + 4
+    return false, i + 5
   elseif s:sub(i, i + 3) == "null" then
     return nil, i + 4
   elseif c == "-" or (c >= "0" and c <= "9") then
     return parse_number(s, i)
   else
-    return nil, "json: unexpected char '" .. c .. "' at " .. i
+    error("unexpected char '" .. c .. "' at " .. i, 0)
   end
 end
 
@@ -186,9 +178,9 @@ function M.decode(text)
   if type(text) ~= "string" then
     return nil, "json: text expected"
   end
-  local v, i = parse_value(text, 1)
-  if i == nil then
-    return nil, v
+  local ok, v, i = pcall(parse_value, text, 1)
+  if not ok then
+    return nil, "json: " .. tostring(v)
   end
   i = skip_ws(text, i)
   if i <= #text then
@@ -197,8 +189,8 @@ function M.decode(text)
   return v, nil
 end
 
--- encoder (for usagi.to_json / write_json): accepts numbers, strings,
--- booleans, nil, arrays, tables. Functions/userdata render as null.
+-- encoder (usagi.to_json / write_json): numbers, strings, booleans, nil,
+-- arrays, tables. Functions/userdata render as null.
 function M.encode(v)
   local t = type(v)
   if v == nil or t == "function" or t == "userdata" or t == "thread" then
@@ -208,7 +200,6 @@ function M.encode(v)
     return v and "true" or "false"
   end
   if t == "number" then
-    -- JSON has no NaN/Inf; the engine errors on those, we clamp to null
     if v ~= v or v == math.huge or v == -math.huge then
       return "null"
     end
@@ -235,39 +226,30 @@ function M.encode(v)
     end)
     return '"' .. out .. '"'
   end
-  -- table: array when it has a dense 1..n prefix and no other keys
-  local n = 0
-  local is_array = true
-  for k, _ in pairs(v) do
-    if type(k) == "number" and k == math.floor(k) and k >= 1 then
-      if k > n then
-        -- detect gaps below
+  if t == "table" then
+    -- array when the keys are exactly 1..n
+    local n = 0
+    for k, _ in pairs(v) do
+      n = n + 1
+      if type(k) ~= "number" or k ~= n then
+        n = -1
+        break
       end
-    else
-      is_array = false
     end
-    n = n + 1
-  end
-  local count = 0
-  for k, _ in pairs(v) do
-    count = count + 1
-    if type(k) ~= "number" or k ~= count then
-      is_array = false
-      break
+    if n > 0 then
+      local parts = {}
+      for i = 1, n do
+        parts[i] = M.encode(v[i])
+      end
+      return "[" .. table.concat(parts, ",") .. "]"
     end
-  end
-  if is_array and count > 0 then
     local parts = {}
-    for i = 1, count do
-      parts[i] = M.encode(v[i])
+    for k, val in pairs(v) do
+      parts[#parts + 1] = M.encode(tostring(k)) .. ":" .. M.encode(val)
     end
-    return "[" .. table.concat(parts, ",") .. "]"
+    return "{" .. table.concat(parts, ",") .. "}"
   end
-  local parts = {}
-  for k, val in pairs(v) do
-    parts[#parts + 1] = M.encode(tostring(k)) .. ":" .. M.encode(val)
-  end
-  return "{" .. table.concat(parts, ",") .. "}"
+  return "null"
 end
 
 return M
