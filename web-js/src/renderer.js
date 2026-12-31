@@ -603,6 +603,17 @@ export class Renderer {
     if (name === "u_time") this.blitShader.material.uniforms.u_time.value = value;
   }
 
+  // one RT pixel (gfx.get_px). x,y in RT pixels (y-down). Returns null off
+  // screen; the caller owns the "first frame" nil contract.
+  readRtPixel(x, y) {
+    if (!this.rt) return null;
+    if (x < 0 || y < 0 || x >= this.gameW || y >= this.gameH) return null;
+    const buf = new Uint8Array(4);
+    // three's readRenderTargetPixels is GL-bottom-up: flip y
+    this.renderer.readRenderTargetPixels(this.rt, x, this.gameH - 1 - y, 1, 1, buf);
+    return [buf[0], buf[1], buf[2], buf[3]];
+  }
+
   makeTexture(image) {
     const tex = new THREE.Texture(image);
     tex.magFilter = THREE.NearestFilter;

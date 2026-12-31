@@ -27,8 +27,9 @@ if (!projectDir) {
   process.exit(1);
 }
 projectDir = path.resolve(projectDir);
-const runtimeDir = new URL(".", import.meta.url).pathname;
-const engineDir = path.resolve(runtimeDir, "..");
+import { fileURLToPath } from "node:url";
+const runtimeDir = path.dirname(fileURLToPath(import.meta.url));
+const engineDir  = path.resolve(runtimeDir, "..");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",

@@ -1,5 +1,25 @@
 # Usagi Engine Changelog
 
+## v3.3.5 - December 31, 2026
+
+- **feat (web-js)**: the browser runtime — usagi syntax on ThreeJS
+  (`docs/0119-web-js-target.md` is the plan; `web-js/README.md` is the
+  manual). A wasmoon (Lua 5.4 wasm) VM runs the game's Lua unchanged over
+  the engine's `runtime/*.lua` loaded verbatim in `setup_api` order; the
+  native halves (`gfx`, `input`, `sfx`/`music`, `usagi`, `effect`,
+  `camera.native_*`) are JS over a ThreeJS renderer (shape/texture batches,
+  RT + letterbox blit + the `gfx.shader_set` full-screen shader via
+  RawShaderMaterial GLSL3, the `screen = (world - offset) * zoom` camera
+  model). Proven against two real projects: the ImpactJS shim demo runs at
+  ~38 fps headless, and kwak-survivors (391 modules, ~180k lines) reaches
+  live combat — menu, intro dialog, name entry, enemies, melee arcs,
+  damage numbers, combo counter, XP, the game's own profiler — with the
+  game's Lua untouched. The preprocess port passes the Rust tests'
+  verdicts (`web-js/src/test_preprocess.mjs`). The web VM is a third
+  flavor: no JIT, so a no-op `jit` surface keeps LuaJIT-tuned code running;
+  `gpu_caps()` reports compute/particles false and the game's CPU batch
+  path carries the frame.
+
 ## v3.3.4 - December 29, 2026
 
 - **fix (luajit)**: the luajit flavor's argument validators are generated

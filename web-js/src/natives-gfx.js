@@ -399,6 +399,40 @@ export function installGfx(ctx) {
     }
   };
 
+  // ---- pixel reads ----
+  function pxFromCanvas(canvas, x, y, texW, texH) {
+    x = Math.floor(num(x, 0));
+    y = Math.floor(num(y, 0));
+    if (x < 0 || y < 0 || x >= texW || y >= texH) return null;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const d = ctx.getImageData(x, y, 1, 1).data;
+    if (d[3] < 8) return null; // fully transparent: the four-nil contract
+    return [d[0], d[1], d[2], d[3]];
+  }
+  const MR = globalThis.wasmoon.LuaMultiReturn;
+  const NIL4 = () => MR.of(undefined, undefined, undefined, undefined);
+  G.get_img_px = (name, x, y) => {
+    const img = imgEntry(name);
+    if (!img) return NIL4();
+    const px = pxFromCanvas(img.canvas, x, y, img.w, img.h);
+    if (!px) return NIL4();
+    return MR.of(px[0], px[1], px[2], palette.index_of(px[0], px[1], px[2]));
+  };
+  G.get_spr_px = (index, x, y) => {
+    const c = assets.sheetCanvas;
+    if (!c || !renderer.sheetTexture) return NIL4();
+    const px = pxFromCanvas(c, x, y, assets.sheetW, assets.sheetH);
+    if (!px) return NIL4();
+    return MR.of(px[0], px[1], px[2], palette.index_of(px[0], px[1], px[2]));
+  };
+  G.get_px = (x, y) => {
+    // reads the most recently rendered RT (expensive on web, matching the
+    // engine's contract). Off-screen or pre-first-frame: four nils.
+    const rtPix = renderer.readRtPixel(num(x, 0), num(y, 0));
+    if (!rtPix) return NIL4();
+    return MR.of(rtPix[0], rtPix[1], rtPix[2], palette.index_of(rtPix[0], rtPix[1], rtPix[2]));
+  };
+
   // ---- clip ----
   G.clip_begin = (x, y, w, h) => renderer.clipBegin(num(x), num(y), num(w), num(h));
   G.clip_end = () => renderer.clipEnd();

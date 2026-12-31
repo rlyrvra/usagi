@@ -50,9 +50,12 @@ data, shaders).
 
 - `gpu_caps().compute` is false; the game's CPU batch path runs (the
   branch it was built for). `gfx.compute_*` raises the catchable error.
-- The GPU particle pool reports `particles == false` in this commit; the
-  game's `GP` no-ops exactly as on GLES2 desktop. The WebGL2 pool is P2.
+- The GPU particle pool reports `particles == false`; the game's `GP`
+  no-ops exactly as on GLES2 desktop. The WebGL2 pool is P2.
 - `sprite_shader_*` accepts and no-ops (accent path).
-- `gfx.get_px` / `get_spr_px` / recolor swaps: P1.
-- Tested headless (Chromium + swiftshader) at ~30-48 fps on the M1 slice;
-  real-GPU numbers come with the flagship run.
+- Recolor swaps (`spr_swapped` family): P2 (the flagship does not call them).
+- Verified headless (Chromium + swiftshader): the M1 slice at 30-48 fps,
+  the ImpactJS shim demo at ~38 fps, and kwak-survivors in live combat
+  (swiftshader renders at ~3 fps wall clock; the game's own profiler
+  frame times read ~10 ms hud + ~9 ms sprites once real GPU work lands
+  this is the first thing to re-measure).

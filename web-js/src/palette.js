@@ -71,6 +71,16 @@ export class Palette {
     return [...this.custom.keys()].sort();
   }
 
+  // reverse lookup: exact rgb -> 1-based slot (0 for true white), else nil
+  index_of(r, g, b) {
+    if (r === 255 && g === 255 && b === 255) return 0;
+    for (let i = 0; i < this.colors.length; i++) {
+      const c = this.colors[i];
+      if (c[0] === r && c[1] === g && c[2] === b) return i + 1;
+    }
+    return null;
+  }
+
   colorsOf(name) {
     const src = name == null ? this.colors : this.custom.get(name);
     if (!src) return null;

@@ -42,6 +42,7 @@ export class Assets {
     const { canvas } = await decodePng(bytes);
     this.sheetW = canvas.width;
     this.sheetH = canvas.height;
+    this.sheetCanvas = canvas;
     return makeTexture(canvas);
   }
 
