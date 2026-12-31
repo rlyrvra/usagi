@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>usagi web-js</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; }
+    #usagi-fps {
+      position: fixed; top: 4px; left: 6px; color: #0f0; font: 12px monospace;
+      z-index: 5; pointer-events: none; text-shadow: 1px 1px 0 #000;
+    }
+    #usagi-bootlog {
+      position: fixed; bottom: 4px; left: 6px; color: #666; font: 11px monospace;
+      z-index: 5; pointer-events: none; max-height: 30vh; overflow: hidden;
+      white-space: pre-wrap; text-shadow: 1px 1px 0 #000;
+    }
+    #usagi-error {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+      color: #fff; z-index: 10; align-items: center; justify-content: center;
+      font: 13px/1.5 monospace; white-space: pre-wrap; padding: 24px;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="usagi-canvas"></canvas>
+  <div id="usagi-fps"></div>
+  <div id="usagi-bootlog"></div>
+  <div id="usagi-error"><div id="usagi-error-text"></div></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
