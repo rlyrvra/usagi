@@ -583,6 +583,7 @@ impl Session {
             music,
             last_error,
             display_logged: false,
+            last_window: (0, 0),
             config,
             elapsed,
             fx,

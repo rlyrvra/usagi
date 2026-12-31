@@ -260,6 +260,9 @@ struct Session {
     /// One-shot guard for the display/scaling diagnostic, logged on the first
     /// frame (after the window size settles) rather than during setup.
     display_logged: bool,
+    /// Last reported window size for the resize diagnostic (0,0 until the
+    /// first frame, so the very first size always logs).
+    last_window: (i32, i32),
     config: Config,
 
     /// Wall-clock seconds since the session started. Mirrored into the

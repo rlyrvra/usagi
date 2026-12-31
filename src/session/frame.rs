@@ -168,6 +168,33 @@ impl Session {
                 vt.scale_y,
             );
         }
+        // Window-size change diagnostic. On Android the surface settles
+        // LATE (orientation lock, inset/immersive relayouts) and raylib's
+        // frozen-screen bug class made silent phantom-geometry possible:
+        // every resize now logs the recomputed fit transform, so a field
+        // report can be diagnosed from `adb logcat` alone.
+        if self.last_window != (screen_w, screen_h) {
+            let res = self.config.resolution;
+            let vt = game_view_transform(
+                screen_w,
+                screen_h,
+                res,
+                self.config.pixel_perfect,
+                self.config.screen_fit,
+                self.settings.rotation,
+            );
+            crate::msg::info!(
+                "display: window resized to {}x{}, game {}x{}, fit {:?}, scale {:.2}x{:.2}",
+                screen_w,
+                screen_h,
+                res.w as i32,
+                res.h as i32,
+                self.config.screen_fit,
+                vt.scale_x,
+                vt.scale_y,
+            );
+            self.last_window = (screen_w, screen_h);
+        }
         let prior_state = self.input_bridge.state.get();
         let mut sampled = input::InputState::sample(
             &self.rl,
