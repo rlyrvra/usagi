@@ -382,14 +382,16 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 None => {
                     let images = img_rc.borrow();
                     if let Some(asset) = images.get(&name) {
+                        let (ox, oy) = asset.src_origin();
+                        let (w, h) = asset.src_size();
                         let src = Rectangle {
-                            x: 0.0,
-                            y: 0.0,
-                            width: asset.texture.width as f32,
-                            height: asset.texture.height as f32,
+                            x: ox,
+                            y: oy,
+                            width: w,
+                            height: h,
                         };
                         d.draw_texture_rec(
-                            &asset.texture,
+                            &*asset.texture,
                             src,
                             Vector2::new(x.round(), y.round()),
                             tint,
@@ -437,14 +439,23 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     .image(&thread_sw, &images, &name, &swaps)
             };
             with_draw(|d| {
-                let mut apply = |tex: &dyn AsRef<sola_raylib::ffi::Texture2D>, w: f32, h: f32| {
-                    let src_w = if flip_x { -w } else { w };
-                    let src_h = if flip_y { -h } else { h };
+                let mut apply = |
+                    tex: &dyn AsRef<sola_raylib::ffi::Texture2D>,
+                    ox: f32,
+                    oy: f32,
+                    w: f32,
+                    h: f32,
+                | {
+                    // Negative width/height flip: the source rect must then
+                    // span BACKWARDS from the far edge (u_left > u_right),
+                    // and the origin offset lands on that far edge.
+                    let sx0 = if flip_x { ox + w } else { ox };
+                    let sy0 = if flip_y { oy + h } else { oy };
                     let src = Rectangle {
-                        x: 0.0,
-                        y: 0.0,
-                        width: src_w,
-                        height: src_h,
+                        x: sx0,
+                        y: sy0,
+                        width: if flip_x { -w } else { w },
+                        height: if flip_y { -h } else { h },
                     };
                     let half_w = w / 2.0;
                     let half_h = h / 2.0;
@@ -458,15 +469,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     d.draw_texture_pro(tex, src, dst, origin, rotation.to_degrees(), tint);
                 };
                 match recolored {
-                    Some(tex) => apply(&tex, tex.width as f32, tex.height as f32),
+                    // A recolored copy is a standalone full-size texture of
+                    // the image: origin (0, 0).
+                    Some(tex) => apply(&tex, 0.0, 0.0, tex.width as f32, tex.height as f32),
                     None => {
                         let images = img_rc.borrow();
                         if let Some(asset) = images.get(&name) {
-                            apply(
-                                &asset.texture,
-                                asset.texture.width as f32,
-                                asset.texture.height as f32,
-                            );
+                            let (ox, oy) = asset.src_origin();
+                            let (w, h) = asset.src_size();
+                            apply(&*asset.texture, ox, oy, w, h);
                         }
                     }
                 }
@@ -533,14 +544,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 None => {
                     let images = img_rc.borrow();
                     if let Some(asset) = images.get(&name) {
+                        let (ox, oy) = asset.src_origin();
                         let src = Rectangle {
-                            x: sx,
-                            y: sy,
+                            x: ox + sx,
+                            y: oy + sy,
                             width: sw,
                             height: sh,
                         };
                         d.draw_texture_rec(
-                            &asset.texture,
+                            &*asset.texture,
                             src,
                             Vector2::new(dx.round(), dy.round()),
                             tint,
@@ -645,11 +657,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     None => {
                         let images = img_rc.borrow();
                         if let Some(asset) = images.get(&name) {
+                            let (ox, oy) = asset.src_origin();
                             apply(
-                                &asset.texture,
+                                &*asset.texture,
                                 Rectangle {
-                                    x: sx,
-                                    y: sy,
+                                    x: ox + sx,
+                                    y: oy + sy,
                                     width: src_w,
                                     height: src_h,
                                 },

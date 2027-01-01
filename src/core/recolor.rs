@@ -395,10 +395,15 @@ pub fn apply_theme(
     if let (Some(pixels), Some(texture)) = (sheet.pixels.as_mut(), sheet.texture.as_mut()) {
         rebake_texture(pixels, texture, old, new, "sprites.png");
     }
-    for (name, asset) in images.assets_mut() {
-        let SpriteAsset { texture, pixels } = asset;
-        rebake_texture(pixels, texture, old, new, name);
+    // Named images: the CPU mirrors re-map in place, then the atlas pages
+    // recompose from those mirrors and push once per dirty page (v1.4).
+    // UpdateTexture needs no new GL object, so no thread handle here.
+    for asset in images.assets_mut() {
+        let SpriteAsset { pixels, .. } = asset.1;
+        rebake_pixels_only(pixels, old, new);
     }
+    images.mark_all_pages_dirty();
+    images.flush_rebaked_pages();
 }
 
 /// One asset: map the CPU mirror, push the new bytes to the GPU.
@@ -409,6 +414,17 @@ fn rebake_texture(
     new: &Palette,
     name: &str,
 ) {
+    rebake_pixels_only(pixels, old, new);
+    let bytes = pixels.as_rgba_bytes();
+    if let Err(e) = texture.update_texture(&bytes) {
+        crate::msg::warn!("palette re-bake: {name}: {e}; texture keeps its previous colors");
+    }
+}
+
+/// The pixel half of the re-bake: map the CPU mirror in place. Atlas members
+/// flush to their page through `SpriteLibrary::flush_rebaked_pages` instead
+/// of pushing their (sub-rect) bytes at a shared texture directly.
+fn rebake_pixels_only(pixels: &mut Pixels, old: &Palette, new: &Palette) {
     pixels.map_in_place(|px| {
         if px.a == 0 {
             return px;
@@ -421,10 +437,6 @@ fn rebake_texture(
             _ => px,
         }
     });
-    let bytes = pixels.as_rgba_bytes();
-    if let Err(e) = texture.update_texture(&bytes) {
-        crate::msg::warn!("palette re-bake: {name}: {e}; texture keeps its previous colors");
-    }
 }
 
 /// Wires the palette switch hook to this module's re-bake: every

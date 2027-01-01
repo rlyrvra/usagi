@@ -281,10 +281,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
                 with_draw(|d| {
                     let images = image_rc.borrow();
                     if let Some(asset) = images.get(&name) {
+                        // Page-space source: an atlas member's origin offsets
+                        // the shared page texture (a standalone is 0,0).
+                        let (ox, oy) = asset.src_origin();
                         emit_sprites(
-                            &asset.texture,
-                            sx,
-                            sy,
+                            &*asset.texture,
+                            ox + sx,
+                            oy + sy,
                             src_w,
                             src_h,
                             dw,

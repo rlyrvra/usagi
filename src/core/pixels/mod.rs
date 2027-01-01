@@ -19,6 +19,16 @@ pub struct Pixels {
 }
 
 impl Pixels {
+    /// A zero-sized placeholder: the library rebuilds move mirrors out via
+    /// `mem::replace`, and the replaced shell must hold something valid.
+    pub fn empty() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            data: Vec::new(),
+        }
+    }
+
     /// Reads a render texture back from the GPU, flipping vertically so
     /// (0,0) is top-left. `None` on readback failure.
     pub fn from_render_texture(rt: &RenderTexture2D) -> Option<Self> {

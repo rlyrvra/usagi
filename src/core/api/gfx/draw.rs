@@ -185,14 +185,16 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             with_draw(|d| {
                 let images = img_rc.borrow();
                 if let Some(asset) = images.get(&name) {
+                    let (ox, oy) = asset.src_origin();
+                    let (w, h) = asset.src_size();
                     let source = Rectangle {
-                        x: 0.0,
-                        y: 0.0,
-                        width: asset.texture.width as f32,
-                        height: asset.texture.height as f32,
+                        x: ox,
+                        y: oy,
+                        width: w,
+                        height: h,
                     };
                     d.draw_texture_rec(
-                        &asset.texture,
+                        &*asset.texture,
                         source,
                         Vector2::new(x.round(), y.round()),
                         tint,
@@ -225,13 +227,16 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             with_draw(|d| {
                 let images = img_rc.borrow();
                 if let Some(asset) = images.get(&name) {
-                    let w = asset.texture.width as f32;
-                    let h = asset.texture.height as f32;
+                    // The native size and the page-space origin: an atlas
+                    // member samples its rect inside the page texture, a
+                    // standalone texture is the image itself.
+                    let (ox, oy) = asset.src_origin();
+                    let (w, h) = asset.src_size();
                     let sw = if flip_x { -w } else { w };
                     let sh = if flip_y { -h } else { h };
                     let source = Rectangle {
-                        x: 0.0,
-                        y: 0.0,
+                        x: ox,
+                        y: oy,
                         width: sw,
                         height: sh,
                     };
@@ -244,7 +249,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         height: h,
                     };
                     d.draw_texture_pro(
-                        &asset.texture,
+                        &*asset.texture,
                         source,
                         dest,
                         Vector2::new(half_w, half_h),
@@ -286,14 +291,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             with_draw(|d| {
                 let images = img_rc.borrow();
                 if let Some(asset) = images.get(&name) {
+                    let (ox, oy) = asset.src_origin();
                     let source = Rectangle {
-                        x: sx,
-                        y: sy,
+                        x: ox + sx,
+                        y: oy + sy,
                         width: sw,
                         height: sh,
                     };
                     d.draw_texture_rec(
-                        &asset.texture,
+                        &*asset.texture,
                         source,
                         Vector2::new(dx.round(), dy.round()),
                         tint,
@@ -355,11 +361,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 with_draw(|d| {
                     let images = img_rc.borrow();
                     if let Some(asset) = images.get(&name) {
+                        let (ox, oy) = asset.src_origin();
                         let src_w = if flip_x { -sw } else { sw };
                         let src_h = if flip_y { -sh } else { sh };
                         let source = Rectangle {
-                            x: sx,
-                            y: sy,
+                            x: ox + sx,
+                            y: oy + sy,
                             width: src_w,
                             height: src_h,
                         };
@@ -372,7 +379,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                             height: dh,
                         };
                         d.draw_texture_pro(
-                            &asset.texture,
+                            &*asset.texture,
                             source,
                             dest,
                             Vector2::new(half_w, half_h),
@@ -503,12 +510,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                 with_draw(|d| {
                     let images = img_rc.borrow();
                     if let Some(asset) = images.get(&name) {
+                        let (ox, oy) = asset.src_origin();
                         let src_w = if flip_x { -sw } else { sw };
                         let src_h = if flip_y { -sh } else { sh };
                         emit_sprites(
-                            &asset.texture,
-                            sx,
-                            sy,
+                            &*asset.texture,
+                            ox + sx,
+                            oy + sy,
                             src_w,
                             src_h,
                             dw,
@@ -581,6 +589,15 @@ fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResu
                 // pending 2D batch when the texture differs).
                 let images = img_rc.borrow();
                 if let Some(asset) = images.get(&name) {
+                    // UV 0..1 spans the IMAGE; an atlas member remaps into
+                    // its page rect (a standalone texture spans 0..1 already).
+                    let (ox, oy) = asset.src_origin();
+                    let (nw, nh) = asset.src_size();
+                    let tw = asset.texture.width as f32;
+                    let th = asset.texture.height as f32;
+                    let uv = |u: f32, v: f32| -> (f32, f32) {
+                        ((ox + u * nw) / tw, (oy + v * nh) / th)
+                    };
                     let corners = [
                         (x1, y1, 0.0, 0.0),
                         (x2, y2, 1.0, 0.0),
@@ -606,7 +623,8 @@ fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResu
                         rl_begin(RL_QUADS);
                         rl_color4ub(tint.r, tint.g, tint.b, tint.a);
                         for (px, py, u, v) in ordered {
-                            rl_tex_coord2f(*u, *v);
+                            let (u, v) = uv(*u, *v);
+                            rl_tex_coord2f(u, v);
                             rl_vertex2f(*px, *py);
                         }
                         rl_end();
@@ -665,11 +683,12 @@ fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResu
                             }
                         }
                     }
+                    let (ox, oy) = asset.src_origin();
                     d.draw_texture_rec(
-                        &asset.texture,
+                        &*asset.texture,
                         Rectangle {
-                            x: 0.0,
-                            y: 0.0,
+                            x: ox,
+                            y: oy,
                             width: w as f32,
                             height: h as f32,
                         },
@@ -705,7 +724,7 @@ fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResu
                 if let Some(asset) = images.get(&name) {
                     if progress <= 0.0 {
                         d.draw_texture_rec(
-                            &asset.texture,
+                            &*asset.texture,
                             Rectangle {
                                 x: 0.0,
                                 y: 0.0,

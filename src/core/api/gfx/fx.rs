@@ -104,6 +104,10 @@ struct Spark {
 struct Shard {
     sx: f32,
     sy: f32,
+    /// The image's page-space origin at spawn time (an atlas member's rect
+    /// offset — baked into each shard so the render pass needs no lookup).
+    ox: f32,
+    oy: f32,
     sw: f32,
     sh: f32,
     /// Offset of the shard's center from the impact point at t=0.
@@ -345,7 +349,15 @@ impl FxStore {
     /// the store records the impact point at the center so the render pass
     /// needs no texture lookup for placement. A missing image spawns
     /// nothing.
-    pub(crate) fn shatter(&mut self, name: String, x: f32, y: f32, tex_w: f32, tex_h: f32) {
+    pub(crate) fn shatter(
+        &mut self,
+        name: String,
+        x: f32,
+        y: f32,
+        tex_w: f32,
+        tex_h: f32,
+        origin: (f32, f32),
+    ) {
         if tex_w <= 0.0 || tex_h <= 0.0 {
             return;
         }
@@ -366,6 +378,8 @@ impl FxStore {
                 shards.push(Shard {
                     sx: c as f32 * cw,
                     sy: r as f32 * ch,
+                    ox: origin.0,
+                    oy: origin.1,
                     sw: cw,
                     sh: ch,
                     dx: cx,
@@ -553,15 +567,15 @@ impl FxStore {
                                 height: s.sh,
                             };
                             let source = Rectangle {
-                                x: s.sx,
-                                y: s.sy,
+                                x: s.ox + s.sx,
+                                y: s.oy + s.sy,
                                 width: s.sw,
                                 height: s.sh,
                             };
                             let mut tint = Color::new(255, 255, 255, 255);
                             tint.a = (255.0 * alpha) as u8;
                             d.draw_texture_pro(
-                                &asset.texture,
+                                &*asset.texture,
                                 source,
                                 dest,
                                 Vector2::new(s.sw / 2.0, s.sh / 2.0),
@@ -775,12 +789,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
     let images_rc = Rc::clone(ctx.images);
     let shatter = lua.create_function(move |_, (name, x, y): (LuaString, f32, f32)| {
         let name = name.to_string_lossy();
-        let dims = images_rc
-            .borrow()
-            .get(&name)
-            .map(|a| (a.texture.width as f32, a.texture.height as f32));
-        if let Some((w, h)) = dims {
-            st.borrow_mut().shatter(name, x, y, w, h);
+        // Native dims + page-space origin: an atlas member shatters by its
+        // own rect, not the page.
+        let dims = images_rc.borrow().get(&name).map(|a| {
+            let (ox, oy) = a.src_origin();
+            (a.src_size(), (ox, oy))
+        });
+        if let Some(((w, h), origin)) = dims {
+            st.borrow_mut().shatter(name, x, y, w, h, origin);
         }
         Ok(())
     })?;

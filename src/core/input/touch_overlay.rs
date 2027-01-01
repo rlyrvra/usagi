@@ -180,7 +180,7 @@ impl TouchOverlay {
                 height: asset.height() as f32 * self.scale,
             };
             d.draw_texture_pro(
-                &asset.texture,
+                &*asset.texture,
                 Rectangle {
                     x: 0.0,
                     y: 0.0,

@@ -612,15 +612,19 @@ pub(super) fn register(lua: &Lua, g3d_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         move |_, (name, scroll_x, scroll_y): (LuaString, f32, f32)| {
             let name = name.to_string_lossy();
             with_draw(|d| {
-                let images = images_rc.borrow();
-                if let Some(asset) = images.get(&name) {
+                let mut images = images_rc.borrow_mut();
+                // The 3D paths tile UVs 0..1 across the WHOLE image with
+                // REPEAT wrap — only a standalone full-size texture delivers
+                // that (an atlas page would tile the page). Built on first
+                // use, held for the session.
+                if let Some(tex) = images.ensure_g3d_texture(&name) {
                     let _mode = d.begin_mode3D(cam3d());
                     unsafe {
-                        ffi::SetTextureWrap(*asset.texture, TEXTURE_WRAP_REPEAT);
+                        ffi::SetTextureWrap(**tex, TEXTURE_WRAP_REPEAT);
                         // The ground quad is emissive custom geometry: culling
                         // stays off so the winding can never hide it.
                         rlDisableBackfaceCulling();
-                        rlSetTexture(asset.texture.id);
+                        rlSetTexture(tex.id);
                         rlBegin(RL_QUADS);
                         rlColor4ub(255, 255, 255, 255);
                         // One ground quad from (-2..2)^2 at y=0; UVs offset
@@ -731,8 +735,8 @@ pub(super) fn register(lua: &Lua, g3d_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         move |_, (name, x, y, z, r): (LuaString, f32, f32, f32, f32)| {
             let name = name.to_string_lossy();
             with_draw(|d| {
-                let images = images_rc.borrow();
-                if let Some(asset) = images.get(&name) {
+                let mut images = images_rc.borrow_mut();
+                if let Some(tex) = images.ensure_g3d_texture(&name) {
                     let _mode = d.begin_mode3D(cam3d());
                     // UV sphere, 14 rings x 20 slices, textured with REPEAT
                     // wrap so the u seam tiles instead of smearing. Culling
@@ -740,9 +744,9 @@ pub(super) fn register(lua: &Lua, g3d_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     const RINGS: usize = 14;
                     const SLICES: usize = 20;
                     unsafe {
-                        ffi::SetTextureWrap(*asset.texture, TEXTURE_WRAP_REPEAT);
+                        ffi::SetTextureWrap(**tex, TEXTURE_WRAP_REPEAT);
                         rlDisableBackfaceCulling();
-                        rlSetTexture(asset.texture.id);
+                        rlSetTexture(tex.id);
                         rlBegin(RL_QUADS);
                     }
                     let sphere_pt = |i: usize, j: usize| {
@@ -796,12 +800,12 @@ pub(super) fn register(lua: &Lua, g3d_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
             let name = name.to_string_lossy();
             let size = scale.unwrap_or(1.0);
             with_draw(|d| {
-                let images = images_rc.borrow();
-                if let Some(asset) = images.get(&name) {
+                let mut images = images_rc.borrow_mut();
+                if let Some(tex) = images.ensure_g3d_texture(&name) {
                     let mut m = d.begin_mode3D(cam3d());
                     m.draw_billboard(
                         cam3d(),
-                        &asset.texture,
+                        tex,
                         v3(x, y, z),
                         size,
                         Color::new(255, 255, 255, 255),
