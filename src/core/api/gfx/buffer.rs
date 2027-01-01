@@ -285,7 +285,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
                         // the shared page texture (a standalone is 0,0).
                         let (ox, oy) = asset.src_origin();
                         emit_sprites(
-                            &*asset.texture,
+                            &asset.texture,
                             ox + sx,
                             oy + sy,
                             src_w,

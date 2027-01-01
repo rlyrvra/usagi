@@ -6,7 +6,8 @@
 //! future runtime validation.
 
 use super::{
-    AxisEdgeTracker, MAX_GAMEPADS, STICK_DEADZONE, binding, effective_face_buttons, pad_family,
+    AxisEdgeTracker, MAX_GAMEPADS, STICK_DEADZONE, binding, binding_keys, effective_face_buttons,
+    pad_family,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::PadMap;
@@ -52,7 +53,7 @@ pub fn action_down(rl: &RaylibHandle, keymap: &Keymap, pad_map: &PadMap, action:
             return true;
         }
     } else {
-        for k in b.keys {
+        for k in binding_keys(action) {
             if keymap.is_used_as_override(*k) {
                 continue;
             }
@@ -110,7 +111,7 @@ pub fn action_pressed(
             return true;
         }
     } else {
-        for k in b.keys {
+        for k in binding_keys(action) {
             if keymap.is_used_as_override(*k) {
                 continue;
             }
@@ -170,7 +171,7 @@ pub fn action_released(
             return true;
         }
     } else {
-        for k in b.keys {
+        for k in binding_keys(action) {
             if keymap.is_used_as_override(*k) {
                 continue;
             }

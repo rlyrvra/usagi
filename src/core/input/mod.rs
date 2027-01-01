@@ -160,6 +160,53 @@ fn binding(action: u32) -> Option<&'static Binding> {
     BINDINGS.get(action.checked_sub(1)? as usize)
 }
 
+/// The keyboard keys an action fires on: the project's `usagi.conf`
+/// `bind_<action>` row when one was installed, else the built-in default row.
+/// The pause menu's runtime remap (`Keymap` override) layers on top of
+/// whichever defaults the project shipped, exactly as before.
+fn binding_keys(action: u32) -> &'static [KeyboardKey] {
+    let idx = match action.checked_sub(1) {
+        Some(i) if i < 11 => i as usize,
+        _ => return &[],
+    };
+    let binding = CONF_BINDS.get().and_then(|rows| rows[idx].as_deref());
+    binding.unwrap_or(BINDINGS[idx].keys)
+}
+
+/// The installed `usagi.conf` `bind_*` rows, indexed by action - 1. Empty
+/// strings never appear: parse keeps only non-empty token lists.
+static CONF_BINDS: std::sync::OnceLock<[Option<Vec<KeyboardKey>>; 11]> = std::sync::OnceLock::new();
+
+/// Installs the project's default-binding rows (from `usagi.conf`
+/// `bind_<action> = KEY_A, KEY_B`). Tokens resolve through `KEY_TABLE`; an
+/// unknown token warns and is dropped. First install wins for the process
+/// (the conf is boot-time; a live reload keeps the installed rows).
+pub fn install_conf_bindings(rows: &[Option<Vec<String>>]) {
+    let mut converted: [Option<Vec<KeyboardKey>>; 11] = Default::default();
+    for (i, row) in rows.iter().enumerate().take(11) {
+        let Some(tokens) = row else { continue };
+        let mut keys = Vec::with_capacity(tokens.len());
+        for t in tokens {
+            match KEY_TABLE
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(t))
+            {
+                Some((_, k)) => keys.push(*k),
+                None => crate::msg::warn!("bind: unknown key token '{t}' (row {})", i + 1),
+            }
+        }
+        if keys.is_empty() {
+            crate::msg::warn!(
+                "bind row {} resolved to no keys; keeping the default",
+                i + 1
+            );
+            continue;
+        }
+        converted[i] = Some(keys);
+    }
+    let _ = CONF_BINDS.set(converted);
+}
+
 // Nintendo makes A (east) primary and B (south) cancel, the mirror of
 // Xbox/PS. Swapping south/east for BTN1/BTN2 keeps primary/cancel native.
 const SWITCH_BTN1_BUTTONS: [GamepadButton; 1] = [GamepadButton::GAMEPAD_BUTTON_RIGHT_FACE_RIGHT];

@@ -11,6 +11,7 @@
 
 mod action;
 mod binding;
+mod conf_binds;
 mod gamepad;
 mod mapping;
 mod mouse;

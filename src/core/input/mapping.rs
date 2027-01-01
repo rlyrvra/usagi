@@ -6,7 +6,7 @@
 
 use super::{
     BINDINGS, GamepadFamily, InputSource, MAX_GAMEPADS, STICK_DEADZONE, axis_label, binding,
-    button_label, effective_face_buttons, key_label,
+    binding_keys, button_label, effective_face_buttons, key_label,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::PadMap;
@@ -28,7 +28,7 @@ pub fn mapping_for(
             if let Some(k) = keymap.override_for(action) {
                 return Some(key_label(k));
             }
-            for k in b.keys {
+            for k in binding_keys(action) {
                 if !keymap.is_used_as_override(*k) {
                     return Some(key_label(*k));
                 }
@@ -93,14 +93,14 @@ pub fn detect_source(
             }
         }
     }
-    for (i, b) in BINDINGS.iter().enumerate() {
+    for i in 0..BINDINGS.len() {
         let action = (i + 1) as u32;
         if let Some(k) = keymap.override_for(action) {
             if rl.is_key_down(k) {
                 return (InputSource::Keyboard, None);
             }
         } else {
-            for k in b.keys {
+            for k in binding_keys(action) {
                 if keymap.is_used_as_override(*k) {
                     continue;
                 }

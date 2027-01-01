@@ -4,8 +4,8 @@
 //! Mirrors `action_pressed`'s override-replaces-defaults rule on both sides.
 
 use super::{
-    ACTION_NAMES, BINDINGS, GamepadFamily, axis_label, button_label, effective_face_buttons,
-    key_label,
+    ACTION_NAMES, BINDINGS, GamepadFamily, axis_label, binding_keys, button_label,
+    effective_face_buttons, key_label,
 };
 use crate::keymap::Keymap;
 use crate::pad_map::PadMap;
@@ -23,8 +23,7 @@ pub fn binding_columns(
         let action = (i + 1) as u32;
         let kb = match keymap.override_for(action) {
             Some(k) => key_label(k).to_string(),
-            None => b
-                .keys
+            None => binding_keys(action)
                 .iter()
                 .filter(|k| !keymap.is_used_as_override(**k))
                 .map(|k| key_label(*k).to_string())

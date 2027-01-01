@@ -212,6 +212,9 @@ impl Session {
             load_script(&lua, vfs.as_ref()),
         );
         let config = Config::resolve(&lua, &text_config, Some(&mut last_error));
+        // Project default bindings (`bind_<action>` in usagi.conf) install
+        // once, before any frame samples input.
+        crate::core::input::install_conf_bindings(&config.bindings);
 
         let project_name_hint = vfs.project_name_hint();
         let resolved_game_id = crate::core::persistence::game_id::GameId::resolve(

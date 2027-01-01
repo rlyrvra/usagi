@@ -143,6 +143,52 @@ fn parse_screen_orientation(
     }
 }
 
+/// `bind_<action> = KEY_A, KEY_B` — a project-level default-binding row.
+/// Tokens are validated at install time (core/input knows the key table);
+/// here we only split, trim, and index the action name.
+fn parse_bind_row(p: &mut Partial, key: &str, value: &str, warn: bool) {
+    let action = &key["bind_".len()..];
+    let Some(row) = bind_row_index(action) else {
+        if warn {
+            crate::msg::warn!(
+                "usagi.conf: '{key}' expects an action name (left, right, up, down, btn1..btn6, start), got '{action}'"
+            );
+        }
+        return;
+    };
+    let tokens: Vec<String> = value
+        .split(',')
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        if warn {
+            crate::msg::warn!("usagi.conf: '{key}' needs at least one key token");
+        }
+        return;
+    }
+    let rows = p.bindings.get_or_insert_with(|| vec![None; 11]);
+    rows[row] = Some(tokens);
+}
+
+/// Action name -> row index, in the `ACTION_*` order.
+fn bind_row_index(action: &str) -> Option<usize> {
+    match action {
+        "left" => Some(0),
+        "right" => Some(1),
+        "up" => Some(2),
+        "down" => Some(3),
+        "btn1" => Some(4),
+        "btn2" => Some(5),
+        "btn3" => Some(6),
+        "btn4" => Some(7),
+        "btn5" => Some(8),
+        "btn6" => Some(9),
+        "start" => Some(10),
+        _ => None,
+    }
+}
+
 /// Empty values are ignored so `name =` falls through to a lower source
 /// instead of clobbering it with an empty string.
 fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: bool) {
@@ -158,6 +204,7 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "screen_orientation" => p.screen_orientation = parse_screen_orientation(value, key, warn),
         "pause_menu" => p.pause_menu = parse_bool(value, key, warn),
         "sprite_atlas" => p.sprite_atlas = parse_bool(value, key, warn),
+        k if k.starts_with("bind_") => parse_bind_row(p, k, value, warn),
         "pause_on_focus_lost" => p.pause_on_focus_lost = parse_bool(value, key, warn),
         "initial_fullscreen" => p.initial_fullscreen = parse_bool(value, key, warn),
         "game_width" => p.game_width = parse_positive_float(value, key, warn),

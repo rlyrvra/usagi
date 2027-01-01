@@ -514,7 +514,7 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                         let src_w = if flip_x { -sw } else { sw };
                         let src_h = if flip_y { -sh } else { sh };
                         emit_sprites(
-                            &*asset.texture,
+                            &asset.texture,
                             ox + sx,
                             oy + sy,
                             src_w,

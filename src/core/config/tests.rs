@@ -465,3 +465,70 @@ fn fixed_update_merge_respects_precedence() {
     let c = combine(None, Partial::default(), Partial::default(), false);
     assert_eq!(c.fixed_update, None);
 }
+
+// ── v3.3.6: bind_<action> default-binding rows ──────────────────────────────
+
+#[test]
+fn bind_rows_parse_tokens_in_order() {
+    let p = conf_partial("bind_btn3 = KEY_LSHIFT, KEY_U\n", false);
+    let rows = p.bindings.expect("bind rows parsed");
+    let btn3 = rows[6].as_ref().expect("btn3 row set");
+    assert_eq!(btn3, &["KEY_LSHIFT".to_string(), "KEY_U".to_string()]);
+    // Every other row stays None.
+    for (i, row) in rows.iter().enumerate() {
+        if i != 6 {
+            assert!(row.is_none(), "row {i} unexpectedly set");
+        }
+    }
+}
+
+#[test]
+fn bind_rows_parse_every_action_name() {
+    let text = "bind_left = KEY_A\nbind_right = KEY_D\nbind_up = KEY_W\nbind_down = KEY_S\n\
+                bind_btn1 = KEY_J\nbind_btn2 = KEY_K\nbind_btn3 = KEY_LSHIFT, KEY_U\n\
+                bind_btn4 = KEY_H\nbind_btn5 = KEY_Q\nbind_btn6 = KEY_E\nbind_start = KEY_P\n";
+    let p = conf_partial(text, false);
+    let rows = p.bindings.expect("rows parsed");
+    for (i, row) in rows.iter().enumerate() {
+        assert!(row.is_some(), "action row {} (index {i}) missing", i + 1);
+    }
+    assert_eq!(rows[6].as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn bind_rows_reject_unknown_action_and_empty_tokens() {
+    // Unknown action name: no rows materialize.
+    let p = conf_partial("bind_blast = KEY_A\n", false);
+    assert!(p.bindings.is_none(), "unknown action must not create rows");
+    // Valid name with an empty value falls through apply_pair's empty guard.
+    let p = conf_partial("bind_left =\n", false);
+    assert!(p.bindings.is_none(), "empty value must not create rows");
+}
+
+#[test]
+fn bind_rows_merge_row_wise_across_sources() {
+    // A frontmatter row must not erase a usagi.conf row: the merge overlays
+    // row by row (frontmatter wins its own rows only).
+    let conf = conf_partial("bind_left = KEY_A\nbind_btn3 = KEY_LSHIFT\n", false);
+    let fm = frontmatter_partial("-- bind_btn3 = KEY_B\n", false);
+    let c = combine(None, conf, fm, false);
+    assert_eq!(
+        c.bindings[0].as_ref().unwrap(),
+        &["KEY_A".to_string()],
+        "conf row survives a different frontmatter row"
+    );
+    assert_eq!(
+        c.bindings[6].as_ref().unwrap(),
+        &["KEY_B".to_string()],
+        "frontmatter row wins its own row"
+    );
+}
+
+#[test]
+fn bind_rows_default_config_keeps_eleven_none_rows() {
+    let p = conf_partial("name = x\n", false);
+    assert!(p.bindings.is_none());
+    let c = combine(None, p, Partial::default(), false);
+    assert_eq!(c.bindings.len(), 11);
+    assert!(c.bindings.iter().all(|r| r.is_none()));
+}

@@ -71,6 +71,20 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
     }
     merge!(pause_menu => c.pause_menu);
     merge!(sprite_atlas => c.sprite_atlas);
+    // Bind rows merge row-wise: a frontmatter `bind_btn3` must not erase a
+    // usagi.conf `bind_left`. Precedence stays per row: frontmatter > conf.
+    let mut binds = lua.bindings.clone().unwrap_or_else(|| vec![None; 11]);
+    for rows in [conf.bindings.clone(), fm.bindings.clone()]
+        .into_iter()
+        .flatten()
+    {
+        for (i, row) in rows.into_iter().enumerate() {
+            if row.is_some() && i < 11 {
+                binds[i] = row;
+            }
+        }
+    }
+    c.bindings = binds;
     merge!(pause_on_focus_lost => c.pause_on_focus_lost);
     merge!(initial_fullscreen => c.initial_fullscreen);
     merge!(game_width => c.resolution.w);

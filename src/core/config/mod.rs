@@ -242,6 +242,12 @@ pub struct Config {
     /// load so N named images cost ~4 texture binds instead of N. The kill
     /// switch for the rare driver that hates sub-rect sampling.
     pub sprite_atlas: bool,
+    /// Default-bindings override from `usagi.conf` (`bind_btn3 = KEY_LSHIFT,
+    /// KEY_U`), indexed by action - 1 (the `ACTION_*` order: left, right, up,
+    /// down, btn1..btn6, start). `None` = the action keeps its built-in
+    /// keyboard row. Replaces the DEFAULTS a project ships; the pause menu's
+    /// runtime remap layers on top exactly as before.
+    pub bindings: Vec<Option<Vec<String>>>,
     /// Auto-pause while the window/tab is unfocused.
     pub pause_on_focus_lost: bool,
     /// Launch default only; a returning player's saved setting wins.
@@ -298,6 +304,7 @@ impl Default for Config {
             sprite_size: DEFAULT_SPRITE_SIZE,
             pause_menu: true,
             sprite_atlas: true,
+            bindings: default_bindings(),
             pause_on_focus_lost: true,
             initial_fullscreen: false,
             gif_length: DEFAULT_GIF_LENGTH,
@@ -330,6 +337,7 @@ struct Partial {
     sprite_size: Option<i32>,
     pause_menu: Option<bool>,
     sprite_atlas: Option<bool>,
+    bindings: Option<Vec<Option<Vec<String>>>>,
     pause_on_focus_lost: Option<bool>,
     initial_fullscreen: Option<bool>,
     gif_length: Option<f32>,
@@ -477,3 +485,9 @@ pub(super) fn parse_touch_buttons(s: &str) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests;
+
+/// Eleven `None` rows, in `ACTION_*` order — the Config default keeps every
+/// built-in binding row intact.
+fn default_bindings() -> Vec<Option<Vec<String>>> {
+    vec![None; 11]
+}
