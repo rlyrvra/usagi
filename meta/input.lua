@@ -29,6 +29,7 @@
 ---
 ---- SOURCE_KEYBOARD: "keyboard"
 ---- SOURCE_GAMEPAD:  "gamepad"
+---- SOURCE_TOUCH:    "touch" (a held finger slot; the overlay draws its own glyphs)
 ---@class Usagi.Input
 ---@field LEFT             integer
 ---@field RIGHT            integer
@@ -46,6 +47,7 @@
 ---@field MOUSE_MIDDLE     integer
 ---@field SOURCE_KEYBOARD  string
 ---@field SOURCE_GAMEPAD   string
+---@field SOURCE_TOUCH     string
 ---@field KEY_A            integer
 ---@field KEY_B            integer
 ---@field KEY_C            integer

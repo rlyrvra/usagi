@@ -212,6 +212,7 @@ examples:
     just example basics/demoscene
     just example input/input
     just example input/input_test
+    just example input/last_source
     just example audio/sound
     just example basics/multifile
     just example basics/operators
