@@ -117,9 +117,11 @@ impl SpriteAsset {
 pub struct SpriteLibrary {
     sprites: HashMap<String, SpriteAsset>,
     manifest: HashMap<String, SystemTime>,
-    /// The atlas pages' GPU textures, in pack order. Empty when every image
-    /// went standalone.
+    /// The atlas pages' GPU textures, in pack order. Empty when the atlas is
+    /// disabled (`sprite_atlas = false`) or every image went standalone.
     pages: Vec<Texture2D>,
+    /// The load-time atlas switch (kept so a reload packs the same way).
+    atlas_enabled: bool,
     /// Pages whose members' `pixels` changed after a palette re-bake and need
     /// a recompose + `UpdateTexture` flush (see `flush_rebaked_pages`).
     dirty_pages: Vec<u16>,
@@ -197,6 +199,7 @@ impl SpriteLibrary {
             sprites: HashMap::new(),
             manifest: HashMap::new(),
             pages: Vec::new(),
+            atlas_enabled: true,
             dirty_pages: Vec::new(),
         }
     }
@@ -207,7 +210,12 @@ impl SpriteLibrary {
 
     /// Decodes every sprite across the worker pool, mirrors the pixels on the
     /// CPU, then uploads the GPU side as atlas pages (see the module header).
-    pub fn load(rl: &mut RaylibHandle, thread: &RaylibThread, vfs: &dyn VirtualFs) -> Self {
+    pub fn load(
+        rl: &mut RaylibHandle,
+        thread: &RaylibThread,
+        vfs: &dyn VirtualFs,
+        atlas_enabled: bool,
+    ) -> Self {
         // Read every sprite's bytes on the main thread, decode them across
         // the worker pool (`threading.rs`), then mirror on the main thread.
         let decoded = decode_parallel(
@@ -242,11 +250,12 @@ impl SpriteLibrary {
                 Err(e) => crate::msg::err!("{e}"),
             }
         }
-        let (sprites, pages) = pack_and_upload(rl, thread, mirrored, HashMap::new());
+        let (sprites, pages) = pack_and_upload(rl, thread, mirrored, HashMap::new(), atlas_enabled);
         Self {
             sprites,
             manifest: vfs.sprite_manifest(),
             pages,
+            atlas_enabled,
             dirty_pages: Vec::new(),
         }
     }
@@ -357,7 +366,8 @@ impl SpriteLibrary {
                 Err(e) => crate::msg::err!("{e}"),
             }
         }
-        let (sprites, pages) = pack_and_upload(rl, thread, mirrored, keep_standalone);
+        let (sprites, pages) =
+            pack_and_upload(rl, thread, mirrored, keep_standalone, self.atlas_enabled);
         self.sprites = sprites;
         self.pages = pages;
         // Dropping the old page textures unloads them (one canonical wrapper
@@ -463,6 +473,7 @@ fn pack_and_upload(
     thread: &RaylibThread,
     mut mirrored: Vec<(String, Pixels)>,
     mut keep_standalone: HashMap<String, Texture2D>,
+    atlas_enabled: bool,
 ) -> (HashMap<String, SpriteAsset>, Vec<Texture2D>) {
     // Deterministic pack order: tallest first, then widest, then name.
     mirrored.sort_by(|a, b| {
@@ -474,6 +485,13 @@ fn pack_and_upload(
     });
     let sizes: Vec<(i32, i32)> = mirrored.iter().map(|(_, px)| (px.width, px.height)).collect();
     let mut slots = pack_shelves(&sizes);
+    if !atlas_enabled {
+        // The kill switch: every image uploads as its own texture, exactly
+        // the pre-atlas GPU shape.
+        for s in slots.iter_mut() {
+            *s = None;
+        }
+    }
     let page_count = slots
         .iter()
         .flatten()

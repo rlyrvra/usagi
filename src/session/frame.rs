@@ -399,7 +399,8 @@ impl Session {
         self.blit_and_overlay(screen_w, screen_h);
         // P2.9: assemble the profiler snapshot (sections + drained counters).
         // One-frame-old by the time the next overlay draws it, like FPS.
-        let (draw_calls, batches, gpu_dispatches) = self.diag.drain_counters();
+        let (draw_calls, batches, gpu_dispatches, texture_binds) = self.diag.drain_counters();
+        self.diag.note_counters(draw_calls, batches, texture_binds);
         let (steps, acc) = self.stepper.readout();
         self.profiler_snap = crate::core::diag::ProfilerSnapshot {
             update_ms: self.sections.0,
@@ -408,6 +409,7 @@ impl Session {
             draw_calls,
             batches,
             gpu_dispatches,
+            texture_binds,
             fixed_steps: steps,
             fixed_acc: acc,
             lua_heap_kb: (self.lua.used_memory() / 1024) as u32,

@@ -157,6 +157,7 @@ fn apply_pair(p: &mut Partial, key: &str, value: &str, source: Source, warn: boo
         "screen_fit" => p.screen_fit = parse_screen_fit(value, key, warn),
         "screen_orientation" => p.screen_orientation = parse_screen_orientation(value, key, warn),
         "pause_menu" => p.pause_menu = parse_bool(value, key, warn),
+        "sprite_atlas" => p.sprite_atlas = parse_bool(value, key, warn),
         "pause_on_focus_lost" => p.pause_on_focus_lost = parse_bool(value, key, warn),
         "initial_fullscreen" => p.initial_fullscreen = parse_bool(value, key, warn),
         "game_width" => p.game_width = parse_positive_float(value, key, warn),
@@ -334,6 +335,9 @@ impl Partial {
             && s >= 1
         {
             p.sprite_size = Some(s);
+        }
+        if let Ok(Some(b)) = tbl.get::<Option<bool>>("sprite_atlas") {
+            p.sprite_atlas = Some(b);
         }
         if let Ok(Some(b)) = tbl.get::<Option<bool>>("pause_menu") {
             p.pause_menu = Some(b);

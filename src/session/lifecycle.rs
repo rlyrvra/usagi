@@ -330,6 +330,7 @@ impl Session {
             &mut rl,
             &thread,
             vfs.as_ref(),
+            config.sprite_atlas,
         )));
         let screen_pixels: Rc<std::cell::RefCell<Option<crate::core::pixels::Pixels>>> =
             Rc::new(std::cell::RefCell::new(None));

@@ -238,6 +238,10 @@ pub struct Config {
     pub sprite_size: i32,
     /// When false, the whole pause overlay is disabled.
     pub pause_menu: bool,
+    /// Named-image atlas (v1.4): pack `sprites/*.png` into 2048x2048 pages at
+    /// load so N named images cost ~4 texture binds instead of N. The kill
+    /// switch for the rare driver that hates sub-rect sampling.
+    pub sprite_atlas: bool,
     /// Auto-pause while the window/tab is unfocused.
     pub pause_on_focus_lost: bool,
     /// Launch default only; a returning player's saved setting wins.
@@ -293,6 +297,7 @@ impl Default for Config {
             resolution: Resolution::DEFAULT,
             sprite_size: DEFAULT_SPRITE_SIZE,
             pause_menu: true,
+            sprite_atlas: true,
             pause_on_focus_lost: true,
             initial_fullscreen: false,
             gif_length: DEFAULT_GIF_LENGTH,
@@ -324,6 +329,7 @@ struct Partial {
     game_height: Option<f32>,
     sprite_size: Option<i32>,
     pause_menu: Option<bool>,
+    sprite_atlas: Option<bool>,
     pause_on_focus_lost: Option<bool>,
     initial_fullscreen: Option<bool>,
     gif_length: Option<f32>,

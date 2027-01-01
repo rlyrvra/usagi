@@ -70,6 +70,7 @@ pub(super) fn combine(lua: Option<Partial>, conf: Partial, fm: Partial, warn: bo
         };
     }
     merge!(pause_menu => c.pause_menu);
+    merge!(sprite_atlas => c.sprite_atlas);
     merge!(pause_on_focus_lost => c.pause_on_focus_lost);
     merge!(initial_fullscreen => c.initial_fullscreen);
     merge!(game_width => c.resolution.w);

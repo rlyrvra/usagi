@@ -203,6 +203,7 @@ pub(super) fn emit_sprites(
     positions: &[f32],
     d: &mut RaylibTextureMode<'static, RaylibHandle>,
 ) {
+    crate::core::diag::count_texture_bind(tex.id);
     if rotation == 0.0 {
         // Fastest path: one persistent vertex buffer, one draw call per
         // batch. Unavailable on VAO-less targets (GLES2) — fall back to the

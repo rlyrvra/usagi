@@ -20,7 +20,7 @@
 //! All output goes through `msg::dbg!`, which short-circuits before
 //! `format_args!`, so the sampler's hot path is a vec push and an elapsed check.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Emit counters the gfx layer increments (one choke point each: `with_draw`
@@ -30,9 +30,25 @@ use std::time::{Duration, Instant};
 static DRAW_CALLS: AtomicU32 = AtomicU32::new(0);
 static VB_BATCHES: AtomicU32 = AtomicU32::new(0);
 static GPU_DISPATCHES: AtomicU32 = AtomicU32::new(0);
+static TEXTURE_BINDS: AtomicU32 = AtomicU32::new(0);
+static LAST_TEX_ID: AtomicI64 = AtomicI64::new(-1);
 
 pub fn count_draw_call() {
     DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts a texture BIND: the sampled texture differs from the previous
+/// sprite emit (the driver-visible state change the named-image atlas
+/// collapses). The sprite emit sites call this once per batch.
+pub fn count_texture_bind(tex_id: u32) {
+    let prev = LAST_TEX_ID.swap(tex_id as i64, Ordering::Relaxed);
+    if prev != tex_id as i64 {
+        TEXTURE_BINDS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn reset_texture_bind_window() {
+    LAST_TEX_ID.store(-1, Ordering::Relaxed);
 }
 
 pub fn count_vb_batch() {
@@ -53,6 +69,7 @@ pub struct ProfilerSnapshot {
     pub draw_calls: u32,
     pub batches: u32,
     pub gpu_dispatches: u32,
+    pub texture_binds: u32,
     /// Fixed-step readouts (P2.11 interaction): steps run this frame and the
     /// leftover accumulator fraction; both meaningless when unset.
     pub fixed_steps: u32,
@@ -71,6 +88,10 @@ pub struct Summary {
     pub over_budget: u32,
     pub frames: u32,
     pub heap_kb: u32,
+    /// Per-frame averages across the summary window (P2.9 counters).
+    pub draw_calls: u64,
+    pub batches: u64,
+    pub texture_binds: u64,
 }
 
 /// Frame budget for 60 FPS, in milliseconds. Frames exceeding this are
@@ -92,6 +113,12 @@ pub struct Sampler {
     enabled: bool,
     frames_ms: Vec<f32>,
     last_flush: Instant,
+    /// Window sums of the gfx emit counters (see `note_counters`), so the
+    /// per-second line reports per-frame draw calls/batches — a draw-call
+    /// explosion (the named-image kind) is visible from the log alone.
+    draw_calls: u64,
+    batches: u64,
+    texture_binds: u64,
     /// The last flush's numbers, for the profiler overlay. Zeroed until the
     /// first flush.
     pub last_summary: Summary,
@@ -106,6 +133,9 @@ impl Sampler {
             // grows the vec a handful of times and is irrelevant.
             frames_ms: Vec::with_capacity(120),
             last_flush: Instant::now(),
+            draw_calls: 0,
+            batches: 0,
+            texture_binds: 0,
             last_summary: Summary::default(),
         }
     }
@@ -118,6 +148,18 @@ impl Sampler {
 
     pub fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Accumulate one frame's gfx emit counters into the summary window.
+    /// Cheap when sampling is off (the enabled short-circuit in `record`
+    /// covers the common case; this mirrors it).
+    pub fn note_counters(&mut self, draw_calls: u32, batches: u32, texture_binds: u32) {
+        if !self.enabled {
+            return;
+        }
+        self.draw_calls += draw_calls as u64;
+        self.batches += batches as u64;
+        self.texture_binds += texture_binds as u64;
     }
 
     /// Record one frame's wall-clock time. Cheap when sampling is off
@@ -156,8 +198,11 @@ impl Sampler {
             .filter(|&&t| t > FRAME_BUDGET_MS)
             .count();
         let heap_kb = (lua_heap_bytes / 1024) as u32;
+        let dc = if n > 0 { self.draw_calls / n as u64 } else { 0 };
+        let bt = if n > 0 { self.batches / n as u64 } else { 0 };
+        let tb = if n > 0 { self.texture_binds / n as u64 } else { 0 };
         crate::msg::dbg!(
-            "frame avg {avg:.2}ms (p50 {p50:.2} / p99 {p99:.2} / max {max:.2}); over-budget {over_budget}/{n}; lua heap {heap_kb} KB"
+            "frame avg {avg:.2}ms (p50 {p50:.2} / p99 {p99:.2} / max {max:.2}); over-budget {over_budget}/{n}; draws {dc}/frame (batches {bt}, binds {tb}); lua heap {heap_kb} KB"
         );
         self.last_summary = Summary {
             avg_ms: avg,
@@ -167,18 +212,25 @@ impl Sampler {
             over_budget: over_budget as u32,
             frames: n as u32,
             heap_kb,
+            draw_calls: dc,
+            batches: bt,
+            texture_binds: tb,
         };
         self.frames_ms.clear();
+        self.draw_calls = 0;
+        self.batches = 0;
+        self.texture_binds = 0;
         self.last_flush = Instant::now();
     }
 
     /// Drains the gfx emit counters into a snapshot (P2.9). The section
     /// times and fixed-step readouts are set by the caller.
-    pub fn drain_counters(&self) -> (u32, u32, u32) {
+    pub fn drain_counters(&self) -> (u32, u32, u32, u32) {
         (
             DRAW_CALLS.swap(0, Ordering::Relaxed),
             VB_BATCHES.swap(0, Ordering::Relaxed),
             GPU_DISPATCHES.swap(0, Ordering::Relaxed),
+            TEXTURE_BINDS.swap(0, Ordering::Relaxed),
         )
     }
 }
