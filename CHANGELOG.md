@@ -1,5 +1,47 @@
 # Usagi Engine Changelog
 
+## v3.3.6 - January 2, 2027
+
+- **perf (gfx)**: the named-image atlas — "having many named images drops
+  fps" fixed at the driver level. Every `sprites/<name>.png` was its own GL
+  texture, so the baked-particles system (134 `dfx_*.png` in kwak-survivors)
+  paid one texture bind + one draw call per archetype per frame; Android's
+  GLES driver pays for binds that desktop GL 4.3 hides. The library now
+  packs every image into 2048x2048 atlas pages at load (shelf packer, 1px
+  pad, point-filter exact): measured on the bench harness, identical Lua
+  structure, texture binds **134 -> 37 per frame**, boot uploads N -> ~4.
+  Oversize images stay standalone, the g3d repeat-wrap paths lazily upload
+  full-size textures from the CPU mirror, `img_size` and every pixel API
+  keep native semantics, the palette re-bake recomposes dirty pages from
+  the mirrors (one `UpdateTexture` per page), and `sprite_atlas = false`
+  is the kill switch back to the pre-atlas GPU shape. Full story:
+  `docs/0121-named-image-perf.md`.
+
+- **perf (game)**: the batch flush regression — `gfx_batch` v1.1 forced a
+  flush per interleaved particle (baked sprite next to procedural shapes),
+  so mixed VFX streams serialized into one draw per particle. v1.3 keeps an
+  ordered merge queue of prim runs + sprite groups and emits in arrival
+  order: painter's exact order with no flush dance, adjacent same-kind runs
+  merged. Both games' copies updated (kwak-survivors 89fcdae,
+  be-the-bullet 5ea1558); desktop GPU-twin runs stay eager.
+
+- **diag (session)**: the per-second frame summary now reports per-frame
+  draw calls, engine batches AND texture binds —
+  `draws 135/frame (batches 134, binds 37)` — so the next "many named
+  images drops fps" report is diagnosable from `adb logcat` alone.
+
+- **feat (input)**: the default-bindings override — `bind_<action>` keys in
+  `usagi.conf` (`bind_btn3 = KEY_LSHIFT, KEY_U`), for projects that disable
+  the built-in pause menu. Comma-separated `KEY_*` tokens (first = primary),
+  row-wise merge across frontmatter/conf, tokens validated through
+  `KEY_TABLE` at install, the pause menu's runtime remap layers on top
+  unchanged. Locked by 6 tests.
+
+- **feat (input)**: `Input.last_source()` reports **touch** — a held finger
+  slot is the active source (the overlay draws its own glyphs, so
+  `mapping_for` returns none for Touch), and the source strings surface as
+  constants (`input.SOURCE_KEYBOARD/GAMEPAD/TOUCH`).
+
 ## v3.3.5 - December 31, 2026
 
 - **feat (web-js)**: the browser runtime — usagi syntax on ThreeJS

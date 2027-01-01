@@ -558,7 +558,7 @@ input.mapping_for(action)
 input.last_source()
 input.LEFT, input.RIGHT, input.UP, input.DOWN
 input.BTN1, input.BTN2, input.BTN3, input.BTN4, input.BTN5, input.BTN6, input.START
-input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD
+input.SOURCE_KEYBOARD, input.SOURCE_GAMEPAD, input.SOURCE_TOUCH
 
 -- Input -- touch
 
@@ -800,6 +800,9 @@ code and is easy for other tools to read. `usagi init` creates one for you.
 # screen_fit = <string>           // "letterbox" (default) | "stretch" | "cover"
 # screen_orientation = <string>   // unset (sensor) | "portrait" | "landscape"; Android export reads it
 # pause_menu = <bool>             // true; enable pause overlay
+# sprite_atlas = <bool>           // true; pack sprites/*.png into 2048x2048 pages (fewer texture binds; false = per-image textures)
+# bind_btn3 = <keys>              // project default bindings: comma-separated KEY_* tokens (first = primary), e.g. "KEY_LSHIFT, KEY_U"
+# bind_left/right/up/down/btn1/btn2/btn4/btn5/btn6/start = <keys>
 # pause_on_focus_lost = <bool>    // true; auto-pause when unfocused
 # initial_fullscreen = <bool>     // false; launch fullscreen on first run
 # game_width = <number>           // 320.0; render width (>= 1.0, finite)
@@ -1564,11 +1567,13 @@ For UI prompts that adapt to the device the player is using:
   PlayStation). Gamepad family is auto-detected. It honors any keymap remap the
   player has set via the pause menu's Configure Keys flow. Returns `nil` if
   `action` is unknown or the active source has no binding for it.
-- `input.last_source()`: string `"keyboard"` or `"gamepad"`, the source that
-  most recently fired any bound action. Switches only when a _bound_ input
-  fires, so menu keys (Esc/Enter) and idle activity don't flip it.
-- `input.SOURCE_KEYBOARD`, `input.SOURCE_GAMEPAD`: the corresponding string
-  constants for comparing against `last_source()`.
+- `input.last_source()`: string `"keyboard"`, `"gamepad"`, or `"touch"`, the
+  source that most recently fired any bound action. A held finger slot is the
+  active source (the touch overlay draws its own glyphs, so `mapping_for`
+  returns nil while touching). Switches only when a _bound_ input fires, so
+  menu keys (Esc/Enter) and idle activity don't flip it.
+- `input.SOURCE_KEYBOARD`, `input.SOURCE_GAMEPAD`, `input.SOURCE_TOUCH`: the
+  corresponding string constants for comparing against `last_source()`.
 
 ```lua
 local btn = input.mapping_for(input.BTN1) or "?"
