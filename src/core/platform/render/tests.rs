@@ -267,6 +267,7 @@ fn res(w: f32, h: f32) -> Resolution {
 #[test]
 fn golden_matrix_letterbox() {
     // (game, window, expected scale, expected top_left_x, expected top_left_y)
+    #[allow(clippy::type_complexity)]
     const GOLDEN: [(&str, f32, f32, i32, i32, f32, f32, f32); 11] = [
         (
             "16:9@16:10",
@@ -387,6 +388,7 @@ fn golden_matrix_letterbox() {
 /// tighter axis (top-left negative) and never leaves bars.
 #[test]
 fn golden_matrix_cover() {
+    #[allow(clippy::type_complexity)]
     const GOLDEN: [(&str, f32, f32, i32, i32, f32, f32, f32); 11] = [
         (
             "16:9@16:10",
@@ -521,6 +523,7 @@ fn golden_matrix_cover() {
 /// (a small window legitimately shrinks the frame).
 #[test]
 fn golden_matrix_stretch() {
+    #[allow(clippy::type_complexity)]
     const GOLDEN: [(&str, f32, f32, i32, i32, f32, f32); 11] = [
         ("16:9@16:10", 854.0, 480.0, 1920, 1200, 1920.0 / 854.0, 2.5),
         (
