@@ -860,7 +860,11 @@ Key meanings, briefly:
 - `name` — display name; drives the window title and export file naming.
 - `game_id` — reverse-DNS namespace (`com.you.mygame`) for save data.
 - `pixel_perfect` — integer-only scaling (`true`) vs fill-with-aspect (`false`).
-- `screen_fit` — how the game fills the window: `letterbox`, `stretch`, `cover`.
+- `screen_fit` — how the game fills the window: `letterbox`, `stretch`,
+  `cover`. The engine samples the live window size every frame and
+  re-fits, so Android resizes (inset/immersive settle) re-fit without a
+  restart; see `docs/0120-android-screen-fit.md` for the contract and the
+  regression matrix.
 - `screen_orientation` — Android screen orientation (`portrait` / `landscape`).
 - `pause_menu` — the built-in pause overlay; `false` hands Esc/BKSPC/Enter/Start
   back to the game.

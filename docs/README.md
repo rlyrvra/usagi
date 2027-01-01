@@ -47,6 +47,7 @@ should it be relevant or referenced by other files.
 | 0117 | Writing JIT-friendly Lua | Active | Decoding a jit_report (the error-number table), the wrap.lua:7 blacklist cascade case study, the abort taxonomy, and the measurement workflow |
 | 0118 | JIT Aborts Field Guide | Active | The second field report decoded (post-wrap-fix): side-trace register inheritance, sweep traces, the pcall boundary, the fixed-arity idiom, closure hoisting, the healthy-report signature |
 | 0119 | The Web-JS Target: Usagi Syntax on ThreeJS | Active | The graduation plan: ThreeJS over Phaser/PixiJS, the wasmoon VM choice, the boot parity contract, the measured flagship API surface, the renderer mapping, capability tiers, milestones |
+| 0120 | Android Screen Fit | Active | The 16:10 field regression decoded (the frozen-screen root-cause chain), the sola v1.7 window-sync fix, the fit contract table, the golden regression matrix, the device verification recipe |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |

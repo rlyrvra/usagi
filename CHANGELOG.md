@@ -20,6 +20,45 @@
   `gpu_caps()` reports compute/particles false and the game's CPU batch
   path carries the frame.
 
+- **fix (android)**: the 16:10 full-bleed regression — USAGI SURVIVORS
+  (854x480, any `screen_fit`) rendered against a phantom display on
+  Android 14 (1920x1200 tablet): top cropped, black band at the bottom,
+  all three fit modes identical. Root cause chain (engine-independent,
+  three layers compounding): raylib freezes `CORE.Window.screen` at the
+  `InitWindow()` request, its hidden Android adaptation layer bakes
+  `screenScale`/`renderOffset`/viewport/ortho from whatever window size
+  the surface creation happened to see, and `AndroidCommandCallback` has
+  no `APP_CMD_WINDOW_RESIZED` case — so the orientation-lock settle and
+  the immersive relayout (window = display minus insets, 1920x796 on the
+  field device) were never re-adopted. Pixel-solved from the screenshot
+  against the game's known menu geometry (uniform 2.2482 = 1920/854,
+  top-left (0, -141.6) = cover on 1920x796) and reproduced pixel-identical
+  on desktop (Xvfb 1920x796 + fullscreen). The fix lives in the sola fork
+  (v1.7): `sola_android_sync_window()` re-adopts the live ANativeWindow
+  size (screen == display == window, identity scale matrix, pass-through
+  framebuffer setup, buffers re-geometry'd, viewport re-derived) and is
+  wired into both `APP_CMD_INIT_WINDOW` branches plus a new
+  `APP_CMD_WINDOW_RESIZED` case. New doc:
+  `docs/0120-android-screen-fit.md` — the 9-landmark decode table, the
+  layer-by-layer root cause, the fit contract, and the device
+  verification recipe.
+
+- **diag (session)**: every window-size change (including the first
+  frame) now logs `display: window resized to WxH, game WxH, fit ...,
+  scale XxY` with the recomputed view transform — a field report can be
+  diagnosed from `adb logcat` alone, and a late Android settle can no
+  longer produce silent phantom geometry (the one-shot boot line only
+  fired once and missed the settles).
+
+- **test (render)**: the fit golden matrix (v2.1) — exact golden values
+  for 11 aspect pairings (16:9 games into 16:10 / inset 1920x796 / 16:9 /
+  5:4 / tall / ultrawide windows, portrait games both orientations,
+  square games) x letterbox / cover / stretch, plus pixel-perfect
+  flooring uniformity, the sub-1.0 clamp semantics (uniform clamps,
+  stretch does not), the field-regression row (cover on 1920x796 =
+  uniform 1920/854, top-left (0, -141.577)), and rotation-90 ==
+  swapped-resolution fit for every shape and mode. A fit regression now
+  fails with specific numbers, not "looks wrong on my device".
 ## v3.3.4 - December 29, 2026
 
 - **fix (luajit)**: the luajit flavor's argument validators are generated

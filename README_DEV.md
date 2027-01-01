@@ -108,6 +108,14 @@ The crate root is `src/lib.rs` (v2.0): `main.rs` is a thin desktop bin shell cal
 ### Draw Context Handoff
 `run_draw` enters texture mode, then `DrawScope::set(ptr)` stashes the borrow in a thread-local. Persistent gfx closures call `with_draw(f)`, which reconstitutes `&mut RaylibTextureMode` and runs `f`. Outside `_draw` the cell is empty, raising a catchable Lua error.
 
+On Android the blit composes with the sola glue's window sync
+(`sola_android_sync_window`, fork v1.7): the glue re-adopts the live
+ANativeWindow size on INIT_WINDOW / rebind / WINDOW_RESIZED and leaves the
+identity screen-scale matrix in place, so the engine's per-frame
+`game_view_transform` is the only fit layer. See
+`docs/0120-android-screen-fit.md` for the root-cause chain and the fit
+contract.
+
 ### Audio (SFX & Music)
 - **SFX**: 8-voice pools per sound (round-robin steal). `VoicePool.aliases` must drop before `base` (field order is load-bearing).
 - **Music**: Bytes are intentionally leaked (`Box::leak`) because raylib's decoders hold a raw pointer into the buffer and re-read it on every `update_stream`. `music.update()` must run every frame.
