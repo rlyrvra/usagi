@@ -17,8 +17,8 @@
 use crate::core::config::{DEFAULT_SPRITE_SIZE, Resolution};
 use crate::core::input::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,
-    ACTION_LEFT, ACTION_RIGHT, ACTION_START, ACTION_UP, KEY_TABLE, MAX_TOUCHES, MOUSE_LEFT,
-    MOUSE_MIDDLE, MOUSE_RIGHT,
+    ACTION_LEFT, ACTION_RIGHT, ACTION_START, ACTION_UP, InputSource, KEY_TABLE, MAX_TOUCHES,
+    MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT,
 };
 pub use crate::core::lua::{install_wrap_helper, record_err, wrap};
 use mlua::prelude::*;
@@ -110,6 +110,11 @@ pub fn setup_api(lua: &Lua, dev: bool) -> LuaResult<()> {
     input.set("BTN5", ACTION_BTN5)?;
     input.set("BTN6", ACTION_BTN6)?;
     input.set("START", ACTION_START)?;
+    // The last_source() strings as constants, so games compare without
+    // literals (input.last_source() == input.SOURCE_TOUCH).
+    input.set("SOURCE_KEYBOARD", InputSource::Keyboard.as_str())?;
+    input.set("SOURCE_GAMEPAD", InputSource::Gamepad.as_str())?;
+    input.set("SOURCE_TOUCH", InputSource::Touch.as_str())?;
     input.set("MOUSE_LEFT", MOUSE_LEFT)?;
     input.set("MOUSE_RIGHT", MOUSE_RIGHT)?;
     input.set("MOUSE_MIDDLE", MOUSE_MIDDLE)?;

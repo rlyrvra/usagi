@@ -195,3 +195,28 @@ fn pad_map_override_suppresses_default_when_used_elsewhere() {
         "BTN2 must be empty after its only default button is claimed: {btn2_gp}",
     );
 }
+
+// ── v1.1: touch as a source ────────────────────────────────────────────────
+
+#[test]
+fn touch_source_reports_no_glyph_for_mapping() {
+    let xbox = GamepadFamily::Xbox;
+    let keymap = Keymap::default();
+    let pad_map = PadMap::default();
+    // The overlay draws its own labels, so mapping_for carries none.
+    assert_eq!(
+        mapping_for(ACTION_LEFT, &keymap, &pad_map, InputSource::Touch, xbox),
+        None
+    );
+    assert_eq!(
+        mapping_for(ACTION_BTN1, &keymap, &pad_map, InputSource::Touch, xbox),
+        None
+    );
+}
+
+#[test]
+fn touch_source_name_is_exposed() {
+    assert_eq!(InputSource::Touch.as_str(), "touch");
+    assert_eq!(InputSource::Keyboard.as_str(), "keyboard");
+    assert_eq!(InputSource::Gamepad.as_str(), "gamepad");
+}

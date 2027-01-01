@@ -150,7 +150,7 @@ impl InputState {
             }
         }
 
-        let (last_source, fired_pad) = detect_source(rl, keymap, pad_map, prior_source);
+        let (last_source, fired_pad) = detect_source(rl, keymap, pad_map, prior_source, touch_held);
         let last_pad = fired_pad.or(prior_pad);
         let gamepad_family = match last_pad {
             Some(pad) => pad_family(rl, pad),

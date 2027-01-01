@@ -24,6 +24,8 @@ pub fn mapping_for(
 ) -> Option<&'static str> {
     let b = binding(action)?;
     match source {
+        // Touch has no glyph: the overlay draws its own labels.
+        InputSource::Touch => None,
         InputSource::Keyboard => {
             if let Some(k) = keymap.override_for(action) {
                 return Some(key_label(k));
@@ -61,9 +63,17 @@ pub fn detect_source(
     keymap: &Keymap,
     pad_map: &PadMap,
     prior: InputSource,
+    touch_held: u32,
 ) -> (InputSource, Option<i32>) {
     if !rl.is_window_focused() {
         return (prior, None);
+    }
+    // A held finger is the active source before anything else: on the touch
+    // devices this exists for, no keyboard fires and the pad (if any) is not
+    // in hand. The overlay injects the action bits itself; this only picks
+    // the source label.
+    if touch_held != 0 {
+        return (InputSource::Touch, None);
     }
     for (i, b) in BINDINGS.iter().enumerate() {
         let action = (i + 1) as u32;
