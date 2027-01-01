@@ -200,7 +200,11 @@ impl Sampler {
         let heap_kb = (lua_heap_bytes / 1024) as u32;
         let dc = if n > 0 { self.draw_calls / n as u64 } else { 0 };
         let bt = if n > 0 { self.batches / n as u64 } else { 0 };
-        let tb = if n > 0 { self.texture_binds / n as u64 } else { 0 };
+        let tb = if n > 0 {
+            self.texture_binds / n as u64
+        } else {
+            0
+        };
         crate::msg::dbg!(
             "frame avg {avg:.2}ms (p50 {p50:.2} / p99 {p99:.2} / max {max:.2}); over-budget {over_budget}/{n}; draws {dc}/frame (batches {bt}, binds {tb}); lua heap {heap_kb} KB"
         );

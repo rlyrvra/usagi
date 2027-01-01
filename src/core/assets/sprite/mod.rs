@@ -133,18 +133,18 @@ pub(crate) fn upload_page_rgba(
 /// The GL context must be current (the caller is inside a render pass or on
 /// the setup path). The returned raw texture is owned by the caller until
 /// `Texture2D::from_raw` adopts it (its Drop unloads).
-pub(crate) unsafe fn upload_page_rgba_raw(width: i32, height: i32, rgba: &[u8]) -> Option<ffi::Texture2D> {
+pub(crate) unsafe fn upload_page_rgba_raw(
+    width: i32,
+    height: i32,
+    rgba: &[u8],
+) -> Option<ffi::Texture2D> {
     if width <= 0 || height <= 0 {
         crate::msg::err!("refusing to upload a {}x{} texture", width, height);
         return None;
     }
     let size = (width as usize) * (height as usize) * 4;
     if rgba.len() != size {
-        crate::msg::err!(
-            "texture upload needs {} bytes, got {}",
-            size,
-            rgba.len()
-        );
+        crate::msg::err!("texture upload needs {} bytes, got {}", size, rgba.len());
         return None;
     }
     unsafe {

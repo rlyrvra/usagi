@@ -439,13 +439,11 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
                     .image(&thread_sw, &images, &name, &swaps)
             };
             with_draw(|d| {
-                let mut apply = |
-                    tex: &dyn AsRef<sola_raylib::ffi::Texture2D>,
-                    ox: f32,
-                    oy: f32,
-                    w: f32,
-                    h: f32,
-                | {
+                let mut apply = |tex: &dyn AsRef<sola_raylib::ffi::Texture2D>,
+                                 ox: f32,
+                                 oy: f32,
+                                 w: f32,
+                                 h: f32| {
                     // Negative width/height flip: the source rect must then
                     // span BACKWARDS from the far edge (u_left > u_right),
                     // and the origin offset lands on that far edge.

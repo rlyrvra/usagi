@@ -22,7 +22,7 @@
 //! working unchanged. Boot drops from N texture uploads to page-count + the
 //! standalones.
 
-use super::{decode_png, DecodedImage};
+use super::{DecodedImage, decode_png};
 use crate::core::assets::threading::decode_parallel;
 use crate::core::pixels::Pixels;
 use crate::core::vfs::VirtualFs;
@@ -153,7 +153,13 @@ fn pack_shelves(sizes: &[(i32, i32)]) -> Vec<Option<AtlasSlot>> {
         // Try existing shelves on this page, top to bottom.
         for (si, s) in shelves.iter().enumerate() {
             if ph <= s.h && s.x + pw <= ATLAS_PAGE {
-                slots.push(Some(AtlasSlot { x: s.x, y: s.y, w, h, page }));
+                slots.push(Some(AtlasSlot {
+                    x: s.x,
+                    y: s.y,
+                    w,
+                    h,
+                    page,
+                }));
                 shelves[si].x += pw;
                 continue 'item;
             }
@@ -163,14 +169,26 @@ fn pack_shelves(sizes: &[(i32, i32)]) -> Vec<Option<AtlasSlot>> {
         if used + ph <= ATLAS_PAGE {
             let y = used;
             shelves.push(Shelf { y, h: ph, x: pw });
-            slots.push(Some(AtlasSlot { x: 0, y, w, h, page }));
+            slots.push(Some(AtlasSlot {
+                x: 0,
+                y,
+                w,
+                h,
+                page,
+            }));
             continue 'item;
         }
         // Page full: start the next page.
         page += 1;
         shelves.clear();
         shelves.push(Shelf { y: 0, h: ph, x: pw });
-        slots.push(Some(AtlasSlot { x: 0, y: 0, w, h, page }));
+        slots.push(Some(AtlasSlot {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            page,
+        }));
     }
     slots
 }
@@ -420,8 +438,10 @@ impl SpriteLibrary {
                         .map(|s| (s, a.pixels.as_rgba_bytes(), a.pixels.width))
                 })
                 .collect();
-            let refs: Vec<(AtlasSlot, &[u8], i32)> =
-                members.iter().map(|(s, b, w)| (*s, b.as_slice(), *w)).collect();
+            let refs: Vec<(AtlasSlot, &[u8], i32)> = members
+                .iter()
+                .map(|(s, b, w)| (*s, b.as_slice(), *w))
+                .collect();
             let buf = compose_page(ATLAS_PAGE, &refs);
             if let Err(e) = self.pages[page as usize].update_texture(&buf) {
                 crate::msg::warn!("atlas page {page} re-bake flush failed: {e}");
@@ -479,11 +499,12 @@ fn pack_and_upload(
     mirrored.sort_by(|a, b| {
         let (aw, ah) = (a.1.width, a.1.height);
         let (bw, bh) = (b.1.width, b.1.height);
-        bh.cmp(&ah)
-            .then(bw.cmp(&aw))
-            .then(a.0.cmp(&b.0))
+        bh.cmp(&ah).then(bw.cmp(&aw)).then(a.0.cmp(&b.0))
     });
-    let sizes: Vec<(i32, i32)> = mirrored.iter().map(|(_, px)| (px.width, px.height)).collect();
+    let sizes: Vec<(i32, i32)> = mirrored
+        .iter()
+        .map(|(_, px)| (px.width, px.height))
+        .collect();
     let mut slots = pack_shelves(&sizes);
     if !atlas_enabled {
         // The kill switch: every image uploads as its own texture, exactly
@@ -509,8 +530,10 @@ fn pack_and_upload(
                     .map(|s| (s, px.as_rgba_bytes(), px.width))
             })
             .collect();
-        let refs: Vec<(AtlasSlot, &[u8], i32)> =
-            members.iter().map(|(s, b, w)| (*s, b.as_slice(), *w)).collect();
+        let refs: Vec<(AtlasSlot, &[u8], i32)> = members
+            .iter()
+            .map(|(s, b, w)| (*s, b.as_slice(), *w))
+            .collect();
         let buf = compose_page(ATLAS_PAGE, &refs);
         match super::upload_page_rgba(rl, thread, ATLAS_PAGE, ATLAS_PAGE, &buf) {
             Some(tex) => pages.push(tex),
@@ -646,7 +669,13 @@ mod tests {
         let page = compose_page(
             ATLAS_PAGE,
             &[(
-                AtlasSlot { x: 4, y: 8, w: 2, h: 2, page: 0 },
+                AtlasSlot {
+                    x: 4,
+                    y: 8,
+                    w: 2,
+                    h: 2,
+                    page: 0,
+                },
                 &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
                 2,
             )],
@@ -672,8 +701,28 @@ mod tests {
         let page = compose_page(
             ATLAS_PAGE,
             &[
-                (AtlasSlot { x: 0, y: 0, w: 8, h: 1, page: 0 }, &first, 8),
-                (AtlasSlot { x: 0, y: 4, w: 4, h: 1, page: 0 }, &second, 4),
+                (
+                    AtlasSlot {
+                        x: 0,
+                        y: 0,
+                        w: 8,
+                        h: 1,
+                        page: 0,
+                    },
+                    &first,
+                    8,
+                ),
+                (
+                    AtlasSlot {
+                        x: 0,
+                        y: 4,
+                        w: 4,
+                        h: 1,
+                        page: 0,
+                    },
+                    &second,
+                    4,
+                ),
             ],
         );
         let stride = (ATLAS_PAGE * 4) as usize;

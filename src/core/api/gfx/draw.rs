@@ -595,9 +595,8 @@ fn register_image_fx(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaResu
                     let (nw, nh) = asset.src_size();
                     let tw = asset.texture.width as f32;
                     let th = asset.texture.height as f32;
-                    let uv = |u: f32, v: f32| -> (f32, f32) {
-                        ((ox + u * nw) / tw, (oy + v * nh) / th)
-                    };
+                    let uv =
+                        |u: f32, v: f32| -> (f32, f32) { ((ox + u * nw) / tw, (oy + v * nh) / th) };
                     let corners = [
                         (x1, y1, 0.0, 0.0),
                         (x2, y2, 1.0, 0.0),
