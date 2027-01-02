@@ -190,6 +190,9 @@ impl Drop for DrawScope {
             debug_assert_eq!(c.get(), Some(self.ptr), "DrawScope cleared out of order");
             c.set(None);
         });
+        // v2.0 vb: the frame's accumulated sprite quads land first, with the
+        // scissor AND camera still live (both flushes below may end them).
+        crate::core::api::gfx::vb::flush_pending();
         // Frame-end auto-close: an unclosed clip must never leak past the
         // texture mode (the blit draws in the default framebuffer, where a
         // leaked scissor would clip the whole game view).
@@ -315,6 +318,10 @@ pub fn is_drawing() -> bool {
 pub fn with_draw<R>(
     f: impl FnOnce(&mut RaylibTextureMode<'static, RaylibHandle>) -> R,
 ) -> Result<R, mlua::Error> {
+    // Painter-order barrier (v2.0 vb): the accumulated sprite quads must
+    // land BEFORE this call's own drawing. The batch-buf append paths use
+    // `with_draw_deferred` instead, so their quads keep accumulating.
+    crate::core::api::gfx::vb::flush_pending();
     let raw = FRAME_DRAW
         .with(|c| c.get())
         .ok_or_else(|| mlua::Error::external("gfx.* called outside _draw"))?;
@@ -323,6 +330,21 @@ pub fn with_draw<R>(
     // before the guard drops.
     let draw = unsafe { &mut *(raw as *mut RaylibTextureMode<'static, RaylibHandle>) };
     // P2.9: every Lua draw primitive crosses this choke point exactly once.
+    crate::core::diag::count_draw_call();
+    Ok(f(draw))
+}
+
+/// The append twin of `with_draw`: no painter-order barrier, because the
+/// closure's quads JOIN the accumulation window instead of consuming it
+/// (the vb batch-buf emit sites only). Every other draw must use `with_draw`.
+pub fn with_draw_deferred<R>(
+    f: impl FnOnce(&mut RaylibTextureMode<'static, RaylibHandle>) -> R,
+) -> Result<R, mlua::Error> {
+    let raw = FRAME_DRAW
+        .with(|c| c.get())
+        .ok_or_else(|| mlua::Error::external("gfx.* called outside _draw"))?;
+    // SAFETY: same contract as with_draw.
+    let draw = unsafe { &mut *(raw as *mut RaylibTextureMode<'static, RaylibHandle>) };
     crate::core::diag::count_draw_call();
     Ok(f(draw))
 }
@@ -524,6 +546,9 @@ unsafe extern "C" {
 /// switch can flush + rebind around it.
 fn flush_and_leave_texture_mode() {
     unsafe {
+        // v2.0 vb: pending sprite quads belong to the target we are leaving
+        // (the raylib drain first, then our upload+draw), then the switch.
+        crate::core::api::gfx::vb::flush_pending();
         rlDrawRenderBatchActive();
         ffi::EndTextureMode();
     }
@@ -625,6 +650,9 @@ fn sprite_shader_apply_default() {
 /// scope entry). Batch flushes on the program change - that is the scope's
 /// only batching cost.
 pub fn sprite_shader_bind(id: u32, locs: *mut i32) {
+    // The pending quads baked under the previous program flush before the
+    // program change (the same flush raylib's batch does on a program swap).
+    crate::core::api::gfx::vb::flush_pending();
     let b = SpriteShaderBinding { id, locs };
     SPRITE_SHADER.with(|c| c.set(Some(b)));
     if FRAME_DRAW.with(|c| c.get()).is_some() {
@@ -636,6 +664,7 @@ pub fn sprite_shader_bind(id: u32, locs: *mut i32) {
 /// restores the default program when a draw scope is live. Always safe to
 /// call (nil-safe cleanup semantics).
 pub fn sprite_shader_unbind() {
+    crate::core::api::gfx::vb::flush_pending();
     SPRITE_SHADER.with(|c| c.set(None));
     if FRAME_DRAW.with(|c| c.get()).is_some() {
         sprite_shader_apply_default();

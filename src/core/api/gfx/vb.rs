@@ -1,4 +1,4 @@
-//! core/api/gfx/vb.rs (v1.0)
+//! core/api/gfx/vb.rs (v2.0)
 //!
 //! Engine-owned sprite vertex buffer: batch draw calls append quads into a
 //! persistent CPU buffer (pos2f + uv2f + color4ub, 6 vertices per quad) and
@@ -8,6 +8,19 @@
 //! eight C calls per sprite plus a texture reset, and raylib's internal
 //! batch would have flushed dozens of times.
 //!
+//! v2.0 — cross-call accumulation (the baked-particles Android fix):
+//! one draw entry per sprite GROUP still cost hundreds of upload+draw
+//! round trips per frame on mobile drivers (be-the-bullet's bake: ~410
+//! groups/frame). `queue_batch` now APPENDS across consecutive batch calls
+//! that share the resolved atlas texture, the modelview, and the sprite
+//! shader, and `flush_pending` renders the accumulation as ONE upload +
+//! draw. Flush points (painter order preserved):
+//!   - texture / modelview / sprite-shader change at the next append
+//!   - `with_draw` entry: every non-append Lua draw flushes first
+//!   - clip begin/end, sprite-shader bind/unbind, target switch
+//!   - the DrawScope drop (end of `_draw`, camera matrix still live)
+//! Painter order is arrival order: quads only merge same-texture runs, and
+//! any intervening draw state lands between flushes.
 //! State safety:
 //! - The draw runs inside the frame's render pass, so rlgl's modelview /
 //!   projection (fetched per flush) already carry the render-target camera.
@@ -96,6 +109,12 @@ struct VbState {
     cap_quads: usize,
     data: Vec<u32>,
     quads: usize,
+    /// Cross-call accumulation window (v2.0): the texture / modelview /
+    /// sprite shader the pending quads were baked against. `pending_tex == 0`
+    /// means the window is empty (GL never names texture 0 for our pages).
+    pending_tex: u32,
+    pending_mvp: [f32; 16],
+    pending_shader: u32,
 }
 
 thread_local! {
@@ -151,14 +170,15 @@ pub(super) fn matrix_multiply(left: &ffi::Matrix, right: &ffi::Matrix) -> ffi::M
 }
 
 /// True once a VAO-backed vertex buffer has been (or can be) created. On
-/// GLES2 `rlLoadVertexArray` returns 0 and the engine keeps the rlgl
-/// immediate path.
+/// VAO-less GL (GL 2.1 without the ARB extension, ES2 without the
+/// OES_vertex_array_object extension) `rlLoadVertexArray` returns 0 and the
+/// engine keeps the rlgl immediate path.
 pub(super) fn available() -> bool {
     ensure_capacity(INITIAL_QUADS)
 }
 
-/// Lazily creates the GL objects, growing the VBO to fit `min_quads`.
-/// Returns false when VAOs are unsupported (GLES2).
+/// Lazily creates the GL objects, then grows the VBO to fit `min_quads`.
+/// Returns false when VAOs are unsupported.
 fn ensure_capacity(min_quads: usize) -> bool {
     let needs_init = VB.with(|c| c.borrow().is_none());
     if needs_init {
@@ -177,61 +197,71 @@ fn ensure_capacity(min_quads: usize) -> bool {
             cap_quads: 0,
             data: Vec::new(),
             quads: 0,
+            pending_tex: 0,
+            pending_mvp: [0.0; 16],
+            pending_shader: 0,
         };
         VB.with(|c| *c.borrow_mut() = Some(state));
     }
-    let grow = VB.with(|c| {
+    VB.with(|c| {
         let mut st = c.borrow_mut();
-        let st = st.as_mut().expect("initialized above");
-        let old_cap = st.cap_quads;
-        if min_quads <= old_cap {
-            return false;
+        match st.as_mut() {
+            Some(st) => grow_locked(st, min_quads),
+            None => false,
         }
-        let new_cap = (old_cap * 2).max(min_quads).max(INITIAL_QUADS);
-        let new_bytes = (new_cap * WORDS_PER_QUAD * 4) as i32;
-        // SAFETY: VBO (re)allocation + attribute setup under our VAO.
-        unsafe {
-            if st.vbo != 0 {
-                rlUnloadVertexBuffer(st.vbo);
-            }
-            // rlLoadVertexBuffer binds GL_ARRAY_BUFFER; the attribute setup
-            // below captures the binding into the VAO.
-            st.vbo = rlLoadVertexBuffer(std::ptr::null(), new_bytes, true);
-            rlEnableVertexArray(st.vao);
-            rlSetVertexAttribute(
-                *st.locs.add(LOC_VERTEX_POSITION) as u32,
-                2,
-                RL_FLOAT,
-                false,
-                STRIDE,
-                0,
-            );
-            rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_POSITION) as u32);
-            rlSetVertexAttribute(
-                *st.locs.add(LOC_VERTEX_TEXCOORD01) as u32,
-                2,
-                RL_FLOAT,
-                false,
-                STRIDE,
-                8,
-            );
-            rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_TEXCOORD01) as u32);
-            rlSetVertexAttribute(
-                *st.locs.add(LOC_VERTEX_COLOR) as u32,
-                4,
-                RL_UNSIGNED_BYTE,
-                true,
-                STRIDE,
-                16,
-            );
-            rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_COLOR) as u32);
-            rlDisableVertexArray();
+    })
+}
+
+/// Grows the VBO to fit `min_quads` while the VB cell borrow is already held
+/// (`queue_batch` appends under one borrow). GL object work only; no data
+/// loss — pending quads live in `st.data` and upload at the next flush.
+fn grow_locked(st: &mut VbState, min_quads: usize) -> bool {
+    if min_quads <= st.cap_quads {
+        return true;
+    }
+    let old_cap = st.cap_quads;
+    let new_cap = (old_cap * 2).max(min_quads).max(INITIAL_QUADS);
+    let new_bytes = (new_cap * WORDS_PER_QUAD * 4) as i32;
+    // SAFETY: VBO (re)allocation + attribute setup under our VAO.
+    unsafe {
+        if st.vbo != 0 {
+            rlUnloadVertexBuffer(st.vbo);
         }
-        st.cap_quads = new_cap;
-        st.data.resize(new_cap * WORDS_PER_QUAD, 0);
-        true
-    });
-    let _ = grow;
+        // rlLoadVertexBuffer binds GL_ARRAY_BUFFER; the attribute setup
+        // below captures the binding into the VAO.
+        st.vbo = rlLoadVertexBuffer(std::ptr::null(), new_bytes, true);
+        rlEnableVertexArray(st.vao);
+        rlSetVertexAttribute(
+            *st.locs.add(LOC_VERTEX_POSITION) as u32,
+            2,
+            RL_FLOAT,
+            false,
+            STRIDE,
+            0,
+        );
+        rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_POSITION) as u32);
+        rlSetVertexAttribute(
+            *st.locs.add(LOC_VERTEX_TEXCOORD01) as u32,
+            2,
+            RL_FLOAT,
+            false,
+            STRIDE,
+            8,
+        );
+        rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_TEXCOORD01) as u32);
+        rlSetVertexAttribute(
+            *st.locs.add(LOC_VERTEX_COLOR) as u32,
+            4,
+            RL_UNSIGNED_BYTE,
+            true,
+            STRIDE,
+            16,
+        );
+        rlEnableVertexAttribute(*st.locs.add(LOC_VERTEX_COLOR) as u32);
+        rlDisableVertexArray();
+    }
+    st.cap_quads = new_cap;
+    st.data.resize(new_cap * WORDS_PER_QUAD, 0);
     true
 }
 
@@ -259,16 +289,15 @@ fn pack_color(c: &ffi::Color) -> u32 {
     (c.r as u32) | ((c.g as u32) << 8) | ((c.b as u32) << 16) | ((c.a as u32) << 24)
 }
 
-/// Draws `positions` (flat x, y pairs) as one vertex-buffer draw call.
+/// Appends a flat position slice as one run of sprite quads into the
+/// cross-call accumulation window (v2.0). Consecutive calls that share the
+/// resolved texture, the modelview and the sprite shader merge into one
+/// upload + draw at the next `flush_pending`; any state change flushes the
+/// window first, so painter order is always arrival order.
 /// Same semantics as `emit_sprites` at rotation 0. SAFETY contract identical:
-/// must run inside a render pass; falls back internally is not possible here,
-/// so callers gate on `available()`.
-// The signature mirrors the Lua-facing `sspr_batch` surface (source rect,
-// destination size, tint, positions) plus the texture handle — grouping the
-// scalars into a struct would churn every hot-path call site for zero
-// functional gain, so the lint is overridden instead.
+/// must run inside a render pass (callers gate on `available()`).
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn draw_batch(
+pub(super) unsafe fn queue_batch(
     tex: &Texture2D,
     sx: f32,
     sy: f32,
@@ -280,7 +309,7 @@ pub(super) unsafe fn draw_batch(
     positions: &[f32],
 ) {
     let count = positions.len() / 2;
-    if count == 0 || !ensure_capacity(count) {
+    if count == 0 {
         return;
     }
     let tint: ffi::Color = tint.into();
@@ -291,8 +320,40 @@ pub(super) unsafe fn draw_batch(
     let half_h = dh / 2.0;
     VB.with(|c| {
         let mut st = c.borrow_mut();
-        let st = st.as_mut().expect("initialized by ensure_capacity");
-        st.quads = 0;
+        let st = st
+            .as_mut()
+            .expect("queue_batch before init — emit_sprites gates on available()");
+        // The accumulation window's render state: same texture, same
+        // modelview (the camera rides it), same sprite shader. Anything
+        // else would render the pending quads under the NEW state — flush
+        // first and start a fresh window for this call.
+        let shader_id = match crate::core::draw_context::sprite_shader_current() {
+            Some(b) => b.id,
+            None => st.shader_id,
+        };
+        // SAFETY: inside the render pass held by the emit site.
+        let mv = unsafe { rlGetMatrixModelview() };
+        let mv_arr = [
+            mv.m0, mv.m1, mv.m2, mv.m3, mv.m4, mv.m5, mv.m6, mv.m7, mv.m8, mv.m9, mv.m10,
+            mv.m11, mv.m12, mv.m13, mv.m14, mv.m15,
+        ];
+        if st.quads > 0
+            && (st.pending_tex != tex.id
+                || st.pending_shader != shader_id
+                || st.pending_mvp != mv_arr)
+        {
+            // SAFETY: render pass active (see above).
+            unsafe { flush_locked(st) };
+        }
+        let need = st.quads + count;
+        if need > st.cap_quads && !grow_locked(st, need) {
+            return;
+        }
+        if st.quads == 0 {
+            st.pending_tex = tex.id;
+            st.pending_mvp = mv_arr;
+            st.pending_shader = shader_id;
+        }
         // as_chunks gives fixed-size &[f32; 2] views (the trailing odd
         // float, if any, lands in the remainder slice and is ignored —
         // same contract chunks_exact had). Destructuring keeps the pair
@@ -316,13 +377,34 @@ pub(super) unsafe fn draw_batch(
             st.quads += 1;
         }
     });
-    // SAFETY: render pass active (emit_sprites contract).
-    unsafe { flush(tex.id) };
+}
+
+/// Painter-order barrier: renders the accumulated quads as ONE upload +
+/// draw, if any. Called at every non-append draw (with_draw entry) and at
+/// every render-state change (clip, sprite shader, target switch, the
+/// DrawScope drop). Empty window = a thread-local check, near-free.
+pub(crate) fn flush_pending() {
+    VB.with(|c| {
+        let mut st = c.borrow_mut();
+        if let Some(st) = st.as_mut() {
+            if st.quads > 0 {
+                // SAFETY: inside the render pass — all call sites run under
+                // an open texture mode (with_draw contract / DrawScope drop /
+                // target-switch round trip).
+                unsafe { flush_locked(st) };
+            }
+        }
+    });
 }
 
 /// Uploads and draws the accumulated quads with one draw call, then resets
 /// the accumulation. Texture/shader bookkeeping mirrors DrawTexturePro.
-unsafe fn flush(tex_id: u32) {
+/// Caller holds the VB borrow and guarantees `quads > 0`.
+unsafe fn flush_locked(st: &mut VbState) {
+    if st.quads == 0 {
+        return;
+    }
+    let tex_id = st.pending_tex;
     // P2.9: one fast-path batch submit.
     crate::core::diag::count_vb_batch();
     // Painter's order: our draw lands on the GPU immediately while raylib's
@@ -331,60 +413,57 @@ unsafe fn flush(tex_id: u32) {
     // like DrawTexturePro's texture-change flush would, so draw order matches
     // the medium path and every other raylib draw.
     unsafe { rlDrawRenderBatchActive() };
-    VB.with(|c| {
-        let mut st = c.borrow_mut();
-        let st = st.as_mut().expect("initialized");
-        if st.quads == 0 {
-            return;
+    if st.quads == 0 {
+        return;
+    }
+    let bytes = (st.quads * WORDS_PER_QUAD * 4) as i32;
+    // SAFETY: inside the render pass; matrices fetched from rlgl's
+    // current state (the render target's camera is already installed).
+    unsafe {
+        // Same tracker protocol DrawTexturePro uses: set the texture
+        // before the run, reset to 0 after; the shader bookkeeping
+        // mirrors it through rlSetShader.
+        rlSetTexture(tex_id);
+        // The default shader samples unit 0; bind there explicitly like
+        // raylib's own flush does, in case other code moved the unit.
+        rlActiveTextureSlot(0);
+        rlEnableTexture(tex_id);
+        rlUpdateVertexBuffer(
+            st.vbo,
+            st.data.as_ptr() as *const std::ffi::c_void,
+            bytes,
+            0,
+        );
+        let mvp = matrix_multiply(&rlGetMatrixModelview(), &rlGetMatrixProjection());
+        // The active sprite shader (P3.3) replaces the default program
+        // for this run; consecutive same-shader draws stay batched
+        // because the program only changes at the scope's bind/unbind
+        // points.
+        let sprite_active = crate::core::draw_context::sprite_shader_current();
+        let (sid, slocs) = match sprite_active {
+            Some(b) => (b.id, b.locs),
+            None => (st.shader_id, st.locs),
+        };
+        rlEnableVertexArray(st.vao);
+        rlSetShader(sid, slocs);
+        rlEnableShader(sid);
+        let mvp_loc = *slocs.add(LOC_MATRIX_MVP);
+        if mvp_loc >= 0 {
+            rlSetUniformMatrix(mvp_loc, mvp);
         }
-        let bytes = (st.quads * WORDS_PER_QUAD * 4) as i32;
-        // SAFETY: inside the render pass; matrices fetched from rlgl's
-        // current state (the render target's camera is already installed).
-        unsafe {
-            // Same tracker protocol DrawTexturePro uses: set the texture
-            // before the run, reset to 0 after; the shader bookkeeping
-            // mirrors it through rlSetShader.
-            rlSetTexture(tex_id);
-            // The default shader samples unit 0; bind there explicitly like
-            // raylib's own flush does, in case other code moved the unit.
-            rlActiveTextureSlot(0);
-            rlEnableTexture(tex_id);
-            rlUpdateVertexBuffer(
-                st.vbo,
-                st.data.as_ptr() as *const std::ffi::c_void,
-                bytes,
-                0,
-            );
-            let mvp = matrix_multiply(&rlGetMatrixModelview(), &rlGetMatrixProjection());
-            // The active sprite shader (P3.3) replaces the default program
-            // for this run; consecutive same-shader draws stay batched
-            // because the program only changes at the scope's bind/unbind
-            // points.
-            let sprite_active = crate::core::draw_context::sprite_shader_current();
-            let (sid, slocs) = match sprite_active {
-                Some(b) => (b.id, b.locs),
-                None => (st.shader_id, st.locs),
-            };
-            rlEnableVertexArray(st.vao);
-            rlSetShader(sid, slocs);
-            rlEnableShader(sid);
-            let mvp_loc = *slocs.add(LOC_MATRIX_MVP);
-            if mvp_loc >= 0 {
-                rlSetUniformMatrix(mvp_loc, mvp);
-            }
-            rlDrawVertexArray(0, (st.quads * VERTS_PER_QUAD) as i32);
-            rlDisableVertexArray();
-            // Restore the tracked state, not blanket-default: an active
-            // sprite shader scope must survive this flush for the draws
-            // after it.
-            match sprite_active {
-                Some(b) => rlSetShader(b.id, b.locs),
-                None => rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault()),
-            }
-            rlSetTexture(0);
+        rlDrawVertexArray(0, (st.quads * VERTS_PER_QUAD) as i32);
+        rlDisableVertexArray();
+        // Restore the tracked state, not blanket-default: an active
+        // sprite shader scope must survive this flush for the draws
+        // after it.
+        match sprite_active {
+            Some(b) => rlSetShader(b.id, b.locs),
+            None => rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault()),
         }
-        st.quads = 0;
-    });
+        rlSetTexture(0);
+    }
+    st.quads = 0;
+    st.pending_tex = 0;
 }
 
 #[cfg(test)]

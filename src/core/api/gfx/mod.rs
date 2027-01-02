@@ -43,7 +43,7 @@ pub(crate) mod sprite_shader;
 mod swap;
 pub(crate) mod target;
 mod text;
-mod vb;
+pub(crate) mod vb;
 
 /// Shared handles the gfx registrations close over. Bundled so the registration
 /// signatures stay under clippy's arity threshold.

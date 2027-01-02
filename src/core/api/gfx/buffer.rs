@@ -39,7 +39,7 @@
 
 use super::rlgl::emit_sprites;
 use super::tinted;
-use crate::core::draw_context::with_draw;
+use crate::core::draw_context::with_draw_deferred;
 use crate::core::lua::wrap;
 use mlua::prelude::*;
 use std::cell::RefCell;
@@ -213,7 +213,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
             let src_w = if flip_x { -sw } else { sw };
             let src_h = if flip_y { -sh } else { sh };
             with_positions(&buf, count, "gfx.sspr_batch_buf", |positions| {
-                with_draw(|d| {
+                // deferred: the quads JOIN the vb accumulation window
+                // (consecutive batch calls flush as one upload + draw).
+                with_draw_deferred(|d| {
                     let sprites = sheet_rc.borrow();
                     if let Some(tex) = sprites.texture() {
                         emit_sprites(
@@ -278,7 +280,9 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &super::GfxCtx<'_>) -
             let src_w = if flip_x { -sw } else { sw };
             let src_h = if flip_y { -sh } else { sh };
             with_positions(&buf, count, "gfx.img_sspr_batch_buf", |positions| {
-                with_draw(|d| {
+                // deferred: the quads JOIN the vb accumulation window
+                // (consecutive batch calls flush as one upload + draw).
+                with_draw_deferred(|d| {
                     let images = image_rc.borrow();
                     if let Some(asset) = images.get(&name) {
                         // Page-space source: an atlas member's origin offsets

@@ -205,12 +205,14 @@ pub(super) fn emit_sprites(
 ) {
     crate::core::diag::count_texture_bind(tex.id);
     if rotation == 0.0 {
-        // Fastest path: one persistent vertex buffer, one draw call per
-        // batch. Unavailable on VAO-less targets (GLES2) — fall back to the
-        // rlgl immediate quad run below; DrawTexturePro covers rotation.
+        // Fastest path: quads append into the cross-call accumulation
+        // window (v2.0) — consecutive same-texture batch calls flush as
+        // ONE upload + draw. Unavailable on VAO-less targets — fall back
+        // to the rlgl immediate quad run below; DrawTexturePro covers
+        // rotation.
         if vb::available() {
             // SAFETY: inside the render pass held by `d`.
-            unsafe { vb::draw_batch(tex, sx, sy, sw, sh, dw, dh, tint, positions) };
+            unsafe { vb::queue_batch(tex, sx, sy, sw, sh, dw, dh, tint, positions) };
             return;
         }
         // SAFETY: inside the render pass held by `d`.
