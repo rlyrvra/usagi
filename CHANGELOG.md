@@ -1,5 +1,63 @@
 # Usagi Engine Changelog
 
+## v3.3.10 - January 2, 2027
+
+- **perf (engine)**: the baked-particle Android lag — "lags pretty hard
+  whenever the particle system uses the baked route" (v3.3.9 on Android 14,
+  both kwak-survivors and be-the-bullet; Windows fine, which is how the
+  previous layers hid). The atlas (0121) collapsed texture binds and the
+  ordered queue (0122) removed flush-per-particle; what remained was the
+  per-GROUP round trip in the sprite vertex buffer: one
+  `img_sspr_batch_buf` call per live (image, frame) archetype, each one
+  `rlDrawRenderBatchActive` + `glBufferData` + attrib setup + draw —
+  measured ~400/frame on the isolated bake bench. The stale "GLES2 has no
+  VAO" comment kept everyone from noticing Android RUNS the vb fast path
+  (ES3 drivers report the extension) and pays each round trip at mobile
+  driver prices.
+
+  Fix: vb.rs v2.0 cross-call quad accumulation — `queue_batch` appends
+  consecutive same-signature calls (texture + modelview + sprite shader)
+  into one window, `flush_pending` renders it as ONE upload + draw, and a
+  painter-order barrier network (with_draw entry, the batch-buf append twin
+  with_draw_deferred, sprite-shader bind/unbind, the target switch, the
+  DrawScope drop with scissor and camera still live) keeps arrival order
+  exact. Measured (isolated bench, USAGI_VSYNC=0, independent agent
+  verification): batches 311 -> 21 per frame (÷14.8; ÷12.1 at 1500
+  particles), true frame cost −19.2% (−12.0% at 1500), binds/Lua draws
+  unchanged, the procedural path byte-identical, and the deterministic
+  pixel-hash grid is IDENTICAL across binaries for 3000+ frames — painter
+  order proven, not asserted. be-the-bullet itself (real bake, ~800 live):
+  144-165 -> 55-69 batches. Game side needs nothing: the atlas re-packs at
+  load, `bake_particles.py` output is unchanged. Story: `docs/0123`.
+
+- **fix (touch)**: the overlay regression — v3.3.4 fine, v3.3.9 "garbled
+  mess" of 64-device-px buttons on the 1900x1200 device. The 3.3.5
+  screen-fit fix made window size honest (0120) and exposed the overlay's
+  sprite-size × touch_scale raw-window-pixel sizing; v3.3.4 had only looked
+  right because the old bug inflated it ~2.97x by accident. Overlay v1.4:
+  one CELL = 16% of the smaller window dimension clamped to [48, 220] px,
+  × touch_scale (still a pure multiplier) — 0.16 × 1200 = 192 px
+  reproduces the v3.3.4-era look by contract. Clusters keep their
+  geometry at every window size; sprites aspect-fit centered in the cell
+  (64 px and 128 px art packs render identically); hit rects are the full
+  cell. Verified on-device-shape Xvfb (D-pad cross + face diamond + START
+  fully onscreen at 192 px) and three new layout tests. Story: `docs/0124`.
+
+- **diag**: `USAGI_VSYNC=0` disables the swap interval AND the 60 fps
+  pacing — the per-second summary then reports true frame cost instead of
+  the vsync-locked 16.67 ms floor that hid this whole optimization on
+  desktop. Same env-var diagnostics family as USAGI_VERBOSE /
+  USAGI_RAYLIB_VERBOSE.
+
+- **bench**: `examples/perf/baked_bench` — the isolated dandelion system
+  (gfx_batch, dandelion, dandelion_shapes, dandelion_baked, camera,
+  camera_pan, zoom, juice verbatim from be-the-bullet) over 14 synthetic
+  pages mirroring the real bake distribution (2x 1980x1980 boss pages,
+  wide strips, 1 px motes; 9.33 MP), a steady-population driver with the
+  real spawn mix, and a deterministic pixel-hash mode (fixed dt + seeded
+  rng + the `gfx.get_px` grid) that turns painter-order regressions into
+  compareable integers. `scripts/gen_baked_bench.py` regenerates the data.
+
 ## v3.3.8 - v3.3.9 - January 2, 2027
 
 - **fix (engine)**: the luajit dispatch lock's `9 @ "usagi/evolved.lua":3440`
