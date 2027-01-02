@@ -1,6 +1,40 @@
 # Usagi Engine Changelog
 
-## v3.3.6 - January 2, 2027
+## v3.3.7 - January 2, 2027
+
+- **fix (game)**: the ordered-queue frame corruption — "it happens when
+  there is a bind. It's just supposed to be a line not cover the screen"
+  (kwak-survivors on v3.3.6, the baked-particles build). Decoded in the
+  sandbox, not inferred: gfx_batch v1.3's pooled run shells kept the
+  PREVIOUS life's entries in `o.e` (a `circ_fill` life's 5-field rows
+  under a `line_ex` life's 7-field rows), the engine's batch fns read the
+  whole list via `raw_len` (ghost draws at stale coordinates — the giant
+  bars — plus nil-field errors), and the failed flush aborted mid-drain,
+  tearing the order queue permanently (`order[i]` nil while `n_order`
+  stood; 28 -> 375 entries in a 30 s run; batched drawing dead). v1.3.1
+  (kwak repo): per-shell entry pools keep every list EXACT
+  (`#o.e == o.n`), and the flush drain is total (`pcall` per entry — an
+  engine-side draw error can never tear the queue again). Zero
+  steady-state allocation, the GC contract holds. Full story:
+  `docs/0122-batch-queue-corruption.md`.
+
+- **fix (engine)**: the batch-entry errors name the fn, the entry and the
+  field. The field report surfaced only mlua's bare `error converting
+  Lua nil to i32 (...)`; attributing it cost the whole investigation.
+  Every batch entry read in `shape.rs` and `paths.rs` now goes through
+  `fe`/`fe_entry`/`fe_err`, so the same dirty list errors as
+  `gfx.lines_ex: entry 2 field 6: converting Lua nil to i32 (...)`.
+  Same behavior (a catchable Lua error), a diagnosable message; four
+  unit tests lock the helpers. The named-image atlas is NOT implicated:
+  the harness corrupted identically with `sprite_atlas = false`, and
+  baked-only frames drew clean atlas sub-rects throughout.
+
+- **diag**: the corruption reproduced under Xvfb + llvmpipe with a
+  harness interleaving baked and procedural reality cuts; the doc
+  carries the frame-capture + per-entry-dump decode chain and the
+  before/after verification.
+
+
 
 - **perf (gfx)**: the named-image atlas — "having many named images drops
   fps" fixed at the driver level. Every `sprites/<name>.png` was its own GL

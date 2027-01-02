@@ -49,6 +49,7 @@ should it be relevant or referenced by other files.
 | 0119 | The Web-JS Target: Usagi Syntax on ThreeJS | Active | The graduation plan: ThreeJS over Phaser/PixiJS, the wasmoon VM choice, the boot parity contract, the measured flagship API surface, the renderer mapping, capability tiers, milestones |
 | 0120 | Android Screen Fit | Active | The 16:10 field regression decoded (the frozen-screen root-cause chain), the sola v1.7 window-sync fix, the fit contract table, the golden regression matrix, the device verification recipe |
 | 0121 | Named-Image Performance | Active | The baked-particles frame-drop decoded (texture binds + flush churn), the 2048x2048 atlas (shelf packer, pad, g3d lazy textures, palette re-bake via page recompose), the gfx_batch v1.3 ordered merge queue, the binds counter, the sprite_atlas kill switch |
+| 0122 | Batch-Queue Corruption | Active | The "a line covers the screen" field report decoded (stale cross-kind pooled run entries, the raw_len whole-list read, the mid-drain queue tear), the gfx_batch v1.3.1 exact-list + total-drain fix, the diagnosable batch-entry errors (fe/fe_entry/fe_err), the atlas-not-implicated proof |
 | 9000 | Decision: Desktop GL 4.3 Default | Accepted | Why desktop Windows/Linux request a 4.3 core context |
 | 9001 | Decision: Module Identity on Live Reload | Accepted | Why reload rewires + merges onto the old module table |
 | 9002 | Decision: Immediate-Mode Renderer | Accepted | Why there is no retained draw list |
