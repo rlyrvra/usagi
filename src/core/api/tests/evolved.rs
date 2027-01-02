@@ -208,11 +208,20 @@ fn evolved_iteration_and_builder_spawn() {
 /// "NYI: bytecode 71 @ evolved.lua:6246" rows; see docs/0118). The fixed-
 /// arity forms (`__system_process0/1`, `__query_execute0/1`, the 0/1-payload
 /// fast paths in `evolved.process_with`/`evolved.process`) compile; the
-/// shells are `jit.off`ed so no trace crosses the xpcall boundary. This test
-/// drives a real system — prologue + chunk-execute over a population of
-/// entities, hot enough to record — through `evolved.process_with(group, dt)`
-/// under `jit.attach` and asserts no abort lands inside the evolved chunks
-/// and traces were actually produced.
+/// shells are `jit.off`ed so no trace crosses the xpcall boundary.
+///
+/// v3.3.8 (the Windows MSVC field report): the lock collected
+/// `9 @ "usagi/evolved.lua":3440` — "inner loop in root trace" (LINNER) —
+/// INSIDE the machinery: a root trace had swept through the query-build
+/// chain and hit the fragment-scan `for` in `__chunk_has_all_fragment_list`
+/// (mechanism and fix in runtime/evolved.lua's 3_3_8 jit.off block). The
+/// chain, the chunk iterator and the structural walkers are NOJIT now, and
+/// the workload below drives two structural epochs mid-window so the
+/// flat-rebuild sweep runs under the recorder exactly as it did in the
+/// field. This test drives a real system — prologue + chunk-execute over a
+/// population of entities, hot enough to record — through
+/// `evolved.process_with(group, dt)` under `jit.attach` and asserts no
+/// abort lands inside the evolved chunks and traces were actually produced.
 #[cfg(feature = "luajit")]
 #[test]
 fn evolved_dispatch_stays_jit_compilable_no_dispatch_abort() {
@@ -267,9 +276,26 @@ fn evolved_dispatch_stays_jit_compilable_no_dispatch_abort() {
         end, "trace")
 
         -- the hot shape the game dispatches: process_with(group, dt) once per
-        -- frame, one numeric payload
+        -- frame, one numeric payload — PLUS two structural epochs mid-window
+        -- (v3.3.8, the field trigger): the flat cache invalidates and
+        -- rebuilds WHILE the machinery is hot and recording, which is the
+        -- exact condition under which the 3_3_7 Windows run collected a
+        -- root-trace sweep into the query-build chain. The rebuild now
+        -- interprets behind the v3.3.8 NOJIT boundaries, so the epochs must
+        -- stay poison-free too. The transient entity is destroyed 100 frames
+        -- later, so the final execute below sees the original 64.
+        local transient
         for frame = 1, 4000 do
             evolved.process_with(system, 0.5)
+            if frame == 2000 then
+                transient = evolved.spawn {
+                    [position_x] = 0, [position_y] = 0, [velocity_x] = 1,
+                }
+            end
+            if frame == 2100 and transient then
+                evolved.destroy(transient)
+                transient = nil
+            end
         end
 
         jit.attach(function() end, "trace")  -- detach: keep other tests clean
