@@ -314,9 +314,16 @@ impl Session {
         }
         // See header: raylib paces with emscripten_sleep on web. The conf
         // may cap (or raise) the pacing above vsync; unset keeps the
-        // historical 60 (D1, v4.3).
+        // historical 60 (D1, v4.3). USAGI_VSYNC=0 (honest measurement mode)
+        // also uncaps the pacing, or the 60fps limiter just re-caps what
+        // the vsync override freed.
         #[cfg(not(target_os = "emscripten"))]
-        rl.set_target_fps(config.max_fps.unwrap_or(60));
+        {
+            let honest = std::env::var_os("USAGI_VSYNC")
+                .map(|v| v == "0" || v == "false")
+                .unwrap_or(false);
+            rl.set_target_fps(if honest { 0 } else { config.max_fps.unwrap_or(60) });
+        }
         // Immersive fullscreen (v4.3, A4): hide the status/navigation bars.
         // The glue re-applies it on every APP_CMD_RESUME, so this only has
         // to run once at boot; desktop is untouched (cfg'd out).
