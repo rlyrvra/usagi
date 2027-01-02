@@ -19,8 +19,10 @@
 //!   - `with_draw` entry: every non-append Lua draw flushes first
 //!   - clip begin/end, sprite-shader bind/unbind, target switch
 //!   - the DrawScope drop (end of `_draw`, camera matrix still live)
+//!
 //! Painter order is arrival order: quads only merge same-texture runs, and
 //! any intervening draw state lands between flushes.
+//!
 //! State safety:
 //! - The draw runs inside the frame's render pass, so rlgl's modelview /
 //!   projection (fetched per flush) already carry the render-target camera.
@@ -334,8 +336,8 @@ pub(super) unsafe fn queue_batch(
         // SAFETY: inside the render pass held by the emit site.
         let mv = unsafe { rlGetMatrixModelview() };
         let mv_arr = [
-            mv.m0, mv.m1, mv.m2, mv.m3, mv.m4, mv.m5, mv.m6, mv.m7, mv.m8, mv.m9, mv.m10,
-            mv.m11, mv.m12, mv.m13, mv.m14, mv.m15,
+            mv.m0, mv.m1, mv.m2, mv.m3, mv.m4, mv.m5, mv.m6, mv.m7, mv.m8, mv.m9, mv.m10, mv.m11,
+            mv.m12, mv.m13, mv.m14, mv.m15,
         ];
         if st.quads > 0
             && (st.pending_tex != tex.id
@@ -386,13 +388,13 @@ pub(super) unsafe fn queue_batch(
 pub(crate) fn flush_pending() {
     VB.with(|c| {
         let mut st = c.borrow_mut();
-        if let Some(st) = st.as_mut() {
-            if st.quads > 0 {
-                // SAFETY: inside the render pass — all call sites run under
-                // an open texture mode (with_draw contract / DrawScope drop /
-                // target-switch round trip).
-                unsafe { flush_locked(st) };
-            }
+        if let Some(st) = st.as_mut()
+            && st.quads > 0
+        {
+            // SAFETY: inside the render pass — all call sites run under
+            // an open texture mode (with_draw contract / DrawScope drop /
+            // target-switch round trip).
+            unsafe { flush_locked(st) };
         }
     });
 }

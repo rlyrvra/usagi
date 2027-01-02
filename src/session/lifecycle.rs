@@ -322,7 +322,11 @@ impl Session {
             let honest = std::env::var_os("USAGI_VSYNC")
                 .map(|v| v == "0" || v == "false")
                 .unwrap_or(false);
-            rl.set_target_fps(if honest { 0 } else { config.max_fps.unwrap_or(60) });
+            rl.set_target_fps(if honest {
+                0
+            } else {
+                config.max_fps.unwrap_or(60)
+            });
         }
         // Immersive fullscreen (v4.3, A4): hide the status/navigation bars.
         // The glue re-applies it on every APP_CMD_RESUME, so this only has

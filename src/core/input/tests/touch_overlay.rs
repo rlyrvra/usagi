@@ -80,7 +80,10 @@ fn window_cell_tracks_the_short_window_side() {
     assert!((cell_sq - 800.0 * 0.16).abs() < 0.01, "cell {cell_sq}");
     // A landscape phone: the short side drives it.
     let cell_phone = crate::input::window_cell(2400.0, 1080.0);
-    assert!((cell_phone - 1080.0 * 0.16).abs() < 0.01, "cell {cell_phone}");
+    assert!(
+        (cell_phone - 1080.0 * 0.16).abs() < 0.01,
+        "cell {cell_phone}"
+    );
 }
 
 #[test]
