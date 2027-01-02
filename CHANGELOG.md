@@ -1,5 +1,23 @@
 # Usagi Engine Changelog
 
+## v3.3.11 - January 2, 2027
+
+- **fix (ci)**: the check failures on rustc 1.99 — the 3_3_10 series was
+  green on build + tests but failed `cargo fmt --check` and
+  `cargo clippy --all-targets -- -D warnings` on the CI toolchain
+  (rustc 1.99.0 / rustfmt 1.10.0-stable / clippy 0.1.99): four rustfmt
+  re-wraps (the vb flush-time modelview row now fits `mv.m11` on the
+  first line, the overlay test re-export tree, the phone-shape cell
+  `assert!`, the honest-vsync `set_target_fps` ternary) plus clippy's
+  `doc_lazy_continuation` (the vb module doc's flush-point list ran into
+  the painter-order paragraph) and `collapsible_if` (`flush_pending`
+  collapses to the edition-2024 let-chain
+  `if let Some(st) = st.as_mut() && st.quads > 0`). Formatting-only: no
+  statement, order, or safety comment moved — the 0123 pixel-hash
+  identity contract does not budge. Green on the CI toolchain: fmt +
+  clippy on both flavors, 948 tests (lua55) / 949 (luajit), release
+  builds on both flavors. Story: `docs/0125`.
+
 ## v3.3.10 - January 2, 2027
 
 - **perf (engine)**: the baked-particle Android lag — "lags pretty hard
