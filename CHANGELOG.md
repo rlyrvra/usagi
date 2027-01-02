@@ -1,6 +1,6 @@
 # Usagi Engine Changelog
 
-## v3.3.8 - January 2, 2027
+## v3.3.8 - v3.3.9 - January 2, 2027
 
 - **fix (engine)**: the luajit dispatch lock's `9 @ "usagi/evolved.lua":3440`
   abort — the evolved machinery recorded an "inner loop in root trace"
