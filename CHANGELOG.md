@@ -1,5 +1,48 @@
 # Usagi Engine Changelog
 
+## v3.3.8 - January 2, 2027
+
+- **fix (engine)**: the luajit dispatch lock's `9 @ "usagi/evolved.lua":3440`
+  abort — the evolved machinery recorded an "inner loop in root trace"
+  (LJ_TRERR_LINNER) INSIDE the dispatch on the v3.3.7 Windows MSVC build,
+  while the same suite ran 946-green in the release sandbox. Decoded against
+  the vendored fork's `lj_record.c`: a root trace that enters an inner loop
+  aborts LINNER and the recorder restarts at the loop (bounded warmup, not
+  poison) — but the trace had to START in the query-build chain
+  (`cache_query_flat` → `cache_query_chunks` → the match fns) to reach the
+  fragment-scan `for` at 3439. That chain runs ~100+ calls during spawn
+  setup, so it enters the monitored window with partially depleted hot
+  counters; whether the 109-call threshold crosses in interpreted setup
+  (uncollected) or inside the window (collected by the lock) is a
+  razor-thin call-count boundary any environment can flip — the Linux
+  sandbox crossed one call earlier than the Windows build. The same latent
+  class exists for the chunk iterator (entry traces racing its scan loop)
+  and the structural walker `__chunk_with_fragment` (the 3_3_8 jit.dump run
+  caught it firing twice during setup alone, `LINNER @ 3172`).
+
+  Fix: Rule-3 boundary completion, not threshold tuning. The query
+  build/match chain, the fragment scans, the chunk iterator and the
+  structural walker are all `jit.off`ed — once-per-epoch orchestration whose
+  real work (execute callbacks, storage moves) compiles on its own traces. A
+  trace can no longer start in or inline through any of them, so no LINNER
+  can land inside the machinery on ANY platform — the failure is removed by
+  construction. Trade: game `for ... in evolved.execute(query)` loops hit a
+  bounded CJITOFF at the NOJIT iterator and blacklist to interpreted loop
+  control; hot per-frame iteration belongs in `evolved.process_with`, which
+  was already the guidance. Story: `docs/0118` (Rule 3's "boundary
+  completed" + the healthy-report note).
+
+- **test (luajit)**: the dispatch lock
+  `evolved_dispatch_stays_jit_compilable_no_dispatch_abort` now drives two
+  structural epochs mid-window (spawn at frame 2000, destroy at 2100 inside
+  the recorded 4000-frame loop) — the flat cache invalidates and rebuilds
+  UNDER the recorder, which is the exact sweep path that reached the
+  fragment scan in the field. Behind the NOJIT boundaries the epochs must
+  stay poison-free; without the fix, this phase reproduces the sweep
+  deterministically. The pre-existing asserts are untouched (the transient
+  joins and leaves mid-run, so the prologue total and the final execute
+  still see exactly 4000 payloads and the original 64 entities).
+
 ## v3.3.7 - January 2, 2027
 
 - **fix (game)**: the ordered-queue frame corruption — "it happens when

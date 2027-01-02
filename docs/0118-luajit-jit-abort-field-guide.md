@@ -144,6 +144,30 @@ What `jit.off` is NOT for: silencing a hot loop you did not want to fix —
 that trades compiled throughput for interpreted silence. `0117`'s warning
 stands; the shell-vs-worker distinction is the new part.
 
+**3_3_8 — the boundary completed.** The v3.3.7 Windows field report caught
+the class this rule leaves behind when the boundary is drawn too narrowly:
+`9 @ "usagi/evolved.lua":3440` — `LJ_TRERR_LINNER`, "inner loop in root
+trace" — collected INSIDE the evolved dispatch by the engine's own lock,
+on a build where the same suite ran green in the sandbox. Mechanism: a
+root trace swept the query-build chain (`cache_query_flat` →
+`cache_query_chunks` → `query_major_matches`/`query_minor_matches` →
+`__chunk_has_all_fragment_list`) and hit its fragment-scan `for`; the
+abort is a bounded recorder restart, not poison, but WHERE the chain's
+hot-counter threshold crosses (interpreted setup vs the monitored window)
+is a razor-thin call-count boundary any environment can flip — the Linux
+sandbox crossed one call earlier than the Windows build and never
+collected it. The fix (engine commit in this series) NOJITs the whole
+chain, the chunk iterator (`__execute_iterator`) and the structural
+walker (`__chunk_with_fragment`) — a trace can no longer start in or
+inline through any of them, so the class is removed by construction on
+every platform. The trade: game `for ... in evolved.execute(query)` loops
+now record a bounded CJITOFF at the NOJIT iterator and blacklist to
+interpreted loop control; hot per-frame iteration belongs in
+`evolved.process_with`, which was already the guidance. The dispatch lock
+now also drives two structural epochs mid-window (spawn + destroy while
+recording) so the flat-rebuild sweep runs under the monitor exactly as it
+did in the field.
+
 ## Rule 4 — the pcall/xpcall boundary cannot be recorded across
 
 A trace that records into a pcall/xpcall-protected callee and follows the
@@ -262,6 +286,16 @@ Run-to-run variance comes from the warmup burst and the wall-clock particle
 emitter, not from the fixes. The remaining known follow-ups (a memoized
 `Config.get_skill_effect`, the separation system's early-exit loops) are
 single-digit rows and are documented in the game doc as low-priority.
+
+**3_3_8: two more rows joined the "healthy" list, one left it.** The
+`evolved.execute` for-in trade above means a single bounded CJITOFF row at
+a game's direct-execute loop pc is expected (and silences itself by
+blacklisting). And NO `#9` LINNER row can appear inside the machinery
+anymore — the query-build chain, the iterator and the structural walker
+are NOJIT (Rule 3's completed boundary); if you ever see one in an evolved
+chunk after this series, the boundary leaked and that is a bug, not
+warmup. The lock's workload now includes two mid-window structural
+epochs, so the flat-rebuild sweep is exercised every run.
 
 ## Checklist
 
