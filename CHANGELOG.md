@@ -31,7 +31,7 @@
   measured ~400/frame on the isolated bake bench. The stale "GLES2 has no
   VAO" comment kept everyone from noticing Android RUNS the vb fast path
   (ES3 drivers report the extension) and pays each round trip at mobile
-  driver prices.
+  driver prices
 
   Fix: vb.rs v2.0 cross-call quad accumulation — `queue_batch` appends
   consecutive same-signature calls (texture + modelview + sprite shader)
