@@ -9817,6 +9817,44 @@ if jit then
     jit.off(__iterator_fns.__query_execute)
     jit.off(__iterator_fns.__query_execute0)
     jit.off(__iterator_fns.__query_execute1)
+
+    -- 3_3_8 JIT: the query-build/match orchestration and the chunk iterator
+    -- join the boundary. Field report (the v3.3.7 dispatch lock, Windows
+    -- MSVC build): `9 @ "usagi/evolved.lua":3440` — "inner loop in root
+    -- trace" (LJ_TRERR_LINNER, docs/0118 Rule 7's family) collected INSIDE
+    -- the machinery, the one abort class the lock refuses. Mechanism
+    -- (decoded against lj_record.c rec_loop_interp/rec_loop_jit in
+    -- vendor/luajit-src): a ROOT trace that reaches the fragment-scan
+    -- `for` inside __chunk_has_all_fragment_list aborts LINNER — the
+    -- recorder always re-starts at the inner loop and retries, so the abort
+    -- is bounded warmup, not poison — but the trace had to START in the
+    -- query-build chain to get there. The chain (spawn setup calls it ~100+
+    -- times before the monitor window) enters the window with partially
+    -- depleted hot counters, so WHERE the 109-call threshold crosses —
+    -- interpreted setup (uncollected) vs the first window calls (collected
+    -- by the lock) — is a razor-thin count boundary any environment can
+    -- flip. Same latent race for __execute_iterator (entry traces vs its
+    -- scan loop) and __chunk_with_fragment (the parent walk — the 3_3_8
+    -- sandbox dump's `LINNER @ 3172`, twice during spawn setup alone). All
+    -- are Rule-3 orchestration — they run once per structural epoch or per
+    -- chunk, and their real work (the execute callbacks, the storage
+    -- moves) compiles on its own traces. NOJIT'ing
+    -- them removes the bytecode path from the recorder's reach on every
+    -- platform instead of tuning thresholds: a trace can no longer start in
+    -- or inline through any of them, so no LINNER can ever land inside the
+    -- machinery again. Trade (docs/0118): game `for ... in evolved.execute`
+    -- loops now record a bounded CJITOFF at the NOJIT iterator and blacklist
+    -- to interpreted loop control — hot per-frame iteration belongs in
+    -- process_with (the fixed-arity shells), which was already the guidance.
+    jit.off(__iterator_fns.__execute_iterator)
+    jit.off(__chunk_fns.cache_query_flat)
+    jit.off(__chunk_fns.cache_query_chunks)
+    jit.off(__chunk_fns.update_chunk_queries)
+    jit.off(__chunk_fns.query_major_matches)
+    jit.off(__chunk_fns.query_minor_matches)
+    jit.off(__chunk_has_all_fragment_list)
+    jit.off(__chunk_has_any_fragment_list)
+    jit.off(__chunk_with_fragment)
 end
 
 evolved.collect_garbage()
