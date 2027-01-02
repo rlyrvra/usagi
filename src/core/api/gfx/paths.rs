@@ -19,7 +19,7 @@
 //! All draws flow through `with_draw`, so calling them outside `_draw` is
 //! a catchable Lua error.
 
-use super::{GfxCtx, shape_color};
+use super::{GfxCtx, fe_err, shape_color};
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
 use crate::core::palette::color;
@@ -1002,8 +1002,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let polylines = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let pts = parse_points(&e.raw_get::<LuaTable>(1)?)?;
-            let c = e.raw_get::<Slot>(2)?;
+            let pts = parse_points(
+                &e.raw_get::<LuaTable>(1)
+                    .map_err(|err| fe_err("gfx.polylines", &e, 1, err))?,
+            )?;
+            let c = e
+                .raw_get::<Slot>(2)
+                .map_err(|err| fe_err("gfx.polylines", &e, 2, err))?;
             let a = e.raw_get::<Option<f32>>(3)?;
             draw_thin_path(&pts, false, c, a)?;
         }
@@ -1017,9 +1022,16 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let polylines_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let pts = parse_points(&e.raw_get::<LuaTable>(1)?)?;
-            let t = e.raw_get::<f32>(2)?;
-            let c = e.raw_get::<Slot>(3)?;
+            let pts = parse_points(
+                &e.raw_get::<LuaTable>(1)
+                    .map_err(|err| fe_err("gfx.polylines_ex", &e, 1, err))?,
+            )?;
+            let t = e
+                .raw_get::<f32>(2)
+                .map_err(|err| fe_err("gfx.polylines_ex", &e, 2, err))?;
+            let c = e
+                .raw_get::<Slot>(3)
+                .map_err(|err| fe_err("gfx.polylines_ex", &e, 3, err))?;
             let a = e.raw_get::<Option<f32>>(4)?;
             draw_stroke_open(&pts, t, c, a)?;
         }
@@ -1060,8 +1072,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let polys = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let pts = parse_points(&e.raw_get::<LuaTable>(1)?)?;
-            let c = e.raw_get::<Slot>(2)?;
+            let pts = parse_points(
+                &e.raw_get::<LuaTable>(1)
+                    .map_err(|err| fe_err("gfx.polys", &e, 1, err))?,
+            )?;
+            let c = e
+                .raw_get::<Slot>(2)
+                .map_err(|err| fe_err("gfx.polys", &e, 2, err))?;
             let a = e.raw_get::<Option<f32>>(3)?;
             draw_thin_path(&pts, true, c, a)?;
         }
@@ -1072,8 +1089,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let polys_fill = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let pts = parse_points(&e.raw_get::<LuaTable>(1)?)?;
-            let c = e.raw_get::<Slot>(2)?;
+            let pts = parse_points(
+                &e.raw_get::<LuaTable>(1)
+                    .map_err(|err| fe_err("gfx.polys_fill", &e, 1, err))?,
+            )?;
+            let c = e
+                .raw_get::<Slot>(2)
+                .map_err(|err| fe_err("gfx.polys_fill", &e, 2, err))?;
             let a = e.raw_get::<Option<f32>>(3)?;
             draw_fill(&pts, c, a)?;
         }
@@ -1087,9 +1109,16 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
     let polys_ex = lua.create_function(|_, entries: LuaTable| {
         for e in entries.sequence_values::<LuaTable>() {
             let e = e?;
-            let pts = parse_points(&e.raw_get::<LuaTable>(1)?)?;
-            let t = e.raw_get::<f32>(2)?;
-            let c = e.raw_get::<Slot>(3)?;
+            let pts = parse_points(
+                &e.raw_get::<LuaTable>(1)
+                    .map_err(|err| fe_err("gfx.polys_ex", &e, 1, err))?,
+            )?;
+            let t = e
+                .raw_get::<f32>(2)
+                .map_err(|err| fe_err("gfx.polys_ex", &e, 2, err))?;
+            let c = e
+                .raw_get::<Slot>(3)
+                .map_err(|err| fe_err("gfx.polys_ex", &e, 3, err))?;
             let a = e.raw_get::<Option<f32>>(4)?;
             draw_stroke_closed(&pts, t, c, a)?;
         }
@@ -1151,7 +1180,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 entry_f32(&e, 1)?,
                 entry_f32(&e, 2)?,
                 entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?,
+                e.raw_get::<u32>(4)
+                    .map_err(|err| fe_err("gfx.ngons", &e, 4, err))?,
                 entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
@@ -1172,7 +1202,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 entry_f32(&e, 1)?,
                 entry_f32(&e, 2)?,
                 entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?,
+                e.raw_get::<u32>(4)
+                    .map_err(|err| fe_err("gfx.ngons_fill", &e, 4, err))?,
                 entry_f32(&e, 5)?,
             );
             let c = entry_f32(&e, 6)? as Slot;
@@ -1196,7 +1227,8 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, _ctx: &GfxCtx<'_>) -> LuaR
                 entry_f32(&e, 1)?,
                 entry_f32(&e, 2)?,
                 entry_f32(&e, 3)?,
-                e.raw_get::<u32>(4)?,
+                e.raw_get::<u32>(4)
+                    .map_err(|err| fe_err("gfx.ngons_ex", &e, 4, err))?,
                 entry_f32(&e, 5)?,
             );
             let t = entry_f32(&e, 6)?;

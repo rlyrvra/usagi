@@ -161,6 +161,39 @@ fn shape_color(idx: i32, alpha: Option<f32>) -> Color {
     }
 }
 
+/// Diagnosable batch-entry reads (3_3_7 field report). The `*_batch` fns walk
+/// caller-built Lua entry tables directly, so a dirty list surfaced as mlua's
+/// bare `error converting Lua nil to i32` — naming neither the gfx fn, the
+/// entry index, nor the field; attributing it cost a whole investigation
+/// (kwak's pooled run lists grew stale cross-kind entries). Every batch entry
+/// read goes through these wrappers: same behavior, but the error names the
+/// call site, so the log alone pins the offending game-side list.
+#[inline]
+fn fe<T: FromLua>(fname: &str, entry: usize, field: usize, e: &LuaTable) -> LuaResult<T> {
+    e.raw_get(field).map_err(|err| {
+        mlua::Error::external(format!("{fname}: entry {entry} field {field}: {err}"))
+    })
+}
+
+/// The entry-table fetch itself (an array hole in the caller's list).
+#[inline]
+fn fe_entry(fname: &str, entry: usize, entries: &LuaTable) -> LuaResult<LuaTable> {
+    entries
+        .raw_get(entry)
+        .map_err(|err| mlua::Error::external(format!("{fname}: entry {entry}: {err}")))
+}
+
+/// Context wrapper for reads that keep their own typed turbofish (paths.rs).
+#[inline]
+fn fe_err(fname: &str, e: &LuaTable, field: usize, err: LuaError) -> LuaError {
+    mlua::Error::external(format!(
+        "{fname}: entry field {field} (type {:?}): {err}",
+        e.raw_get::<mlua::Value>(field)
+            .map(|v| v.type_name())
+            .unwrap_or("gone")
+    ))
+}
+
 /// 1-based sprite index → `(col, row, cell)` on the loaded sheet. `None` for
 /// out-of-range or no sheet.
 fn cell_for(tex: &Texture2D, idx: i32, cell: i32) -> Option<(i32, i32, i32)> {
@@ -211,3 +244,67 @@ type SsprExArgs = (
 
 /// `(idx, x, y, flip_x, flip_y, rotation_rad, tint, alpha)`.
 type SprExArgs = (i32, f32, f32, bool, bool, f32, i32, f32);
+
+#[cfg(test)]
+mod fe_tests {
+    //! The diagnosable batch-entry reads (3_3_7 field report): a dirty
+    //! caller-side list must name the gfx fn, the entry index and the field,
+    //! not mlua's bare `error converting Lua nil to i32`.
+
+    use super::{fe, fe_entry, fe_err};
+
+    fn table(lua: &mlua::Lua, src: &str) -> mlua::prelude::LuaTable {
+        lua.load(src).eval().unwrap()
+    }
+
+    #[test]
+    fn fe_names_fn_entry_and_field_on_a_nil_field() {
+        let lua = mlua::Lua::new();
+        let e = table(&lua, "{10, 10, 30, 10, 2}");
+        let err = fe::<f32>("gfx.lines_ex", 2, 6, &e).err().unwrap();
+        let msg = err.to_string();
+        assert!(msg.contains("gfx.lines_ex"), "fn name missing: {msg}");
+        assert!(msg.contains("entry 2"), "entry index missing: {msg}");
+        assert!(msg.contains("field 6"), "field index missing: {msg}");
+    }
+
+    #[test]
+    fn fe_passes_a_missing_alpha_through_as_none() {
+        // Alpha is Option<f32>: nil is legitimate (opaque), never an error —
+        // the dirty-entry errors must fire on REQUIRED fields only.
+        let lua = mlua::Lua::new();
+        let e = table(&lua, "{10, 10, 30, 10, 2}");
+        let a: Option<f32> = fe("gfx.lines_ex", 1, 6, &e).unwrap();
+        assert_eq!(a, None);
+    }
+
+    #[test]
+    fn fe_entry_names_the_array_hole() {
+        let lua = mlua::Lua::new();
+        // {t1, nil, t3} built at runtime: constructor holes are
+        // border-ambiguous, so assign explicitly.
+        let t: mlua::prelude::LuaTable = lua.create_table().unwrap();
+        let t1: mlua::prelude::LuaTable = lua.load("{5, 5, 1, 1}").eval().unwrap();
+        let t3: mlua::prelude::LuaTable = lua.load("{8, 8, 1, 1}").eval().unwrap();
+        t.raw_set(1, t1).unwrap();
+        t.raw_set(3, t3).unwrap();
+        let err = fe_entry("gfx.pxs", 2, &t).err().unwrap();
+        let msg = err.to_string();
+        assert!(msg.contains("gfx.pxs"), "fn name missing: {msg}");
+        assert!(msg.contains("entry 2"), "hole index missing: {msg}");
+    }
+
+    #[test]
+    fn fe_err_names_the_field_and_the_stored_type() {
+        let lua = mlua::Lua::new();
+        let e = table(&lua, "{282, 235, 1, 10, 1}");
+        let err = e.raw_get::<i32>(6).unwrap_err();
+        let wrapped = fe_err("gfx.lines_ex", &e, 6, err).to_string();
+        assert!(
+            wrapped.contains("gfx.lines_ex"),
+            "fn name missing: {wrapped}"
+        );
+        assert!(wrapped.contains("field 6"), "field missing: {wrapped}");
+        assert!(wrapped.contains("nil"), "stored type missing: {wrapped}");
+    }
+}

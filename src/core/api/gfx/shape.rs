@@ -9,7 +9,7 @@
 //! clockwise-on-screen triangle isn't backface-culled.
 #![allow(clippy::unused_unit)]
 
-use super::{GfxCtx, shape_color};
+use super::{GfxCtx, fe, fe_entry, shape_color};
 use crate::core::draw_context::with_draw;
 use crate::core::lua::wrap;
 use crate::core::palette::color;
@@ -336,13 +336,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let w: f32 = e.raw_get(3)?;
-            let h: f32 = e.raw_get(4)?;
-            let c: i32 = e.raw_get(5)?;
-            let a: Option<f32> = e.raw_get(6)?;
+            let e: LuaTable = fe_entry("gfx.rects_fill", i, &entries)?;
+            let x: f32 = fe("gfx.rects_fill", i, 1, &e)?;
+            let y: f32 = fe("gfx.rects_fill", i, 2, &e)?;
+            let w: f32 = fe("gfx.rects_fill", i, 3, &e)?;
+            let h: f32 = fe("gfx.rects_fill", i, 4, &e)?;
+            let c: i32 = fe("gfx.rects_fill", i, 5, &e)?;
+            let a: Option<f32> = fe("gfx.rects_fill", i, 6, &e)?;
             items.push((x, y, w, h, c, a));
             i += 1;
         }
@@ -371,12 +371,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let r: f32 = e.raw_get(3)?;
-            let c: i32 = e.raw_get(4)?;
-            let a: Option<f32> = e.raw_get(5)?;
+            let e: LuaTable = fe_entry("gfx.circs_fill", i, &entries)?;
+            let x: f32 = fe("gfx.circs_fill", i, 1, &e)?;
+            let y: f32 = fe("gfx.circs_fill", i, 2, &e)?;
+            let r: f32 = fe("gfx.circs_fill", i, 3, &e)?;
+            let c: i32 = fe("gfx.circs_fill", i, 4, &e)?;
+            let a: Option<f32> = fe("gfx.circs_fill", i, 5, &e)?;
             items.push((x, y, r, c, a));
             i += 1;
         }
@@ -399,15 +399,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x1: f32 = e.raw_get(1)?;
-            let y1: f32 = e.raw_get(2)?;
-            let x2: f32 = e.raw_get(3)?;
-            let y2: f32 = e.raw_get(4)?;
-            let x3: f32 = e.raw_get(5)?;
-            let y3: f32 = e.raw_get(6)?;
-            let c: i32 = e.raw_get(7)?;
-            let a: Option<f32> = e.raw_get(8)?;
+            let e: LuaTable = fe_entry("gfx.tris_fill", i, &entries)?;
+            let x1: f32 = fe("gfx.tris_fill", i, 1, &e)?;
+            let y1: f32 = fe("gfx.tris_fill", i, 2, &e)?;
+            let x2: f32 = fe("gfx.tris_fill", i, 3, &e)?;
+            let y2: f32 = fe("gfx.tris_fill", i, 4, &e)?;
+            let x3: f32 = fe("gfx.tris_fill", i, 5, &e)?;
+            let y3: f32 = fe("gfx.tris_fill", i, 6, &e)?;
+            let c: i32 = fe("gfx.tris_fill", i, 7, &e)?;
+            let a: Option<f32> = fe("gfx.tris_fill", i, 8, &e)?;
             items.push((x1, y1, x2, y2, x3, y3, c, a));
             i += 1;
         }
@@ -450,13 +450,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x1: f32 = e.raw_get(1)?;
-            let y1: f32 = e.raw_get(2)?;
-            let x2: f32 = e.raw_get(3)?;
-            let y2: f32 = e.raw_get(4)?;
-            let c: i32 = e.raw_get(5)?;
-            let a: Option<f32> = e.raw_get(6)?;
+            let e: LuaTable = fe_entry("gfx.lines", i, &entries)?;
+            let x1: f32 = fe("gfx.lines", i, 1, &e)?;
+            let y1: f32 = fe("gfx.lines", i, 2, &e)?;
+            let x2: f32 = fe("gfx.lines", i, 3, &e)?;
+            let y2: f32 = fe("gfx.lines", i, 4, &e)?;
+            let c: i32 = fe("gfx.lines", i, 5, &e)?;
+            let a: Option<f32> = fe("gfx.lines", i, 6, &e)?;
             items.push((x1, y1, x2, y2, c, a));
             i += 1;
         }
@@ -481,13 +481,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let w: f32 = e.raw_get(3)?;
-            let h: f32 = e.raw_get(4)?;
-            let c: i32 = e.raw_get(5)?;
-            let a: Option<f32> = e.raw_get(6)?;
+            let e: LuaTable = fe_entry("gfx.rects", i, &entries)?;
+            let x: f32 = fe("gfx.rects", i, 1, &e)?;
+            let y: f32 = fe("gfx.rects", i, 2, &e)?;
+            let w: f32 = fe("gfx.rects", i, 3, &e)?;
+            let h: f32 = fe("gfx.rects", i, 4, &e)?;
+            let c: i32 = fe("gfx.rects", i, 5, &e)?;
+            let a: Option<f32> = fe("gfx.rects", i, 6, &e)?;
             items.push((x, y, w, h, c, a));
             i += 1;
         }
@@ -516,14 +516,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let w: f32 = e.raw_get(3)?;
-            let h: f32 = e.raw_get(4)?;
-            let t: f32 = e.raw_get(5)?;
-            let c: i32 = e.raw_get(6)?;
-            let a: Option<f32> = e.raw_get(7)?;
+            let e: LuaTable = fe_entry("gfx.rects_ex", i, &entries)?;
+            let x: f32 = fe("gfx.rects_ex", i, 1, &e)?;
+            let y: f32 = fe("gfx.rects_ex", i, 2, &e)?;
+            let w: f32 = fe("gfx.rects_ex", i, 3, &e)?;
+            let h: f32 = fe("gfx.rects_ex", i, 4, &e)?;
+            let t: f32 = fe("gfx.rects_ex", i, 5, &e)?;
+            let c: i32 = fe("gfx.rects_ex", i, 6, &e)?;
+            let a: Option<f32> = fe("gfx.rects_ex", i, 7, &e)?;
             items.push((x, y, w, h, t, c, a));
             i += 1;
         }
@@ -552,12 +552,12 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let r: f32 = e.raw_get(3)?;
-            let c: i32 = e.raw_get(4)?;
-            let a: Option<f32> = e.raw_get(5)?;
+            let e: LuaTable = fe_entry("gfx.circs", i, &entries)?;
+            let x: f32 = fe("gfx.circs", i, 1, &e)?;
+            let y: f32 = fe("gfx.circs", i, 2, &e)?;
+            let r: f32 = fe("gfx.circs", i, 3, &e)?;
+            let c: i32 = fe("gfx.circs", i, 4, &e)?;
+            let a: Option<f32> = fe("gfx.circs", i, 5, &e)?;
             items.push((x, y, r, c, a));
             i += 1;
         }
@@ -577,13 +577,13 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let r: f32 = e.raw_get(3)?;
-            let t: f32 = e.raw_get(4)?;
-            let c: i32 = e.raw_get(5)?;
-            let a: Option<f32> = e.raw_get(6)?;
+            let e: LuaTable = fe_entry("gfx.circs_ex", i, &entries)?;
+            let x: f32 = fe("gfx.circs_ex", i, 1, &e)?;
+            let y: f32 = fe("gfx.circs_ex", i, 2, &e)?;
+            let r: f32 = fe("gfx.circs_ex", i, 3, &e)?;
+            let t: f32 = fe("gfx.circs_ex", i, 4, &e)?;
+            let c: i32 = fe("gfx.circs_ex", i, 5, &e)?;
+            let a: Option<f32> = fe("gfx.circs_ex", i, 6, &e)?;
             items.push((x, y, r, t, c, a));
             i += 1;
         }
@@ -613,15 +613,15 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x1: f32 = e.raw_get(1)?;
-            let y1: f32 = e.raw_get(2)?;
-            let x2: f32 = e.raw_get(3)?;
-            let y2: f32 = e.raw_get(4)?;
-            let x3: f32 = e.raw_get(5)?;
-            let y3: f32 = e.raw_get(6)?;
-            let c: i32 = e.raw_get(7)?;
-            let a: Option<f32> = e.raw_get(8)?;
+            let e: LuaTable = fe_entry("gfx.tris", i, &entries)?;
+            let x1: f32 = fe("gfx.tris", i, 1, &e)?;
+            let y1: f32 = fe("gfx.tris", i, 2, &e)?;
+            let x2: f32 = fe("gfx.tris", i, 3, &e)?;
+            let y2: f32 = fe("gfx.tris", i, 4, &e)?;
+            let x3: f32 = fe("gfx.tris", i, 5, &e)?;
+            let y3: f32 = fe("gfx.tris", i, 6, &e)?;
+            let c: i32 = fe("gfx.tris", i, 7, &e)?;
+            let a: Option<f32> = fe("gfx.tris", i, 8, &e)?;
             items.push((x1, y1, x2, y2, x3, y3, c, a));
             i += 1;
         }
@@ -646,14 +646,14 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x1: f32 = e.raw_get(1)?;
-            let y1: f32 = e.raw_get(2)?;
-            let x2: f32 = e.raw_get(3)?;
-            let y2: f32 = e.raw_get(4)?;
-            let t: f32 = e.raw_get(5)?;
-            let c: i32 = e.raw_get(6)?;
-            let a: Option<f32> = e.raw_get(7)?;
+            let e: LuaTable = fe_entry("gfx.lines_ex", i, &entries)?;
+            let x1: f32 = fe("gfx.lines_ex", i, 1, &e)?;
+            let y1: f32 = fe("gfx.lines_ex", i, 2, &e)?;
+            let x2: f32 = fe("gfx.lines_ex", i, 3, &e)?;
+            let y2: f32 = fe("gfx.lines_ex", i, 4, &e)?;
+            let t: f32 = fe("gfx.lines_ex", i, 5, &e)?;
+            let c: i32 = fe("gfx.lines_ex", i, 6, &e)?;
+            let a: Option<f32> = fe("gfx.lines_ex", i, 7, &e)?;
             items.push((x1, y1, x2, y2, t, c, a));
             i += 1;
         }
@@ -678,11 +678,11 @@ pub(super) fn register(lua: &Lua, gfx_tbl: &LuaTable, ctx: &GfxCtx<'_>) -> LuaRe
         let len = entries.raw_len();
         let mut i = 1;
         while i <= len {
-            let e: LuaTable = entries.raw_get(i)?;
-            let x: f32 = e.raw_get(1)?;
-            let y: f32 = e.raw_get(2)?;
-            let c: i32 = e.raw_get(3)?;
-            let a: Option<f32> = e.raw_get(4)?;
+            let e: LuaTable = fe_entry("gfx.pxs", i, &entries)?;
+            let x: f32 = fe("gfx.pxs", i, 1, &e)?;
+            let y: f32 = fe("gfx.pxs", i, 2, &e)?;
+            let c: i32 = fe("gfx.pxs", i, 3, &e)?;
+            let a: Option<f32> = fe("gfx.pxs", i, 4, &e)?;
             items.push((x, y, c, a));
             i += 1;
         }
