@@ -39,7 +39,11 @@ mod swallow;
 mod touch;
 mod touch_overlay;
 #[cfg(test)]
-pub(crate) use touch_overlay::{default_position, in_rect as touch_overlay_in_rect};
+pub(crate) use touch_overlay::{
+    default_position,
+    in_rect as touch_overlay_in_rect,
+    window_cell,
+};
 
 pub use action::{
     ACTION_BTN1, ACTION_BTN2, ACTION_BTN3, ACTION_BTN4, ACTION_BTN5, ACTION_BTN6, ACTION_DOWN,

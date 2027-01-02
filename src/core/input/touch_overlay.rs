@@ -1,4 +1,4 @@
-//! core/input/touch_overlay.rs (v1.3)
+//! core/input/touch_overlay.rs (v1.4)
 //!
 //! Virtual touch buttons drawn over the frame. Enabled by the v4.4
 //! `show_touch_controls` selection in config (`"always"`, platform tokens
@@ -16,6 +16,19 @@
 //! - Face: bottom-right diamond (BTN3 north, BTN4 west, BTN2 east, BTN1 south)
 //! - Shoulders: top-left (BTN5) / top-right (BTN6)
 //! - START: top-center
+//!
+//! v1.4 — window-proportional sizing (the v3.3.10 overlay regression):
+//! buttons used to render at sprite size × `touch_scale` in raw window
+//! pixels, so the 3.3.5 screen-fit fix (window size stops lying) shrank
+//! them to their literal 64 device px on a 1900x1200 phone — a garbled
+//! mess of small fragments. Buttons now track the window: one CELL =
+//! 16% of the smaller window dimension, clamped to stay tappable on
+//! small desktop windows and sane on huge ones; `touch_scale` remains a
+//! pure multiplier on top. Sprites draw aspect-fit and centered inside
+//! their cell, so 64px and 128px art packs render at the same physical
+//! size; hit rects are the full cell (slightly more forgiving than the
+//! art). The 0.16 fraction reproduces the v3.3.4-era look on the field
+//! device (64px sprite × ~2.97 accidental scale ≈ 190px ≈ 0.16 × 1200).
 //!
 //! Hit-test compares raylib's raw window-space touch positions against button
 //! rects (also in window space). `InputState.touch_positions` (game space) is
@@ -40,16 +53,41 @@ const CLUSTER_GAP: f32 = 4.0;
 /// Distance from the window edge to the nearest button.
 const EDGE_MARGIN: f32 = 20.0;
 
+/// The overlay CELL as a fraction of the smaller window dimension (v1.4).
+/// 0.16 × 1200 = 192px on the 1900x1200 field device — the v3.3.4-era
+/// look the regression report asked to get back.
+const WINDOW_BASE_FRACTION: f32 = 0.16;
+/// Cell clamps in window pixels: small desktop windows must not produce
+/// untappable buttons; huge surfaces must not balloon the clusters.
+const CELL_MIN: f32 = 48.0;
+const CELL_MAX: f32 = 220.0;
+
+/// The overlay cell size for a window: `min(w, h) × fraction`, clamped.
+/// Pure; testable without a window.
+pub(crate) fn window_cell(w: f32, h: f32) -> f32 {
+    let base = w.min(h) * WINDOW_BASE_FRACTION;
+    if base.is_finite() {
+        base.clamp(CELL_MIN, CELL_MAX)
+    } else {
+        CELL_MIN
+    }
+}
+
 struct OverlayButton {
     action: u32,
     sprite_name: String,
     rect: Rectangle,
+    /// The sprite's draw size inside `rect`: cell × aspect fit, so 64px
+    /// and 128px art packs render at the same physical size.
+    fit_w: f32,
+    fit_h: f32,
 }
 
 pub struct TouchOverlay {
     buttons: Vec<OverlayButton>,
     prev_virtual: u32,
-    /// Button size multiplier (`touch_scale` in config; 1.0 = sprite size).
+    /// Button size multiplier (`touch_scale` in config; 1.0 = the
+    /// window-proportional cell).
     scale: f32,
     /// Button opacity 0.0–1.0 (`touch_opacity` in config).
     opacity: f32,
@@ -90,6 +128,8 @@ impl TouchOverlay {
                         width: 0.0,
                         height: 0.0,
                     },
+                    fit_w: 0.0,
+                    fit_h: 0.0,
                 });
             } else {
                 crate::msg::warn!(
@@ -173,11 +213,13 @@ impl TouchOverlay {
                 base
             };
             let tint = Color::new(255, 255, 255, alpha);
+            // Aspect-fit draw inside the cell (v1.4): the cell sizes the
+            // layout; the art fills it proportionally and centers.
             let dest = Rectangle {
-                x: btn.rect.x,
-                y: btn.rect.y,
-                width: asset.width() as f32 * self.scale,
-                height: asset.height() as f32 * self.scale,
+                x: btn.rect.x + (btn.rect.width - btn.fit_w) * 0.5,
+                y: btn.rect.y + (btn.rect.height - btn.fit_h) * 0.5,
+                width: btn.fit_w,
+                height: btn.fit_h,
             };
             d.draw_texture_pro(
                 &*asset.texture,
@@ -198,17 +240,22 @@ impl TouchOverlay {
     fn update_layout(&mut self, w: i32, h: i32, images: &SpriteLibrary) {
         let w = w as f32;
         let h = h as f32;
+        // v1.4: one window-proportional cell × touch_scale for the whole
+        // overlay — clusters keep their cross/diamond geometry at every
+        // window size, and the art aspect-fits inside its cell.
+        let cell = window_cell(w, h) * self.scale;
         for btn in &mut self.buttons {
-            let Some(asset) = images.get(&btn.sprite_name) else {
-                continue;
-            };
-            // Scaled cells flow through `default_position`, so clusters
-            // grow/shrink together and keep their edge margins.
-            btn.rect.width = asset.width() as f32 * self.scale;
-            btn.rect.height = asset.height() as f32 * self.scale;
-            let (x, y) = default_position(btn.action, w, h, btn.rect.width, btn.rect.height);
+            btn.rect.width = cell;
+            btn.rect.height = cell;
+            let (x, y) = default_position(btn.action, w, h, cell, cell);
             btn.rect.x = x;
             btn.rect.y = y;
+            if let Some(asset) = images.get(&btn.sprite_name) {
+                let (aw, ah) = (asset.width() as f32, asset.height() as f32);
+                let amax = aw.max(ah).max(1.0);
+                btn.fit_w = cell * (aw / amax);
+                btn.fit_h = cell * (ah / amax);
+            }
         }
     }
 }
