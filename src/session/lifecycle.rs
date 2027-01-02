@@ -257,8 +257,17 @@ impl Session {
         let mut builder = sola_raylib::init();
         builder
             .size((res.w * win_scale) as i32, (res.h * win_scale) as i32)
-            .vsync()
             .title(project_name.display());
+        // USAGI_VSYNC=0 disables the swap interval: the per-second frame
+        // summary then reports true frame cost instead of the vsync-locked
+        // 16.67ms — the honest measurement mode for perf work (the same
+        // env-var diagnostics family as USAGI_VERBOSE).
+        let vsync = std::env::var_os("USAGI_VSYNC")
+            .map(|v| v != "0" && v != "false")
+            .unwrap_or(true);
+        if vsync {
+            builder.vsync();
+        }
         let log_level = if std::env::var_os("USAGI_RAYLIB_VERBOSE").is_some() {
             TraceLogLevel::LOG_INFO
         } else {
