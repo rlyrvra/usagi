@@ -111,7 +111,8 @@ if DUMP_TICK then
                 local row = {}
                 for x = 0, 316, hash_grid_step do
                     local r, g, b = gfx.get_px(x, y)
-                    local v = ((r or 0) + (g or 0) + (b or 0)) // 3
+                    local v = ((r or 0) + (g or 0) + (b or 0)) / 3
+                    v = v - v % 1   -- floor, Lua 5.1-compatible (no // op)
                     row[#row + 1] = v >= 192 and "#" or v >= 96 and "+"
                         or v >= 32 and "." or " "
                 end
