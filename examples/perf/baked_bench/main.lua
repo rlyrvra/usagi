@@ -17,6 +17,13 @@ local bench = usagi.read_json("bench_active.json")
 local TARGET = bench.target or 700
 local MODE = bench.mode or "baked"
 local rng_seed = bench.seed or 20260102
+-- Deterministic pixel-hash sampling (v1-vs-v2 painter-order check): every
+-- 4 px of the PREVIOUS frame's RT snapshot folds into one integer hash,
+-- printed every 60 ticks. Same seed + fixed dt = identical particle state
+-- per frame index, so identical hash sequences = identical rendering.
+-- Declared BEFORE the spawn helpers (they gate on it).
+local HASH = bench.hash == true
+local spawn_h = 0
 
 -- steady-state spawner weights: mostly small trail/mote types like real
 -- gameplay, periodic boss-class bursts (the two 1980x1980 page types).
@@ -53,7 +60,12 @@ end
 local function top_up()
     local want = TARGET - D.Count()
     for _ = 1, want do
-        D.Spawn(pick(), math.random(8, 312), math.random(8, 172))
+        local name = pick()
+        local x, y = math.random(8, 312), math.random(8, 172)
+        if HASH then
+            spawn_h = (spawn_h * 31 + #name + x * 7 + y * 13) % 2147483647
+        end
+        D.Spawn(name, x, y)
     end
 end
 
@@ -68,13 +80,6 @@ function _init()
 end
 
 local tick = 0
-
--- Deterministic pixel-hash sampling (v1-vs-v2 painter-order check):
--- every 4 px of the PREVIOUS frame's RT snapshot (gfx.get_px is TTL-gated
--- per frame) folds into one integer hash; printed every 60 ticks. Runs
--- with the same seed + fixed dt produce identical particle state per
--- frame index, so identical hash sequences = identical rendering.
-local HASH = bench.hash == true
 local hash_grid_step = 4
 
 local function sample_hash()
@@ -93,6 +98,33 @@ local function sample_hash()
     return h
 end
 
+-- One-shot dump: a compact 80x45 brightness map at the given tick (the
+-- proc-mode nondeterminism hunt).
+local DUMP_TICK = bench.dump_tick
+if DUMP_TICK then
+    local _orig_hash = sample_hash
+    sample_hash = function()
+        local h = _orig_hash()
+        if tick == DUMP_TICK then
+            local rows = {}
+            for y = 0, 176, hash_grid_step do
+                local row = {}
+                for x = 0, 316, hash_grid_step do
+                    local r, g, b = gfx.get_px(x, y)
+                    local v = ((r or 0) + (g or 0) + (b or 0)) // 3
+                    row[#row + 1] = v >= 192 and "#" or v >= 96 and "+"
+                        or v >= 32 and "." or " "
+                end
+                rows[#rows + 1] = table.concat(row)
+            end
+            print("DUMP-BEGIN")
+            for _, row in ipairs(rows) do print(row) end
+            print("DUMP-END")
+        end
+        return h
+    end
+end
+
 function _update(dt)
     D.SetCamera(0, 0)
     D.SetZoom(1)
@@ -101,8 +133,8 @@ function _update(dt)
         print(("bench tick=%d alive=%d"):format(tick, D.Count()))
     end
     if tick % 60 == 0 and HASH then
-        print(("bench hash tick=%d alive=%d h=%d")
-            :format(tick, D.Count(), sample_hash()))
+        print(("bench hash tick=%d alive=%d h=%d sh=%d")
+            :format(tick, D.Count(), sample_hash(), spawn_h))
     end
     top_up()
     -- Fixed dt: hash runs must be frame-index deterministic (real dt
